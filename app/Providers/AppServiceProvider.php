@@ -41,6 +41,8 @@ class AppServiceProvider extends ServiceProvider
             return $url;
         });
 
+        $this->app->scoped(\App\Services\CurrencyService::class);
+
 
     }
 

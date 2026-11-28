@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\CategoryMatcher;
+use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\ProductAutocompleteService;
@@ -18,7 +19,8 @@ class ProductSearchController extends Controller
         Request $request,
         CategoryMatcher $categories,
         FeedCategoryTiles $tiles,
-        FeedEntityLocalizer $localizer
+        FeedEntityLocalizer $localizer,
+        CurrencyService $currency
     ): View|RedirectResponse|JsonResponse {
         $query = trim((string) $request->input('q', ''));
         $page = max(1, (int) $request->input('page', 1));
@@ -37,9 +39,25 @@ class ProductSearchController extends Controller
                 : 'relevance',
         ];
 
-        $hasAnyExtraFilter = $filters['min_price'] !== null || $filters['max_price'] !== null
-            || $filters['brands'] !== [] || $filters['genders'] !== []
-            || $filters['size'] !== '' || $filters['color'] !== '' || $filters['discount'];
+        // Сохраняем введённые пользователем числа для формы и чипов,
+        // а в поиск/Meilisearch передаём эквивалент в EUR
+        $displayFilters = $filters;
+        if ($filters['min_price'] !== null) {
+            $filters['min_price'] = $currency->toEur($filters['min_price']);
+        }
+        if ($filters['max_price'] !== null) {
+            $filters['max_price'] = $currency->toEur($filters['max_price']);
+        }
+
+        $hasAnyExtraFilter = in_array(true, [
+            $filters['min_price'] !== null,
+            $filters['max_price'] !== null,
+            $filters['brands'] !== [],
+            $filters['genders'] !== [],
+            $filters['size'] !== '',
+            $filters['color'] !== '',
+            $filters['discount'],
+        ], true);
 
         $products = [];
         $total = 0;
@@ -128,12 +146,14 @@ class ProductSearchController extends Controller
             'facets' => $tiles->buildFacetsForSearch($query, $filters),
             'products' => $products,
             'pagination' => $pagination,
-            'filters' => $filters,
+            'filters' => $displayFilters,
         ]);
     }
 
-    public function autocomplete(Request $request, ProductAutocompleteService $autocompleteService): JsonResponse
-    {
+    public function autocomplete(
+        Request $request,
+        ProductAutocompleteService $autocompleteService
+    ): JsonResponse {
         $query = trim((string) $request->input('q', ''));
         $suggestions = $autocompleteService->getSuggestions($query, app()->getLocale());
 

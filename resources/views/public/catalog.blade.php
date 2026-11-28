@@ -65,6 +65,10 @@
     :jsonLd="$catalogJsonLd"
 >
 @php
+    $currency = app(\App\Services\CurrencyService::class);
+    $currencySymbol = $currency->symbol();
+    $isGel = $currency->isGel();
+
     $activeSort = $filters['sort'] ?? 'relevance';
     $sortLabels = [
         'relevance' => __('Рекомендуемые'),
@@ -80,9 +84,9 @@
     ];
     $hasPriceFilter = !empty($filters['min_price']) || !empty($filters['max_price']);
     $priceChipLabel = match (true) {
-        !empty($filters['min_price']) && !empty($filters['max_price']) => '€' . (int) $filters['min_price'] . ' – €' . (int) $filters['max_price'],
-        !empty($filters['min_price']) => '≥ €' . (int) $filters['min_price'],
-        !empty($filters['max_price']) => '≤ €' . (int) $filters['max_price'],
+        !empty($filters['min_price']) && !empty($filters['max_price']) => $currency->formatRawInt($filters['min_price']) . ' – ' . $currency->formatRawInt($filters['max_price']),
+        !empty($filters['min_price']) => '≥ ' . $currency->formatRawInt($filters['min_price']),
+        !empty($filters['max_price']) => '≤ ' . $currency->formatRawInt($filters['max_price']),
         default => '',
     };
     $activeFiltersCount = count($filters['brands'] ?? [])
@@ -340,7 +344,9 @@
 
                         <!-- Цена -->
                         <div class="space-y-3 border-t border-black/[0.05] pt-4">
-                            <div class="app-text-xs font-semibold uppercase tracking-wider text-[#1d1d1f]">{{ __('Цена, €') }}</div>
+                            <div class="app-text-xs font-semibold uppercase tracking-wider text-[#1d1d1f]">
+                                {{ __('Цена') }}, {{ $currencySymbol }}
+                            </div>
                             <div class="flex items-center gap-2">
                                 <input type="number" name="min_price" x-ref="minPriceInput" value="{{ $filters['min_price'] ?? '' }}"
                                        placeholder="{{ __('От') }}" min="0"
@@ -354,10 +360,17 @@
                             </div>
 
                             <div class="space-y-1.5 app-text-sub text-sm">
-                                <button type="button" @click="setPresetPrice('', 50)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('До 50 €') }}</button>
-                                <button type="button" @click="setPresetPrice(50, 100)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">50 – 100 €</button>
-                                <button type="button" @click="setPresetPrice(100, 150)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">100 – 150 €</button>
-                                <button type="button" @click="setPresetPrice(150, '')" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('От 150 € и выше') }}</button>
+                                @if($isGel)
+                                    <button type="button" @click="setPresetPrice('', 150)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('До 150 ₾') }}</button>
+                                    <button type="button" @click="setPresetPrice(150, 300)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">150 – 300 ₾</button>
+                                    <button type="button" @click="setPresetPrice(300, 500)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">300 – 500 ₾</button>
+                                    <button type="button" @click="setPresetPrice(500, '')" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('От 500 ₾ и выше') }}</button>
+                                @else
+                                    <button type="button" @click="setPresetPrice('', 50)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('До 50 €') }}</button>
+                                    <button type="button" @click="setPresetPrice(50, 100)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">50 – 100 €</button>
+                                    <button type="button" @click="setPresetPrice(100, 150)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">100 – 150 €</button>
+                                    <button type="button" @click="setPresetPrice(150, '')" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('От 150 € и выше') }}</button>
+                                @endif
                             </div>
 
                             <label class="flex items-center gap-2.5 pt-1 cursor-pointer app-text-sub text-sm font-medium text-red-600">
@@ -546,8 +559,8 @@
                          class="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar pb-1 cursor-grab active:cursor-grabbing select-none"
                     >
                         @foreach($subcategories as $sub)
-                            @php $isSubActive = $activeSubIndex !== null && (int)$activeSubIndex === (int)$sub['index']; @endphp
-                           @if(!empty($sub['url']))
+                            @php $isSubActive = $activeSubIndex !== null && (int) $activeSubIndex === (int) $sub['index']; @endphp
+                            @if(!empty($sub['url']))
                                 <a href="{{ $sub['url'] }}"
                                    draggable="false"
                                    class="inline-flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 shrink-0 rounded-2xl bg-white border border-black/[0.08] hover:border-[#0066cc]/45 hover:bg-[#f8fbff] transition-all text-left">

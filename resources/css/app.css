@@ -1482,6 +1482,10 @@ html .pswp {
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     transition: background-color 0.2s var(--apple-ease), color 0.2s var(--apple-ease);
 }
+.home-hero-cta:hover {
+    background-color: #ffffff;
+    color: #0066cc;
+}
 
 @media (min-width: 1024px) {
     .home-hero-cta {
@@ -1562,7 +1566,7 @@ html .pswp {
 }
 
 .aura-cta-pill:hover {
-    background-color: #f0f4ff;
+    background-color: #ffffff;
     color: #0066cc;
 }
 

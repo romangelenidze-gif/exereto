@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FeedProduct;
+use App\Services\CurrencyService;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
 use Illuminate\Http\RedirectResponse;
@@ -13,8 +14,13 @@ use Illuminate\View\View;
 
 class FeedProductController extends Controller
 {
-    public function show(Request $request, string $feed, string $sku, FeedEntityLocalizer $localizer): View|RedirectResponse
-    {
+    public function show(
+        Request $request,
+        string $feed,
+        string $sku,
+        FeedEntityLocalizer $localizer,
+        CurrencyService $currency
+    ): View|RedirectResponse {
         $product = FeedProduct::query()
             ->where('feed', $feed)
             ->where('sku', $sku)
@@ -71,7 +77,7 @@ class FeedProductController extends Controller
                 : [$product->only(['id', 'feed', 'sku', 'colour', 'variant_label', 'price', 'in_stock', 'image_url'])]
         );
 
-        [$colorways, $variantOptions, $variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings);
+        [$colorways, $variantOptions, $variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings, $currency);
 
         $rawRelated = Cache::remember(
             "product:related_raw:v3:{$feed}:{$product->category_top}:{$product->gender}:{$product->id}",
@@ -133,8 +139,8 @@ class FeedProductController extends Controller
             'offers' => [
                 '@type' => 'Offer',
                 'url' => $canonicalUrl,
-                'priceCurrency' => $product->currency ?: 'EUR',
-                'price' => number_format((float) $product->price, 2, '.', ''),
+                'priceCurrency' => $currency->code(),
+                'price' => number_format($currency->convert((float) $product->price), 2, '.', ''),
                 'availability' => $isUnavailable
                     ? 'https://schema.org/OutOfStock'
                     : 'https://schema.org/InStock',
@@ -156,9 +162,9 @@ class FeedProductController extends Controller
         }
 
         $metaDescription = trim(sprintf(
-            '%s — €%s (%s). %s',
+            '%s — %s (%s). %s',
             $localized['title'],
-            number_format((float) $product->price, 2),
+            $currency->format((float) $product->price),
             $storeName,
             $isUnavailable
                 ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
@@ -190,7 +196,7 @@ class FeedProductController extends Controller
      * @param  array<int, array<string, mixed>>  $rawSiblings
      * @return array{0: \Illuminate\Support\Collection, 1: array<int, array<string, mixed>>, 2: string}
      */
-    protected function buildVariantSelectors(FeedProduct $current, array $rawSiblings): array
+    protected function buildVariantSelectors(FeedProduct $current, array $rawSiblings, CurrencyService $currency): array
     {
         $curColourKey = $this->normalizeColourKey($current->colour);
         $curVariantKey = mb_strtolower(trim((string) ($current->variant_label ?? '')));
@@ -251,7 +257,7 @@ class FeedProductController extends Controller
                 'colour' => trim((string) ($row['colour'] ?? '')),
                 'same_color' => (bool) $entry['same_color'],
                 'price' => (float) $row['price'],
-                'price_formatted' => '€' . number_format((float) $row['price'], 2),
+                'price_formatted' => $currency->format((float) $row['price']),
                 'in_stock' => (bool) ($row['in_stock'] ?? true),
                 'is_active' => (string) $row['sku'] === (string) $current->sku,
                 'url' => route('feed-product.show', ['feed' => $row['feed'], 'sku' => $row['sku']]),

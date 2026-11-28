@@ -1,4 +1,5 @@
 @php
+    $currency = app(\App\Services\CurrencyService::class);
     $pdpTitle = !empty($product->brand)
         ? "{$title} | {$product->brand} | Exereto"
         : "{$title} | Exereto";
@@ -166,10 +167,17 @@
             <p class="apple-pdp-brand">{{ $product->brand }}</p>
             <h1 class="apple-pdp-title">{{ $title }}</h1>
 
-            <div class="apple-pdp-price-row">
-                <span class="apple-pdp-price">€{{ number_format($product->price, 2) }}</span>
-                @if($product->old_price)
-                    <span class="apple-pdp-price-old">€{{ number_format($product->old_price, 2) }}</span>
+            <div class="space-y-1">
+                <div class="apple-pdp-price-row">
+                    <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
+                    @if($product->old_price)
+                        <span class="apple-pdp-price-old tabular-nums">{{ $currency->format((float) $product->old_price) }}</span>
+                    @endif
+                </div>
+                @if($currency->isGel())
+                    <p class="text-xs text-[#6e6e73] tabular-nums">
+                        {{ __('Цена магазина') }}: €{{ number_format((float) $product->price, 2) }} &middot; {{ __('курс NBG') }} (1 € = {{ number_format($currency->eurToGelRate(), 4, '.', '') }} ₾)
+                    </p>
                 @endif
             </div>
 
@@ -298,7 +306,7 @@
             'sku' => (string) $product->sku,
             'brand' => (string) ($product->brand ?? ''),
             'title' => (string) $title,
-            'price' => '€' . number_format((float) $product->price, 2, '.', ' '),
+            'price' => $currency->format((float) $product->price),
             'discount' => (int) ($product->discount_percent ?? 0),
             'image' => (string) ($product->image_url ?? ''),
         ]));

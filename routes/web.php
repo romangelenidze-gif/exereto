@@ -29,3 +29,7 @@ Route::prefix('ka')
 
 Route::get('/api/brands-index', [\App\Http\Controllers\HomeController::class, 'brandsIndex'])
     ->name('brands.index');
+
+Route::get('/currency/{code}', [\App\Http\Controllers\CurrencyController::class, 'switch'])
+    ->whereIn('code', ['EUR', 'GEL', 'eur', 'gel'])
+    ->name('currency.switch');

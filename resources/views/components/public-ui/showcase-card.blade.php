@@ -73,7 +73,7 @@
             <div class="text-right">
                 <div class="text-lg font-black text-[#1d1d1f] tracking-tight">
                     @if(!empty($product['price_amount']))
-                        €{{ number_format($product['price_amount'], 2) }}
+                        {{ app(\App\Services\CurrencyService::class)->format((float) $product['price_amount']) }}
                     @else
                         {{ $product['price_note'] ?: __('Уточняется') }}
                     @endif

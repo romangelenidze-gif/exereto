@@ -14,6 +14,10 @@ Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapping();
 // Обновление карты сайта после завершения ночного импорта фидов
 Schedule::command('sitemap:generate')->dailyAt('05:30')->withoutOverlapping();
 
+// Синхронизация официального курса EUR/GEL из NBG (по тбилисскому времени)
+Schedule::command('currency:sync-nbg')->dailyAt('17:20')->timezone('Asia/Tbilisi')->withoutOverlapping();
+Schedule::command('currency:sync-nbg')->dailyAt('09:00')->timezone('Asia/Tbilisi')->withoutOverlapping();
+
 // Ежемесячная чистка и продвижение популярных запросов автокомплита
 Schedule::call(function () {
     DB::table('learned_autocomplete')

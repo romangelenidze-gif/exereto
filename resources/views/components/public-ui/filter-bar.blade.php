@@ -19,7 +19,7 @@
                 @change="loading = true; $refs.searchForm.submit()"
                 class="apple-filter-input bg-transparent border-0 p-0 text-xs text-[#1d1d1f] focus:outline-none focus:ring-0 w-16"
             >
-            <span class="text-[#86868b] text-xs ml-1 font-normal">€</span>
+            <span class="text-[#86868b] text-xs ml-1 font-normal">{{ app(\App\Services\CurrencyService::class)->symbol() }}</span>
         </div>
 
         <!-- MAX PRICE -->
@@ -34,7 +34,7 @@
                 @change="loading = true; $refs.searchForm.submit()"
                 class="apple-filter-input bg-transparent border-0 p-0 text-xs text-[#1d1d1f] focus:outline-none focus:ring-0 w-16"
             >
-            <span class="text-[#86868b] text-xs ml-1 font-normal">€</span>
+            <span class="text-[#86868b] text-xs ml-1 font-normal">{{ app(\App\Services\CurrencyService::class)->symbol() }}</span>
         </div>
 
     </div>

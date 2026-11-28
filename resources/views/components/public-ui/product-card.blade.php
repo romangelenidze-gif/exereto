@@ -1,6 +1,8 @@
 @props(['product', 'isFirst' => false])
 
 @php
+    $currency = app(\App\Services\CurrencyService::class);
+
     if ($product instanceof \Illuminate\Database\Eloquent\Model) {
         $card = method_exists($product, 'toCard') ? $product->toCard() : $product->toArray();
     } else {
@@ -70,14 +72,14 @@
             <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight">
                 <span class="text-[15px] sm:text-base xl:text-[17px] font-bold text-[#1d1d1f] whitespace-nowrap tabular-nums">
                     @if($hasPriceRange)
-                        {{ __('от :price', ['price' => '€' . number_format($displayPrice, 2)]) }}
+                        {{ __('от :price', ['price' => $currency->format($displayPrice)]) }}
                     @else
-                        €{{ number_format($displayPrice, 2) }}
+                        {{ $currency->format($displayPrice) }}
                     @endif
                 </span>
                 @if(!empty($oldPrice))
                     <span class="text-[11px] sm:text-xs text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
-                        €{{ number_format((float) $oldPrice, 2) }}
+                        {{ $currency->format((float) $oldPrice) }}
                     </span>
                 @endif
             </div>
