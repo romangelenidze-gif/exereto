@@ -1200,45 +1200,54 @@ html .pswp {
 
 .adidas-product-card {
     position: relative;
-    background-color: #eaeeef;
-    border-radius: 1.5rem;
-    height: 460px;
+    background-color: #ffffff;
+    border-radius: 1rem;
+    height: 100%;
     border: 1px solid rgba(0, 0, 0, 0.06);
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     overflow: hidden;
-    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
 }
 
 .adidas-product-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 16px 32px rgba(0, 0, 0, 0.08);
+    transform: translateY(-3px);
+    border-color: rgba(0, 0, 0, 0.12);
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.07);
 }
 
 .adidas-product-top {
     position: relative;
     width: 100%;
-    aspect-ratio: 3 / 4;
-    height: 260px;
+    aspect-ratio: 1 / 1;
     background-color: #f4f5f6;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     overflow: hidden;
+    flex-shrink: 0;
 }
 
 .adidas-product-bottom {
     background-color: #ffffff;
-    padding: 1.25rem;
-    height: 200px;
+    padding: 0.625rem 0.75rem 0.75rem;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     flex-grow: 1;
     border-top: 1px solid rgba(0, 0, 0, 0.04);
+}
+
+@media (min-width: 640px) {
+    .adidas-product-card {
+        border-radius: 1.25rem;
+    }
+
+    .adidas-product-bottom {
+        padding: 0.875rem 1rem 1rem;
+    }
 }
 
 .adidas-card-action-btn {
@@ -1438,12 +1447,12 @@ html .pswp {
     text-decoration: underline;
 }
 
-/* --- Hero-баннер --- */
+/* 1. Заголовок баннера: аккуратнее держит 3 строки на грузинском и не залезает на модель */
 .home-hero-title {
-    font-size: clamp(1.75rem, 3.2vw, 3.35rem);
+    font-size: clamp(1.45rem, 2.75vw, 3rem);
     font-weight: 700;
     letter-spacing: -0.025em;
-    line-height: 1.06;
+    line-height: 1.09;
     color: #ffffff;
 }
 
@@ -1481,14 +1490,14 @@ html .pswp {
     }
 }
 
-/* --- Правая карточка Graphite Aura (синее свечение) --- */
+/* 2. Graphite Aura: более сдержанное и благородное свечение в углу */
 .aura-card {
     position: relative;
     overflow: hidden;
     border-radius: 1.25rem;
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    background: radial-gradient(ellipse at 100% 100%, #0071e3 0%, #103263 36%, transparent 72%), #16171d;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: radial-gradient(ellipse at 100% 100%, rgba(0, 113, 227, 0.48) 0%, rgba(16, 50, 99, 0.55) 34%, transparent 70%), #16171d;
     transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -1611,24 +1620,24 @@ html .pswp {
     }
 }
 
-/* --- Пилюли популярных брендов --- */
+/* 3. Popular Brands: без теней, тонкая выразительная обводка и чистая типографика */
 .home-brand-pill {
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 3.35rem;
-    padding-inline: 1.25rem;
-    border-radius: 1rem;
+    height: 2.625rem;
+    padding-inline: 1.125rem;
+    border-radius: 0.875rem;
     background-color: #ffffff;
-    border: 1px solid var(--apple-border);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
-    font-size: 1rem;
+    border: 1px solid rgba(29, 29, 31, 0.14);
+    box-shadow: none;
+    font-size: 0.9375rem;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
     color: var(--apple-text-primary);
     white-space: nowrap;
     text-decoration: none;
-    transition: all 0.2s var(--apple-ease);
+    transition: border-color 0.2s var(--apple-ease), color 0.2s var(--apple-ease), background-color 0.2s var(--apple-ease);
     cursor: pointer;
 }
 
@@ -1640,9 +1649,131 @@ html .pswp {
 }
 
 .home-brand-pill:hover {
-    border-color: rgba(0, 113, 227, 0.45);
-    color: var(--apple-blue);
-    box-shadow: 0 6px 18px rgba(0, 113, 227, 0.08);
+    border-color: #1d1d1f;
+    background-color: #fafafa;
+}
+
+@media (min-width: 1024px) {
+    .home-brand-pill {
+        height: 3.5rem;
+        font-size: 1.0625rem;
+    }
+}
+
+/* 4. Новые editorial-карточки категорий на главной (4×2 на ПК) */
+.home-cat-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 112px;
+    padding: 0.875rem;
+    border-radius: 1.25rem;
+    background-color: #eceef2;
+    border: 1px solid rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+    text-decoration: none;
+    transition: background-color 0.2s var(--apple-ease), border-color 0.2s var(--apple-ease), transform 0.2s var(--apple-ease);
+}
+
+.home-cat-card:hover {
+    background-color: #e6ebf3;
+    border-color: rgba(0, 102, 204, 0.22);
+    transform: translateY(-2px);
+}
+
+.home-cat-card--sales {
+    background: linear-gradient(135deg, #f3ecee 0%, #eceef2 100%);
+}
+
+.home-cat-card__media {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    width: 46%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.home-cat-card__content {
+    position: relative;
+    z-index: 1;
+    max-width: 58%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.home-cat-card__title {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    color: #1d1d1f;
+}
+
+.home-cat-card__sub {
+    font-size: 0.72rem;
+    line-height: 1.3;
+    color: #515154;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.home-cat-card__arrow {
+    position: absolute;
+    right: 0.625rem;
+    bottom: 0.625rem;
+    z-index: 2;
+    width: 1.875rem;
+    height: 1.875rem;
+    border-radius: 9999px;
+    background-color: #ffffff;
+    color: #1d1d1f;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    transition: transform 0.2s var(--apple-ease), color 0.2s var(--apple-ease);
+}
+
+.home-cat-card:hover .home-cat-card__arrow {
+    transform: translateX(2px);
+    color: #0066cc;
+}
+
+@media (min-width: 1024px) {
+    .home-cat-card {
+        height: 158px;
+        padding: 1.125rem 1.25rem;
+    }
+
+    .home-cat-card__media {
+        top: 0.75rem;
+        right: 0.75rem;
+        bottom: 0.75rem;
+        width: 48%;
+    }
+
+    .home-cat-card__title {
+        font-size: 1.125rem;
+    }
+
+    .home-cat-card__sub {
+        font-size: 0.8125rem;
+    }
+
+    .home-cat-card__arrow {
+        right: 0.875rem;
+        bottom: 0.875rem;
+        width: 2.125rem;
+        height: 2.125rem;
+    }
 }
 
 /* --- Триггер поиска в шапке --- */

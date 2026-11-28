@@ -20,11 +20,12 @@
     $colour = $card['colour'] ?? $card['color'] ?? $card['attributes']['colour'] ?? $card['attributes']['color'] ?? null;
     $detailUrl = $card['detail_url'] ?? $card['product_url'] ?? '#';
     $brand = $card['brand'] ?? null;
+    $merchant = trim((string) ($card['merchant_name'] ?? ''));
 @endphp
 
 <div class="adidas-product-card group relative">
 
-    <a href="{{ $detailUrl }}" class="absolute inset-0 z-10" aria-label="{{ $name }}"></a>
+    <a href="{{ $detailUrl }}" class="absolute inset-0 z-10 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066cc] focus-visible:ring-offset-2" aria-label="{{ $name }}"></a>
 
     <div class="adidas-product-top">
         @if(!empty($imgUrl))
@@ -39,7 +40,7 @@
         @endif
 
         @if($discount > 0 && (!$hasPriceRange || $groupMinPrice >= ($price - 0.01)))
-            <span class="absolute top-3 left-3 z-20 bg-red-600 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow">
+            <span class="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-20 bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm">
                 -{{ $discount }}%
             </span>
         @endif
@@ -50,42 +51,46 @@
                 :only-dots="true"
                 :min-colors="2"
                 :pill="true"
-                class="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20"
+                class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 z-20"
             />
         @endif
     </div>
 
     <div class="adidas-product-bottom">
-        <div class="space-y-1 mb-2 min-w-0">
+        <div class="space-y-0.5 sm:space-y-1 min-w-0">
             @if($brand)
-                <div class="text-xs font-bold text-[#6e6e73] uppercase tracking-wider truncate">{{ $brand }}</div>
+                <div class="text-[11px] sm:text-xs font-bold text-[#6e6e73] uppercase tracking-wider truncate">{{ $brand }}</div>
             @endif
-            <div class="font-semibold text-zinc-900 text-sm line-clamp-2 leading-snug">
+            <div class="font-semibold text-[#1d1d1f] text-[13px] sm:text-sm line-clamp-2 leading-snug">
                 {{ $name }}
             </div>
         </div>
 
-        <div class="flex items-end justify-between gap-2 pt-3 border-t border-zinc-100">
-            <div class="min-w-0">
-                <div class="text-base xl:text-lg font-bold text-zinc-900 whitespace-nowrap leading-tight">
+        <div class="mt-2 sm:mt-3 pt-2 border-t border-black/[0.06] space-y-1.5">
+            <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight">
+                <span class="text-[15px] sm:text-base xl:text-[17px] font-bold text-[#1d1d1f] whitespace-nowrap tabular-nums">
                     @if($hasPriceRange)
                         {{ __('от :price', ['price' => '€' . number_format($displayPrice, 2)]) }}
                     @else
                         €{{ number_format($displayPrice, 2) }}
                     @endif
-                </div>
+                </span>
                 @if(!empty($oldPrice))
-                    <div class="text-xs text-[#6e6e73] line-through whitespace-nowrap mt-0.5">€{{ number_format((float) $oldPrice, 2) }}</div>
+                    <span class="text-[11px] sm:text-xs text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
+                        €{{ number_format((float) $oldPrice, 2) }}
+                    </span>
                 @endif
             </div>
 
-            <div class="relative z-20 shrink-0">
-                <a href="{{ $detailUrl }}" class="adidas-card-action-btn" title="{{ __('Открыть') }}" aria-label="{{ __('Открыть') }}">
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            @if($merchant !== '')
+                <div class="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#515154]">
+                    <span class="truncate font-medium">{{ $merchant }}</span>
+                    <svg class="w-3.5 h-3.5 shrink-0 text-[#515154] group-hover:text-[#0066cc] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                         fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M9 7h8v8" />
                     </svg>
-                </a>
-            </div>
+                </div>
+            @endif
         </div>
     </div>
 </div>

@@ -547,18 +547,25 @@
                     >
                         @foreach($subcategories as $sub)
                             @php $isSubActive = $activeSubIndex !== null && (int)$activeSubIndex === (int)$sub['index']; @endphp
-                            @if(!empty($sub['url']))
+                           @if(!empty($sub['url']))
                                 <a href="{{ $sub['url'] }}"
                                    draggable="false"
-                                   class="flex flex-col items-center justify-between w-24 sm:w-28 shrink-0 p-2.5 rounded-2xl bg-white border border-black/[0.06] hover:border-[#0066cc]/40 transition-all text-center">
-                                    <div class="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center overflow-hidden rounded-xl bg-[#f5f5f7] p-1 mb-2 pointer-events-none">
+                                   class="inline-flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 shrink-0 rounded-2xl bg-white border border-black/[0.08] hover:border-[#0066cc]/45 hover:bg-[#f8fbff] transition-all text-left">
+                                    <div class="w-11 h-11 sm:w-12 sm:h-12 shrink-0 flex items-center justify-center overflow-hidden rounded-xl bg-[#f5f5f7] p-0.5 pointer-events-none">
                                         @if(!empty($sub['image']))
-                                            <img src="{{ $sub['image'] }}" alt="{{ $sub['label'] }}" width="64" height="64" loading="lazy" draggable="false" class="w-full h-full object-contain mix-blend-multiply">
+                                            <img src="{{ $sub['image'] }}"
+                                                 alt="{{ $sub['label'] }}"
+                                                 width="48"
+                                                 height="48"
+                                                 loading="lazy"
+                                                 decoding="async"
+                                                 draggable="false"
+                                                 class="w-full h-full object-contain mix-blend-multiply scale-105">
                                         @else
                                             <span class="app-text-xs font-bold text-[#6e6e73]">{{ mb_substr($sub['label'], 0, 2) }}</span>
                                         @endif
                                     </div>
-                                    <span class="app-text-xs font-medium text-[#1d1d1f] line-clamp-2 leading-tight">
+                                    <span class="text-[13px] sm:text-sm font-medium text-[#1d1d1f] leading-tight whitespace-nowrap">
                                         {{ $sub['label'] }}
                                     </span>
                                 </a>

@@ -20,18 +20,18 @@ class HomeController extends Controller
         $locale = app()->getLocale();
         $tiles = $categoryTiles->get();
 
-        // 1. Единственный товарный блок главной — Рекомендуемые предложения (12 товаров = 2 ряда по 6)
+       // 1. Управляемая витрина главной — 12 отборных товаров со скидками
         $recommendedBlock = Cache::remember(
-            "home.recommended_block.v3.{$locale}",
-            now()->addHours(48),
+            "home.recommended_block.v4.{$locale}",
+            now()->addHours(24),
             function () use ($localizer, $locale, $tiles) {
-                $target = $this->resolveBlockTarget($tiles, ['clothing', 'sales-offers'], 'Guess');
+                $target = $this->resolveBlockTarget($tiles, ['sales-offers', 'clothing'], 'Guess');
 
                 $rawCards = Cache::remember(
-                    'home.recommended_block.raw.v3',
-                    now()->addHours(48),
+                    'home.recommended_block.raw.v4',
+                    now()->addHours(24),
                     fn () => $this->fetchBlockCards(
-                        ['modivo', 'notos', 'stradivarius', 'markakis', 'cosselie', 'notino', 'samsonite', 'epapoutsia', 'adidas'],
+                        ['modivo', 'epapoutsia', 'notos', 'samsonite', 'adidas', 'stradivarius', 'notino', 'markakis', 'cosselie'],
                         self::RECOMMENDED_LIMIT
                     )
                 );
@@ -47,7 +47,7 @@ class HomeController extends Controller
 
                 return [
                     'title' => __('Рекомендуемые предложения'),
-                    'subtitle' => __('Подборка оригинальной одежды, сумок и аксессуаров от мировых брендов'),
+                    'subtitle' => __('Отборные предложения со скидками из официальных магазинов'),
                     'cta' => __('Все предложения'),
                     'url' => $target['url'],
                     'count' => (int) $target['count'],
@@ -76,7 +76,7 @@ class HomeController extends Controller
         // 3. Пилюли популярных брендов (ровно 8 брендов + кнопка "...")
         $popularBrands = $this->buildPopularBrandPills($categoryTiles, $allBrandsIndex);
 
-        // 4. Ровно 8 плиток на главной в порядке шторки: Скидки + 7 департаментов L1 (без дубля kids)
+        // 4. Ровно 8 категорий на главной: Скидки + 7 департаментов L1 (без дубля kids)
         $tilesCollection = collect($tiles);
         $salesTile = $tilesCollection->firstWhere('slug', 'sales-offers');
         $l1Tiles = $tilesCollection->reject(
@@ -255,7 +255,9 @@ class HomeController extends Controller
     }
 
     /**
-     * Двухшаговая выборка (сначала только id, затем один PK-запрос), чтобы не тащить широкие поля в sort-буфер MariaDB.
+     * Отбирает презентабельную витрину для главной:
+     * видимые скидки (>= 20%), без дешёвой мелочёвки (носки, брелоки и т.п.),
+     * максимум 1 товар на бренд и равномерный микс магазинов.
      *
      * @param  string[]  $feeds
      * @return array<int, array<string, mixed>>
@@ -272,11 +274,31 @@ class HomeController extends Controller
                 ->where('in_stock', true)
                 ->whereNotNull('image_url')
                 ->where('image_url', '!=', '')
+                ->where('discount_percent', '>=', 20)
+                ->where('price', '>=', 29)
+                ->whereColumn('old_price', '>', 'price')
                 ->orderByDesc('priority_score')
-                ->orderByDesc('id')
-                ->limit(24)
+                ->orderByDesc('discount_percent')
+                ->limit(36)
                 ->pluck('id')
                 ->all();
+
+            // Мягкий фолбэк для фидов с более умеренными скидками
+            if (count($ids) < 6) {
+                $ids = DB::table('feed_products')
+                    ->where('feed', $feed)
+                    ->where('is_active', true)
+                    ->where('in_stock', true)
+                    ->whereNotNull('image_url')
+                    ->where('image_url', '!=', '')
+                    ->where('discount_percent', '>=', 10)
+                    ->where('price', '>=', 20)
+                    ->orderByDesc('priority_score')
+                    ->orderByDesc('discount_percent')
+                    ->limit(24)
+                    ->pluck('id')
+                    ->all();
+            }
 
             if ($ids !== []) {
                 $idsByFeed[$feed] = $ids;
@@ -295,45 +317,76 @@ class HomeController extends Controller
             ->get()
             ->keyBy('id');
 
-        $pool = collect();
-        foreach ($idsByFeed as $ids) {
-            $chunk = collect($ids)
-                ->map(fn ($id) => $modelsById->get($id))
-                ->filter()
-                ->unique(fn (FeedProduct $p) => $p->model_code ?: $p->sku);
+        // Отсеиваем не-витринную мелочёвку, чтобы после hero-баннера не выпадали носки и брелоки
+        $excludePattern = '/\b(socks?|anklet|briefs?|boxers?|panties|thong|keychain|keyring|lanyard|shoelace|laces|insole|soap|cotton\s*pad|sharpener|cable|adapter|screen\s*protector)\b|носк|трус|брелок|шнурк|стельк|мыло|καλτσ|κάλτσ|μπρελόκ|κορδόν|πάτοι|σαπούν/iu';
 
-            $pool = $pool->merge($chunk);
+        $queuesByFeed = [];
+        foreach ($idsByFeed as $feed => $ids) {
+            $items = collect($ids)
+                ->map(fn ($id) => $modelsById->get($id))
+                ->filter(function (?FeedProduct $p) use ($excludePattern): bool {
+                    if (!$p) {
+                        return false;
+                    }
+                    $name = (string) $p->name;
+                    if ($name === '' || preg_match($excludePattern, $name) === 1) {
+                        return false;
+                    }
+                    return true;
+                })
+                ->unique(fn (FeedProduct $p) => $p->model_code ?: $p->sku)
+                ->values();
+
+            if ($items->isNotEmpty()) {
+                $queuesByFeed[$feed] = $items;
+            }
         }
 
-        $byBrand = $pool->groupBy(fn (FeedProduct $p) => mb_strtolower((string) ($p->brand ?: $p->feed)));
         $balanced = [];
+        $usedBrands = [];
         $usedModels = [];
 
-        while (count($balanced) < $limit && $byBrand->isNotEmpty()) {
-            foreach ($byBrand->keys()->all() as $brandKey) {
-                $items = $byBrand->get($brandKey);
-                if (!$items || $items->isEmpty()) {
-                    $byBrand->forget($brandKey);
-                    continue;
-                }
+        // Раунд-робин по магазинам с лимитом 1 товар = 1 бренд
+        while (count($balanced) < $limit && $queuesByFeed !== []) {
+            $progressed = false;
 
-                /** @var FeedProduct $item */
-                $item = $items->shift();
-                $dedupKey = mb_strtolower((string) ($item->model_code ?: $item->name));
-                if (!isset($usedModels[$dedupKey])) {
-                    $usedModels[$dedupKey] = true;
-                    $balanced[] = $item->toCard();
-                }
+            foreach (array_keys($queuesByFeed) as $feed) {
+                $queue = $queuesByFeed[$feed];
+                $picked = null;
 
-                if ($items->isEmpty()) {
-                    $byBrand->forget($brandKey);
-                } else {
-                    $byBrand->put($brandKey, $items);
-                }
+                while ($queue->isNotEmpty()) {
+                    /** @var FeedProduct $candidate */
+                    $candidate = $queue->shift();
+                    $brandKey = mb_strtolower(trim((string) ($candidate->brand ?: $candidate->feed)));
+                    $modelKey = mb_strtolower(trim((string) ($candidate->model_code ?: $candidate->name)));
 
-                if (count($balanced) >= $limit) {
+                    if (isset($usedBrands[$brandKey]) || isset($usedModels[$modelKey])) {
+                        continue;
+                    }
+
+                    $usedBrands[$brandKey] = true;
+                    $usedModels[$modelKey] = true;
+                    $picked = $candidate;
                     break;
                 }
+
+                if ($queue->isEmpty()) {
+                    unset($queuesByFeed[$feed]);
+                } else {
+                    $queuesByFeed[$feed] = $queue;
+                }
+
+                if ($picked !== null) {
+                    $balanced[] = $picked->toCard();
+                    $progressed = true;
+                    if (count($balanced) >= $limit) {
+                        break;
+                    }
+                }
+            }
+
+            if (!$progressed) {
+                break;
             }
         }
 
