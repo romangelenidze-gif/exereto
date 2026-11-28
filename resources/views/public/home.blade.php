@@ -11,12 +11,18 @@
             : (is_file(public_path('images/home-banners/fashion.webp')) ? 'images/home-banners/fashion.webp' : null));
 
     $heroMobile = is_file(public_path('images/home-banners/hero-mobile.webp'))
-    $heroDesktopUrl = $heroDesktop ? '/' . $heroDesktop . '?v=' . filemtime(public_path($heroDesktop)) : null;
-    $heroMobileUrl = $heroMobile ? '/' . $heroMobile . '?v=' . filemtime(public_path($heroMobile)) : null;
         ? 'images/home-banners/hero-mobile.webp'
         : (is_file(public_path('images/home-banners/hero-mobile.jpg'))
             ? 'images/home-banners/hero-mobile.jpg'
             : $heroDesktop);
+
+    $heroDesktopUrl = $heroDesktop
+        ? '/' . $heroDesktop . '?v=' . filemtime(public_path($heroDesktop))
+        : null;
+
+    $heroMobileUrl = $heroMobile
+        ? '/' . $heroMobile . '?v=' . filemtime(public_path($heroMobile))
+        : null;
 
     $brandsDisplay = '1 000';
     $maxDisc = (int) ($maxCatalogDiscount ?? 70);
