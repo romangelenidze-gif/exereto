@@ -238,14 +238,14 @@
                 </div>
 
                 <div class="flex lg:grid lg:grid-cols-9 gap-2.5 xl:gap-3.5 overflow-x-auto lg:overflow-visible snap-x snap-mandatory scroll-px-4 pb-1 lg:pb-0 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    @foreach($homeCategories as$tile)
+                    @foreach($homeCategories as $tile)
                         @php
                             $tSlug = is_array($tile) ? ($tile['slug'] ?? '') : ($tile->slug ?? '');
                             $tLabel = is_array($tile) ? ($tile['label'] ?? $tile['title'] ?? $tile['name'] ?? '') : ($tile->label ?? $tile->title ?? $tile->name ?? '');
                             $tImg = is_array($tile) ? ($tile['image'] ?? null) : ($tile->image ?? null);
                             $tUrl = is_array($tile) ? ($tile['url'] ?? null) : ($tile->url ?? null);
-                            if (empty($tUrl) &&$tSlug !== '') {
-                                $tUrl = route('feed-category.show', ['slug' =>$tSlug]);
+                            if (empty($tUrl) && $tSlug !== '') {
+                                $tUrl = route('feed-category.show', ['slug' => $tSlug]);
                             }
 
                             $editorialRel = 'images/categories/home/' . $tSlug . '.webp';$hasEditorial = $tSlug !== '' && is_file(public_path($editorialRel));
@@ -319,7 +319,7 @@
                 </div>
 
                 <div class="flex lg:grid lg:grid-cols-9 gap-2 lg:gap-3 overflow-x-auto lg:overflow-visible snap-x snap-mandatory scroll-px-4 pb-1 lg:pb-0 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    @foreach($popularBrands as$brand)
+                    @foreach($popularBrands as $brand)
                         <a href="{{ $brand['url'] }}"
                            @click="loading = true"
                            class="home-brand-pill shrink-0 snap-start min-w-[120px] lg:min-w-0">
@@ -359,7 +359,7 @@
                 </div>
 
                 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 lg:gap-4">
-                    @foreach($recommendedBlock['products'] as $index =>$product)
+                    @foreach($recommendedBlock['products'] as $index => $product)
                         <x-public-ui.product-card :product="$product" :is-first="$index === 0" />
                     @endforeach
                 </div>
