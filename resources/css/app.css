@@ -1660,117 +1660,133 @@ html .pswp {
     }
 }
 
-/* 4. Новые editorial-карточки категорий на главной (4×2 на ПК) */
-.home-cat-card {
+/* Парящая тёмная карточка брендов поверх единого баннера (десктоп) */
+.aura-card-floating {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1.5rem;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background:
+        radial-gradient(circle at 100% 100%, rgba(0, 113, 227, 0.55) 0%, rgba(16, 50, 99, 0.45) 38%, transparent 72%),
+        rgba(14, 17, 25, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32);
+    transition: transform 0.25s var(--apple-ease), border-color 0.25s var(--apple-ease), box-shadow 0.25s var(--apple-ease);
+}
+
+.aura-card-floating:hover {
+    transform: translateY(-2px);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.4);
+}
+
+/* Полнокадровые плитки категорий на главной (как на editorial-референсе) */
+.home-cat-tile {
     position: relative;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     height: 112px;
-    padding: 0.875rem;
-    border-radius: 1.25rem;
-    background-color: #eceef2;
-    border: 1px solid rgba(0, 0, 0, 0.04);
+    border-radius: 1.125rem;
+    background: linear-gradient(145deg, #e7e6e3 0%, #dcdbd8 100%);
     overflow: hidden;
     text-decoration: none;
-    transition: background-color 0.2s var(--apple-ease), border-color 0.2s var(--apple-ease), transform 0.2s var(--apple-ease);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+    transition: transform 0.25s var(--apple-ease), box-shadow 0.25s var(--apple-ease);
 }
 
-.home-cat-card:hover {
-    background-color: #e6ebf3;
-    border-color: rgba(0, 102, 204, 0.22);
+.home-cat-tile:hover {
     transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.1);
 }
 
-.home-cat-card--sales {
-    background: linear-gradient(135deg, #f3ecee 0%, #eceef2 100%);
+.home-cat-tile--sales {
+    background: linear-gradient(135deg, #efe4e6 0%, #dfd2d6 100%);
 }
 
-.home-cat-card__media {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    bottom: 0.5rem;
-    width: 46%;
-    display: flex;
+.home-cat-tile--all {
     align-items: center;
     justify-content: center;
-    pointer-events: none;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: none;
 }
 
-.home-cat-card__content {
-    position: relative;
+.home-cat-tile__scrim {
+    position: absolute;
+    inset: 0;
     z-index: 1;
-    max-width: 58%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(16, 18, 24, 0) 36%, rgba(16, 18, 24, 0.34) 64%, rgba(16, 18, 24, 0.82) 100%);
 }
 
-.home-cat-card__title {
-    font-size: 0.9375rem;
+.home-cat-tile__bar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.625rem 0.625rem 0.625rem 0.75rem;
+}
+
+.home-cat-tile__title {
+    font-size: 0.875rem;
     font-weight: 700;
     line-height: 1.15;
-    letter-spacing: -0.015em;
-    color: #1d1d1f;
-}
-
-.home-cat-card__sub {
-    font-size: 0.72rem;
-    line-height: 1.3;
-    color: #515154;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
 
-.home-cat-card__arrow {
-    position: absolute;
-    right: 0.625rem;
-    bottom: 0.625rem;
-    z-index: 2;
-    width: 1.875rem;
-    height: 1.875rem;
+.home-cat-tile__arrow {
+    width: 1.75rem;
+    height: 1.75rem;
     border-radius: 9999px;
     background-color: #ffffff;
     color: #1d1d1f;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    flex-shrink: 0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
     transition: transform 0.2s var(--apple-ease), color 0.2s var(--apple-ease);
 }
 
-.home-cat-card:hover .home-cat-card__arrow {
+.home-cat-tile:hover .home-cat-tile__arrow {
     transform: translateX(2px);
     color: #0066cc;
 }
 
+@media (min-width: 640px) {
+    .home-cat-tile {
+        height: 132px;
+    }
+}
+
 @media (min-width: 1024px) {
-    .home-cat-card {
+    .home-cat-tile {
         height: 158px;
-        padding: 1.125rem 1.25rem;
+        border-radius: 1.25rem;
     }
 
-    .home-cat-card__media {
-        top: 0.75rem;
-        right: 0.75rem;
-        bottom: 0.75rem;
-        width: 48%;
+    .home-cat-tile__bar {
+        padding: 0.875rem 0.875rem 0.875rem 1.125rem;
     }
 
-    .home-cat-card__title {
-        font-size: 1.125rem;
+    .home-cat-tile__title {
+        font-size: 1.0625rem;
     }
 
-    .home-cat-card__sub {
-        font-size: 0.8125rem;
-    }
-
-    .home-cat-card__arrow {
-        right: 0.875rem;
-        bottom: 0.875rem;
+    .home-cat-tile__arrow {
         width: 2.125rem;
         height: 2.125rem;
     }
