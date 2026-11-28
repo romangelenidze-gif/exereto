@@ -1504,7 +1504,27 @@ html .pswp {
     transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-/* Парящая тёмная карточка брендов поверх единого баннера на ПК — яркое сине-фиолетовое свечение в правом нижнем углу */
+.aura-card-circle {
+    display: grid;
+    place-items: center;
+    background: #ffffff;
+    color: #0c1f3a;
+    border-radius: 9999px;
+    flex-shrink: 0;
+    transition: transform 0.2s ease;
+}
+
+.aura-card:hover .aura-card-circle {
+    transform: scale(1.06);
+}
+
+.aura-count {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.06em;
+    line-height: 0.94;
+}
+
+/* Парящая тёмная карточка брендов поверх единого баннера на ПК — сине-фиолетовое свечение */
 .aura-card-floating {
     position: relative;
     overflow: hidden;
@@ -1614,7 +1634,7 @@ html .pswp {
     }
 }
 
-/* 3. Popular Brands: без теней, тонкая выразительная обводка и чистая типографика */
+/* Popular Brands: без теней, тонкая обводка и чистая типографика */
 .home-brand-pill {
     display: flex;
     align-items: center;
@@ -1635,13 +1655,6 @@ html .pswp {
     cursor: pointer;
 }
 
-@media (min-width: 1024px) {
-    .home-brand-pill {
-        height: 4rem;
-        font-size: 1.0625rem;
-    }
-}
-
 .home-brand-pill:hover {
     border-color: #1d1d1f;
     background-color: #fafafa;
@@ -1652,33 +1665,6 @@ html .pswp {
         height: 3.5rem;
         font-size: 1.0625rem;
     }
-}
-
-/* Парящая тёмная карточка брендов поверх единого баннера на ПК — яркое сине-фиолетовое свечение в правом нижнем углу */
-.aura-card-floating {
-    position: relative;
-    overflow: hidden;
-    border-radius: 1.5rem;
-    color: #ffffff;
-    border: 1px solid rgba(167, 139, 250, 0.34);
-    background:
-        radial-gradient(circle at 100% 100%, rgba(139, 92, 246, 0.88) 0%, rgba(79, 70, 229, 0.64) 24%, rgba(37, 99, 235, 0.34) 48%, transparent 72%),
-        radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.14) 0%, transparent 45%),
-        rgba(12, 14, 22, 0.88);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    box-shadow:
-        0 20px 44px rgba(0, 0, 0, 0.38),
-        0 0 36px rgba(99, 102, 241, 0.28),
-        inset 0 -1px 0 rgba(196, 181, 253, 0.45),
-        inset -1px 0 0 rgba(147, 197, 253, 0.32);
-    transition: transform 0.25s var(--apple-ease), border-color 0.25s var(--apple-ease), box-shadow 0.25s var(--apple-ease);
-}
-
-.aura-card-floating:hover {
-    transform: translateY(-2px);
-    border-color: rgba(255, 255, 255, 0.28);
-    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.4);
 }
 
 /* Полнокадровые квадратные плитки категорий в 1 ряд (9 штук на ПК) */
