@@ -76,8 +76,17 @@ class HomeController extends Controller
         // 3. Пилюли популярных брендов (ровно 8 брендов + кнопка "...")
         $popularBrands = $this->buildPopularBrandPills($categoryTiles, $allBrandsIndex);
 
-        // 4. Первые 8 категорий для горизонтальной плитки на главной
-        $homeCategories = array_slice(is_array($tiles) ? $tiles : iterator_to_array($tiles), 0, 8);
+        // 4. Ровно 8 плиток на главной в порядке шторки: Скидки + 7 департаментов L1 (без дубля kids)
+        $tilesCollection = collect($tiles);
+        $salesTile = $tilesCollection->firstWhere('slug', 'sales-offers');
+        $l1Tiles = $tilesCollection->reject(
+            fn ($t) => in_array($t['slug'] ?? '', ['sales-offers', 'kids'], true)
+        );
+        $homeCategories = collect($salesTile ? [$salesTile] : [])
+            ->merge($l1Tiles)
+            ->take(8)
+            ->values()
+            ->all();
 
         return view('public.home', compact(
             'recommendedBlock',
