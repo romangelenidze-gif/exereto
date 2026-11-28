@@ -11,6 +11,8 @@
             : (is_file(public_path('images/home-banners/fashion.webp')) ? 'images/home-banners/fashion.webp' : null));
 
     $heroMobile = is_file(public_path('images/home-banners/hero-mobile.webp'))
+    $heroDesktopUrl = $heroDesktop ? '/' . $heroDesktop . '?v=' . filemtime(public_path($heroDesktop)) : null;
+    $heroMobileUrl = $heroMobile ? '/' . $heroMobile . '?v=' . filemtime(public_path($heroMobile)) : null;
         ? 'images/home-banners/hero-mobile.webp'
         : (is_file(public_path('images/home-banners/hero-mobile.jpg'))
             ? 'images/home-banners/hero-mobile.jpg'
@@ -45,15 +47,15 @@
             <div class="relative rounded-[20px] lg:rounded-[24px] overflow-hidden bg-[#18273e] shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
                 <div class="relative h-[288px] sm:h-[330px] lg:h-[440px] xl:h-[460px] flex flex-col justify-end lg:justify-between">
 
-                    @if($heroDesktop ||$heroMobile)
+                    @if($heroDesktopUrl || $heroMobileUrl)
                         <picture class="absolute inset-0 w-full h-full pointer-events-none">
-                            @if($heroMobile)
-                                <source media="(max-width: 767px)" srcset="/{{ $heroMobile }}">
+                            @if($heroMobileUrl)
+                                <source media="(max-width: 767px)" srcset="{{ $heroMobileUrl }}">
                             @endif
-                            @if($heroDesktop)
-                                <source media="(min-width: 768px)" srcset="/{{ $heroDesktop }}">
+                            @if($heroDesktopUrl)
+                                <source media="(min-width: 768px)" srcset="{{ $heroDesktopUrl }}">
                             @endif
-                            <img src="/{{ $heroDesktop ?: $heroMobile }}"
+                            <img src="{{ $heroDesktopUrl ?: $heroMobileUrl }}"
                                  alt="{{ __('Мы не продаём. Мы помогаем покупать!') }}"
                                  width="1600"
                                  height="460"
