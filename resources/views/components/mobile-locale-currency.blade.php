@@ -3,7 +3,7 @@
     $currentLocale = app()->getLocale();
     $currentCurrency = $currency->code();
     $currentSymbol = $currency->symbol();
-    $rateFormatted = number_format($currency->eurToGelRate(), 4, '.', '');
+    $rateFormatted = number_format($currency->eurToGelRate(), 2, '.', '');
 
     $languages = [
         'en' => 'English',

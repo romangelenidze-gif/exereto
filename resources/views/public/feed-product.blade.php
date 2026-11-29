@@ -55,7 +55,7 @@
              }"
              @pswp-change="activeIndex = $event.detail">
 
-            <div class="relative flex flex-col-reverse sm:flex-row items-center gap-3 sm:gap-5 rounded-[24px] bg-[#f5f5f7] p-4 sm:p-6 select-none">
+            <div class="relative flex flex-col-reverse sm:flex-row items-center gap-3 sm:gap-5 rounded-[24px] bg-white border border-black/[0.07] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-4 sm:p-6 select-none">
 
                 {{-- Вертикальная колонка миниатюр слева (на мобильном — снизу), максимум 5 img в DOM --}}
                 @if($totalImages > 1)
@@ -71,7 +71,7 @@
                                         data-pswp-index="{{ $index }}"
                                         data-pswp-alt="{{ $title }}"
                                         :class="activeIndex >= {{ $index }} ? 'border-zinc-900 shadow-sm' : 'border-black/10 hover:border-black/30'"
-                                        class="relative w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-white border overflow-hidden cursor-pointer transition-all shrink-0"
+                                        class="relative w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-[#f5f5f7] border overflow-hidden cursor-pointer transition-all shrink-0"
                                         aria-label="{{ __('Показать все фото') }} (+{{ $overflowCount }})">
                                     <img src="{{ $thumbUrl }}"
                                          alt=""
@@ -87,7 +87,7 @@
                                 <button type="button"
                                         @click="activeIndex = {{ $index }}"
                                         :class="activeIndex === {{ $index }} ? 'border-zinc-900 shadow-sm' : 'border-black/10 hover:border-black/30 opacity-80 hover:opacity-100'"
-                                        class="w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-white border p-1.5 overflow-hidden cursor-pointer transition-all flex items-center justify-center shrink-0"
+                                        class="w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-[#f5f5f7] border p-1.5 overflow-hidden cursor-pointer transition-all flex items-center justify-center shrink-0"
                                         aria-label="{{ __('Фото') }} {{ $index + 1 }}">
                                     <img src="{{ $thumbUrl }}"
                                          alt=""
@@ -101,7 +101,7 @@
                     </div>
                 @endif
 
-                {{-- Главная сцена фото со стрелками < > и бесшовным фоном --}}
+                {{-- Главная сцена фото со стрелками < > и натуральными цветами без mix-blend-multiply --}}
                 <div class="relative flex-1 min-w-0 w-full flex items-center justify-center aspect-square max-h-[520px]">
 
                     @if($product->discount_percent > 0)
@@ -140,10 +140,10 @@
                                  src="{{ $images[0] }}"
                                  alt="{{ $title }}"
                                  fetchpriority="high"
-                                 class="max-w-full max-h-full object-contain mix-blend-multiply transition-opacity duration-200">
+                                 class="max-w-full max-h-full object-contain transition-opacity duration-200">
                         </button>
 
-                        <span class="pointer-events-none absolute right-1 bottom-1 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/80 text-zinc-600 text-xs font-medium shadow-sm">
+                        <span class="pointer-events-none absolute right-1 bottom-1 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5f5f7] text-zinc-600 text-xs font-medium">
                             @if($totalImages > 1)
                                 <span x-text="(activeIndex + 1) + ' / ' + images.length">1 / {{ $totalImages }}</span>
                             @endif
@@ -154,6 +154,13 @@
                     @endif
                 </div>
             </div>
+
+            @if($totalImages <= 1)
+                <p class="mt-2.5 text-center text-xs text-[#6e6e73]">
+                    {{ __('Больше фото этого товара:') }}
+                    <a href="{{ $outboundUrl }}" target="_blank" rel="sponsored nofollow noopener noreferrer" class="text-[#0066cc] hover:underline underline-offset-2">{{ __('смотреть на :store', ['store' => $storeName]) }}</a>
+                </p>
+            @endif
 
             <p class="apple-pdp-photo-note">
                 {{ __('Больше фото этого товара:') }}
@@ -176,7 +183,7 @@
                 </div>
                 @if($currency->isGel())
                     <p class="text-xs text-[#6e6e73] tabular-nums">
-                        {{ __('Цена магазина') }}: €{{ number_format((float) $product->price, 2) }} &middot; {{ __('курс NBG') }} (1 € = {{ number_format($currency->eurToGelRate(), 4, '.', '') }} ₾)
+                        {{ __('Цена магазина') }}: €{{ number_format((float) $product->price, 2) }} &middot; {{ __('курс NBG') }} (1 € = {{ number_format($currency->eurToGelRate(), 2, '.', '') }} ₾)
                     </p>
                 @endif
             </div>

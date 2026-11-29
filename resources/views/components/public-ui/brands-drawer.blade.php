@@ -128,7 +128,7 @@
              x-transition:leave-start="opacity-100"
              x-transition:leave-end="opacity-0"
              @click="closeDrawer()"
-             class="fixed inset-0 bg-white/60 backdrop-blur-md will-change-[opacity]"
+             class="fixed inset-0 bg-black/50"
         ></div>
 
         <!-- Выдвижная панель -->
