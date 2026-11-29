@@ -31,16 +31,20 @@ class FeedProductController extends Controller
         }
 
         if (!$product->is_active) {
-            // 1. Дубль по EAN, скрытый дедупликатором -> 301 на активного победителя
-            if ($product->cascade_hidden && !empty($product->ean)) {
-                $winner = FeedProduct::query()
-                    ->where('ean', $product->ean)
+            // 1. Товар неактивен, но есть активный лидер в группе офферов или по EAN -> 301
+            if (!empty($product->offer_group_key) || ($product->cascade_hidden && !empty($product->ean))) {$winner = FeedProduct::query()
                     ->where('is_active', true)
+                    ->where('cascade_hidden', false)
+                    ->when(
+                        !empty($product->offer_group_key),
+                        fn ($q) => $q->where('offer_group_key',$product->offer_group_key),
+                        fn ($q) => $q->where('ean',$product->ean)
+                    )
                     ->orderByDesc('in_stock')
-                    ->orderByDesc('priority_score')
+                    ->orderBy('price')
                     ->first(['feed', 'sku']);
 
-                if ($winner && ($winner->feed !== $product->feed || $winner->sku !== $product->sku)) {
+                if ($winner && ($winner->feed !==$product->feed || $winner->sku !==$product->sku)) {
                     return redirect()->route('feed-product.show', [
                         'feed' => $winner->feed,
                         'sku' => $winner->sku,
@@ -77,37 +81,37 @@ class FeedProductController extends Controller
                 : [$product->only(['id', 'feed', 'sku', 'colour', 'variant_label', 'price', 'in_stock', 'image_url'])]
         );
 
-        [$colorways, $variantOptions, $variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings, $currency);
+        [$colorways, $variantOptions,$variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings,$currency);
 
         $rawRelated = Cache::remember(
-            "product:related_raw:v3:{$feed}:{$product->category_top}:{$product->gender}:{$product->id}",
+            "product:related_raw:v4:{$feed}:{$product->category_top}:{$product->gender}:{$product->id}",
             now()->addHours(4),
             fn () => FeedProduct::query()
                 ->where('feed', $feed)
                 ->where('id', '!=', $product->id)
-                ->when($product->model_code, fn ($q) => $q->where(function ($sub) use ($product) {
-                    $sub->whereNull('model_code')->orWhere('model_code', '!=', $product->model_code);
+                ->when($product->model_code, fn ($q) =>$q->where(function ($sub) use ($product) {
+                    $sub->whereNull('model_code')->orWhere('model_code', '!=',$product->model_code);
                 }))
                 ->where('is_active', true)
+                ->where('cascade_hidden', false)
                 ->where('in_stock', true)
-                ->when($product->category_top, fn ($q) => $q->where('category_top', $product->category_top))
-                ->when($product->gender, fn ($q) => $q->where('gender', $product->gender))
+                ->when($product->category_top, fn ($q) => $q->where('category_top',$product->category_top))
+                ->when($product->gender, fn ($q) => $q->where('gender',$product->gender))
                 ->limit(36)
                 ->get()
                 ->unique(fn (FeedProduct $p) => $p->model_code ?: $p->sku)
                 ->take(12)
-                ->map(fn (FeedProduct $p) => $p->toCard())
+                ->map(fn (FeedProduct $p) =>$p->toCard())
                 ->values()
                 ->all()
         );
 
         $relatedProducts = collect(Cache::remember(
-            "product:related_loc:v3:{$locale}:{$product->id}",
+            "product:related_loc:v4:{$locale}:{$product->id}",
             now()->addHours(4),
-            fn () => $localizer->localizeCardTitles($rawRelated, $locale)
+            fn () => $localizer->localizeCardTitles($rawRelated,$locale)
         ))->map(function (array $card) {
-            if (!empty($card['feed']) && !empty($card['sku'])) {
-                $card['url'] = route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']]);
+            if (!empty($card['feed']) && !empty($card['sku'])) {$card['url'] = route('feed-product.show', ['feed' => $card['feed'], 'sku' =>$card['sku']]);
             }
 
             return $card;
@@ -116,19 +120,63 @@ class FeedProductController extends Controller
         $localized = Cache::remember(
             "product:localized:v2:{$locale}:{$product->id}",
             now()->addHours(4),
-            fn () => $localizer->localizeProduct($product, $locale)
+            fn () => $localizer->localizeProduct($product,$locale)
         );
 
-        $previous = url()->previous();
-        $backUrl = str_contains($previous, '/product-search') ? $previous : route('product-search');
+        $previous = url()->previous();$backUrl = str_contains($previous, '/product-search') ?$previous : route('product-search');
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);
-        $canonicalUrl = route('feed-product.show', ['feed' => $product->feed, 'sku' => $product->sku]);
+
+        [$storeOffers,$offerAllSizes, $offerLeader] =$this->buildStoreOffers($product,$currency);
+
+        $canonicalProduct = $offerLeader ?? $product;
+        $canonicalUrl = route('feed-product.show', ['feed' => $canonicalProduct->feed, 'sku' =>$canonicalProduct->sku]);
 
         $schemaImages = array_values(array_filter(
-            is_array($product->image_urls) && $product->image_urls !== []
+            is_array($product->image_urls) &&$product->image_urls !== []
                 ? $product->image_urls
                 : [$product->image_url]
         ));
+
+        if (count($storeOffers) > 1) {$inStockOfferPrices = array_values(array_map(
+                fn (array $o) =>$o['price_eur'],
+                array_filter($storeOffers, fn (array$o) => $o['in_stock'] &&$o['price_eur'] > 0)
+            ));
+            $pricePool =$inStockOfferPrices !== []
+                ? $inStockOfferPrices
+                : array_column($storeOffers, 'price_eur');
+            $lowPriceEur = (float) min($pricePool);
+            $highPriceEur = (float) max($pricePool);
+
+            $schemaOffers = [
+                '@type' => 'AggregateOffer',
+                'priceCurrency' => $currency->code(),
+                'lowPrice' => number_format($currency->convert($lowPriceEur), 2, '.', ''), 'highPrice' => number_format($currency->convert($highPriceEur), 2, '.', ''), 'offerCount' => count($storeOffers),
+                'offers' => array_map(fn (array $o) => [
+                    '@type' => 'Offer',
+                    'url' => $o['detail_url'],
+                    'priceCurrency' => $currency->code(),
+                    'price' => number_format($currency->convert($o['price_eur']), 2, '.', ''), 'availability' =>$o['in_stock']
+                        ? 'https://schema.org/InStock'
+                        : 'https://schema.org/OutOfStock',
+                    'itemCondition' => 'https://schema.org/NewCondition',
+                    'seller' => [
+                        '@type' => 'Organization',
+                        'name' => $o['store_name'],
+                    ],
+                ], $storeOffers),
+            ];
+        } else {
+            $lowPriceEur = (float)$product->price;
+            $schemaOffers = [
+                '@type' => 'Offer',
+                'url' => $canonicalUrl,
+                'priceCurrency' => $currency->code(),
+                'price' => number_format($currency->convert((float) $product->price), 2, '.', ''), 'availability' =>$isUnavailable
+                    ? 'https://schema.org/OutOfStock'
+                    : 'https://schema.org/InStock',
+                'itemCondition' => 'https://schema.org/NewCondition',
+            ];
+        }
 
         $productSchema = [
             '@context' => 'https://schema.org',
@@ -136,40 +184,37 @@ class FeedProductController extends Controller
             'name' => $localized['title'],
             'sku' => (string) $product->sku,
             'url' => $canonicalUrl,
-            'offers' => [
-                '@type' => 'Offer',
-                'url' => $canonicalUrl,
-                'priceCurrency' => $currency->code(),
-                'price' => number_format($currency->convert((float) $product->price), 2, '.', ''),
-                'availability' => $isUnavailable
-                    ? 'https://schema.org/OutOfStock'
-                    : 'https://schema.org/InStock',
-                'itemCondition' => 'https://schema.org/NewCondition',
-            ],
+            'offers' => $schemaOffers,
         ];
 
         if ($schemaImages !== []) {
-            $productSchema['image'] = $schemaImages;
+            $productSchema['image'] =$schemaImages;
         }
-        if (!empty($product->brand)) {
-            $productSchema['brand'] = [
+        if (!empty($product->brand)) {$productSchema['brand'] = [
                 '@type' => 'Brand',
                 'name' => (string) $product->brand,
             ];
         }
-        if (!empty($product->ean) && preg_match('/^\d{13}$/', (string) $product->ean)) {
-            $productSchema['gtin13'] = (string) $product->ean;
+        if (!empty($product->ean) && preg_match('/^\d{13}$/', (string)$product->ean)) {
+            $productSchema['gtin13'] = (string)$product->ean;
         }
 
-        $metaDescription = trim(sprintf(
-            '%s — %s (%s). %s',
-            $localized['title'],
-            $currency->format((float) $product->price),
-            $storeName,
-            $isUnavailable
-                ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
-                : __('Официальная цена магазина в Греции на Exereto.')
-        ));
+        $metaDescription = count($storeOffers) > 1
+            ? trim(sprintf(
+                '%s — %s (%d). %s',
+                $localized['title'],
+                __('от :price', ['price' => $currency->format($lowPriceEur)]),
+                count($storeOffers),
+                __('Официальная цена магазина в Греции на Exereto.')
+            ))
+            : trim(sprintf(
+                '%s — %s (%s). %s',
+                $localized['title'],
+                $currency->format((float)$product->price),
+                $storeName,$isUnavailable
+                    ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
+                    : __('Официальная цена магазина в Греции на Exereto.')
+            ));
 
         return view('public.feed-product', [
             'product' => $product,
@@ -187,7 +232,112 @@ class FeedProductController extends Controller
             'backUrl' => $backUrl,
             'outboundUrl' => $product->outboundUrl(),
             'storeName' => $storeName,
+            'storeOffers' => $storeOffers,
+            'offerAllSizes' => $offerAllSizes,
+            'canonicalUrl' => $canonicalUrl,
         ]);
+    }
+
+    /**
+     * Загружает все активные предложения этого товара по всем магазинам (модель Skroutz / BestPrice).
+     *
+     * @return array{0: array<int, array<string, mixed>>, 1: string[], 2: ?FeedProduct}
+     */
+    protected function buildStoreOffers(FeedProduct $product, CurrencyService$currency): array
+    {
+        if (empty($product->offer_group_key)) {
+            return [[], [], null];
+        }
+
+        $groupModels = FeedProduct::query()
+            ->where('offer_group_key', $product->offer_group_key)
+            ->where('is_active', true)
+            ->orderByDesc('in_stock')
+            ->orderBy('price')
+            ->orderByDesc('priority_score')
+            ->get([
+                'id', 'feed', 'sku', 'price', 'old_price', 'discount_percent',
+                'in_stock', 'priority_score', 'sizes', 'deep_link', 'merchant_url', 'cascade_hidden',
+            ]);
+
+        if ($groupModels->count() < 2) {
+            return [[], [], null];
+        }
+
+        $leader = $groupModels->first(fn (FeedProduct$m) => !$m->cascade_hidden) ?? $groupModels->first();
+
+        // 1 магазин = 1 лучшее предложение
+        $uniqueByFeed = [];
+        foreach ($groupModels as$m) {
+            if (!isset($uniqueByFeed[$m->feed])) {$uniqueByFeed[$m->feed] =$m;
+            }
+        }
+
+        if (count($uniqueByFeed) < 2) {
+            return [[], [], $leader];
+        }
+
+        $allSizesMap = [];
+        $offers = [];$bestMarked = false;
+
+        foreach ($uniqueByFeed as$m) {
+            $sizes =$m->extractInStockSizeLabels();
+            foreach ($sizes as $sz) {$allSizesMap[mb_strtolower($sz)] =$sz;
+            }
+
+            $isBest = !$bestMarked && (bool)$m->in_stock;
+            if ($isBest) {$bestMarked = true;
+            }
+
+            $priceEur = (float)$m->price;
+            $oldEur = $m->old_price !== null && (float)$m->old_price > $priceEur ? (float) $m->old_price : null;
+
+            $offers[] = [
+                'id' => (int) $m->id,
+                'feed' => (string) $m->feed,
+                'store_name' => (string) config("feeds.feeds.{$m->feed}.store_name", $m->feed),
+                'price_eur' => $priceEur,
+                'price_eur_formatted' => number_format($priceEur, 2, '.', ''),
+                'price_formatted' => $currency->format($priceEur),
+                'old_price_formatted' => $oldEur !== null ? $currency->format($oldEur) : null,
+                'discount_percent' => (int) ($m->discount_percent ?? 0),
+                'in_stock' => (bool) $m->in_stock,
+                'sizes' => $sizes,
+                'outbound_url' => $m->outboundUrl(),
+                'detail_url' => $m->detailUrl(),
+                'is_current' => (int) $m->id === (int)$product->id,
+                'is_best_price' => $isBest,
+            ];
+        }
+
+        $allSizes = array_values($allSizesMap);$sizeOrder = [
+            'xxxs' => 1, 'xxs' => 2, 'xs' => 3, 'xs/s' => 4, 's' => 5, 's/m' => 6,
+            'm' => 7, 'm/l' => 8, 'l' => 9, 'l/xl' => 10, 'xl' => 11, 'xxl' => 12,
+            '2xl' => 12, 'xxxl' => 13, '3xl' => 13, '4xl' => 14, 'os' => 99, 'one size' => 99,
+        ];
+        usort($allSizes, static function (string $a, string$b) use ($sizeOrder): int {$oa = $sizeOrder[mb_strtolower($a)] ?? null;
+            $ob = $sizeOrder[mb_strtolower($b)] ?? null;
+            if ($oa !== null &&$ob !== null) {
+                return $oa <=>$ob;
+            }
+            if ($oa !== null) {
+                return -1;
+            }
+            if ($ob !== null) {
+                return 1;
+            }
+
+            return strnatcasecmp($a,$b);
+        });
+
+        // Помечаем магазины, у которых не передана сетка размеров, когда у других в группе она есть
+        $hasGroupSizes =$allSizes !== [];
+        foreach ($offers as &$o) {
+            $o['sizes_unknown'] =$hasGroupSizes && $o['in_stock'] &&$o['sizes'] === [];
+        }
+        unset($o);
+
+        return [$offers, $allSizes,$leader];
     }
 
     /**
@@ -224,7 +374,7 @@ class FeedProductController extends Controller
 
         $colorways = FeedProduct::hydrate($colorRows);
 
-        // 2. Уникальные конфигурации (память / связь / объём) для дропдауна: приоритет текущему цвету
+        // 2. Уникальные конфигурации (память / связь / объём / размер) для дропдауна: приоритет текущему цвету
         $byVariant = [];
         foreach ($rawSiblings as $row) {
             $label = trim((string) ($row['variant_label'] ?? ''));

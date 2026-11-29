@@ -445,12 +445,9 @@ class AwinFeedImporter
         $imageUrlsJson = $imageCandidates !== [] ? json_encode($imageCandidates, JSON_UNESCAPED_SLASHES) : null;
         $image = $imageCandidates[0] ?? null;
 
-        $imgEan = '';
-        if ($image !== null && preg_match('/\/(\d{12,14})(?:_\d+)?\.(?:jpe?g|png|webp)(?:\?.*)?$/i', $image, $m)) {
-            $imgEan = $m[1];
-        }
+        $imgEan = self::extractEanFromImageUrl($image);
         $ean = self::extractEan($get('gtin'), $get('ean'), $get('sku'), $imgEan);
-
+        
         $sizeList = self::list($get('size'));
         $sizes = array_map(fn (string $s) => [
             'size' => $s,
@@ -838,7 +835,7 @@ class AwinFeedImporter
     {
         foreach ($candidates as $raw) {
             $val = trim((string) $raw);
-            if ($val === '' || !preg_match('/^\d{12,14}$/', $val)) {
+            if ($val === '' || !preg_match('/^\d{12,14}$/', $val) || str_starts_with($val, '0000')) {
                 continue;
             }
             $normalized = strlen($val) === 12 ? ('0' . $val) : $val;
@@ -848,6 +845,24 @@ class AwinFeedImporter
         }
 
         return null;
+    }
+
+    protected static function extractEanFromImageUrl(?string $imageUrl): string
+    {
+        if ($imageUrl === null || $imageUrl === '') {
+            return '';
+        }
+
+        if (preg_match_all('/(?:\/|_|-)(\d{12,14})(?=[._,?]|$)/i', $imageUrl, $matches)) {
+            foreach ($matches[1] as $candidate) {
+                $valid = self::extractEan($candidate);
+                if ($valid !== null) {
+                    return $valid;
+                }
+            }
+        }
+
+        return '';
     }
 
     protected static function isValidGtin(string $digits): bool

@@ -44,12 +44,20 @@ class FeedProduct extends Model
             'image_urls' => 'array',
             'last_seen_at' => 'datetime',
             'cascade_hidden' => 'boolean',
+            'offer_min_price' => 'float',
+            'offers_count' => 'integer',
+            'group_sizes' => 'array',
         ];
     }
 
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeVisible(Builder $query): Builder
+    {
+        return $query->where('is_active', true)->where('cascade_hidden', false);
     }
 
     public function searchableAs(): string
@@ -59,7 +67,7 @@ class FeedProduct extends Model
 
     public function shouldBeSearchable(): bool
     {
-        return (bool) $this->is_active;
+        return (bool) $this->is_active && !(bool) $this->cascade_hidden;
     }
 
     public function toSearchableArray(): array
@@ -139,11 +147,11 @@ class FeedProduct extends Model
                 : [],
             'gender' => (string) ($this->gender ?? 'unisex'),
             'colour_main' => $colourMain,
-            'sizes_list' => $this->extractSizeLabels(),
+            'sizes_list' => $this->extractSearchableSizeLabels(),
             'tile_slugs' => $tileSlugs,
             'sub_keys' => $subKeys,
             'image_url' => (string) ($this->image_url ?? ''),
-            'price' => (float) $this->price,
+            'price' => (float) ($this->offer_min_price && $this->offer_min_price > 0 ? $this->offer_min_price : $this->price),
             'discount_percent' => (int) ($this->discount_percent ?? 0),
             'priority_score' => (int) ($this->priority_score ?? 50),
             'rating' => $this->rating !== null ? (float) $this->rating : -1.0,
@@ -253,6 +261,71 @@ class FeedProduct extends Model
             $val = is_array($s)
                 ? ($s['size'] ?? $s['name'] ?? $s['value'] ?? $s['label'] ?? null)
                 : $s;
+
+            if (is_scalar($val)) {
+                $str = trim((string) $val);
+                if ($str !== '' && mb_strlen($str) <= 12) {
+                    $labels[$str] = true;
+                }
+            }
+        }
+
+        return array_keys($labels);
+    }
+
+    /**
+     * Размеры для индекса Meilisearch: UNION размеров всех магазинов группы (group_sizes) + свои размеры.
+     *
+     * @return array<int, string>
+     */
+    public function extractSearchableSizeLabels(): array
+    {
+        $labels = [];
+        $groupRaw = $this->group_sizes;
+        $groupArr = is_string($groupRaw) ? json_decode($groupRaw, true) : (array) $groupRaw;
+
+        if (is_array($groupArr)) {
+            foreach ($groupArr as $val) {
+                if (is_scalar($val) && trim((string) $val) !== '') {
+                    $labels[trim((string) $val)] = true;
+                }
+            }
+        }
+
+        foreach ($this->extractSizeLabels() as $sz) {
+            $labels[$sz] = true;
+        }
+
+        return array_keys($labels);
+    }
+
+    /**
+     * Только реально доступные размеры конкретного магазина (исключает stock === 0 у Awin/Adidas).
+     *
+     * @return array<int, string>
+     */
+    public function extractInStockSizeLabels(): array
+    {
+        if (!$this->in_stock) {
+            return [];
+        }
+
+        $raw = $this->sizes;
+        $arr = is_string($raw) ? json_decode($raw, true) : (array) $raw;
+        if (!is_array($arr)) {
+            return [];
+        }
+
+        $labels = [];
+        foreach ($arr as $s) {
+            if (is_array($s)) {
+                if (array_key_exists('stock', $s) && $s['stock'] !== null && (int) $s['stock'] <= 0) {
+                    continue;
+                }
+                $val = $s['size'] ?? $s['name'] ?? $s['value'] ?? $s['label'] ?? null;
+            } else {
+                $val = $s;
+            }
 
             if (is_scalar($val)) {
                 $str = trim((string) $val);
@@ -387,6 +460,10 @@ class FeedProduct extends Model
             'colour' => $colour,
             'variant_label' => $this->variant_label,
             'variants_count' => $variantsCount,
+            'offers_count' => max(1, (int) ($this->offers_count ?? 1)),
+            'offer_min_price' => $this->offer_min_price !== null && $this->offer_min_price > 0
+                ? (float) $this->offer_min_price
+                : null,
             'has_price_range' => $hasPriceRange,
             'group_min_price' => $groupMinPrice,
             'image_url' => $this->image_url,

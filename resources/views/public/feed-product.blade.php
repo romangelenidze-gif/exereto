@@ -6,6 +6,10 @@
     $pdpDescription = $metaDescription
         ?? __('Официальная цена магазина в Греции на Exereto.');
     $isUnavailable = $isUnavailable ?? (!$product->is_active || !$product->in_stock);
+    $hasMultiStore = !empty($storeOffers) && count($storeOffers) > 1;
+    $recentPriceEur = $hasMultiStore
+        ? (float) ($storeOffers[0]['price_eur'] ?? $product->price)
+        : (float) $product->price;
 @endphp
 
 <x-layouts.public
@@ -162,7 +166,6 @@
                 </p>
             @endif
 
-
         </div>
 
         <!-- Информация -->
@@ -171,108 +174,160 @@
             <p class="apple-pdp-brand">{{ $product->brand }}</p>
             <h1 class="apple-pdp-title">{{ $title }}</h1>
 
-            <div class="space-y-1">
-                <div class="apple-pdp-price-row">
-                    <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
-                    @if($product->old_price)
-                        <span class="apple-pdp-price-old tabular-nums">{{ $currency->format((float) $product->old_price) }}</span>
-                    @endif
-                </div>
-                @if($currency->isGel())
-                    <p class="text-xs text-[#6e6e73] tabular-nums">
-                        {{ __('Цена магазина') }}: €{{ number_format((float) $product->price, 2) }} &middot; {{ __('курс NBG') }} (1 € = {{ number_format($currency->eurToGelRate(), 2, '.', '') }} ₾)
-                    </p>
+            @if($hasMultiStore)
+                @if($product->colour)
+                    <div class="apple-pdp-colour space-y-1">
+                        <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
+                        <div>
+                            <x-public-ui.color-dots :colour="$product->colour" :label="$colour ?? $product->colour" :only-dots="false" />
+                        </div>
+                    </div>
                 @endif
-            </div>
 
-            @if($product->colour)
-                <div class="apple-pdp-colour space-y-1">
-                    <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
-                    <div>
-                        <x-public-ui.color-dots :colour="$product->colour" :label="$colour ?? $product->colour" :only-dots="false" />
-                    </div>
-                </div>
-            @endif
-
-            <!-- Другие расцветки (уникальные цвета, сохраняют текущую конфигурацию) -->
-            @if($colorways->count() > 1)
-                <div class="apple-pdp-colors" role="list">
-                    @foreach($colorways as $cw)
-                        <a href="{{ route('feed-product.show', ['feed' => $cw->feed, 'sku' => $cw->sku]) }}"
-                           role="listitem"
-                           title="{{ $cw->colour }}"
-                           class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
-                            @if($cw->image_url)
-                                <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="apple-photo-lift">
-                            @endif
-                        </a>
-                    @endforeach
-                </div>
-            @endif
-
-            <!-- Выпадающий список конфигураций (память / связь / объём) -->
-            @if(!empty($variantOptions) && count($variantOptions) > 1)
-                <div class="space-y-1.5">
-                    <label for="pdp-variant-select" class="apple-pdp-label block">
-                        {{ $variantAxisLabel ?? __('Вариант') }}
-                    </label>
-                    <div class="relative">
-                        <select id="pdp-variant-select"
-                                onchange="if (this.value && this.value !== window.location.href) window.location.href = this.value;"
-                                class="w-full appearance-none rounded-2xl bg-white border border-black/12 hover:border-black/25 focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15 pl-4 pr-11 py-3.5 text-[15px] font-semibold text-[#1d1d1f] shadow-[0_2px_8px_rgba(0,0,0,0.03)] transition-all cursor-pointer focus:outline-none">
-                            @foreach($variantOptions as $opt)
-                                <option value="{{ $opt['url'] }}" @selected($opt['is_active'])>
-                                    {{ $opt['label'] }} — {{ $opt['price_formatted'] }}@if(!$opt['same_color'] && $opt['colour'] !== '') ({{ $opt['colour'] }})@endif
-                                </option>
-                            @endforeach
-                        </select>
-                        <svg class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6e6e73]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-                        </svg>
-                    </div>
-                </div>
-            @endif
-
-            <!-- Размеры -->
-            @if(!empty($product->sizes))
-                <div>
-                    <p class="apple-pdp-label">{{ __('Размеры в наличии') }}</p>
-                    <div class="apple-pdp-sizes">
-                        @foreach($product->sizes as $size)
-                            <span class="apple-pdp-size @if(isset($size['stock']) && $size['stock'] <= 0) is-out @endif">{{ $size['size'] }}</span>
+                <!-- Другие расцветки (уникальные цвета, сохраняют текущую конфигурацию) -->
+                @if($colorways->count() > 1)
+                    <div class="apple-pdp-colors" role="list">
+                        @foreach($colorways as $cw)
+                            <a href="{{ route('feed-product.show', ['feed' => $cw->feed, 'sku' => $cw->sku]) }}"
+                               role="listitem"
+                               title="{{ $cw->colour }}"
+                               class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
+                                @if($cw->image_url)
+                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="apple-photo-lift">
+                                @endif
+                            </a>
                         @endforeach
                     </div>
-                </div>
-            @endif
+                @endif
 
-            @if($isUnavailable)
-                <div class="rounded-2xl bg-amber-50/80 border border-amber-200/70 px-4 py-3 text-sm text-[#1d1d1f] space-y-1.5">
-                    <p class="font-semibold">{{ __('Сейчас нет в наличии') }}</p>
-                    <p class="text-xs text-[#424245]">
-                        {{ __('Товар временно закончился в магазине — посмотрите похожие предложения в наличии ниже.') }}
-                    </p>
-                    @if(isset($relatedProducts) && $relatedProducts->isNotEmpty())
-                        <a href="#related-products" class="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#0066cc] hover:underline">
-                            {{ __('Смотреть похожие') }} ↓
-                        </a>
+                <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
+                @if(!empty($variantOptions) && count($variantOptions) > 1)
+                    <div class="space-y-1.5">
+                        <label for="pdp-variant-select" class="apple-pdp-label block">
+                            {{ $variantAxisLabel ?? __('Вариант') }}
+                        </label>
+                        <div class="relative">
+                            <select id="pdp-variant-select"
+                                    onchange="if (this.value && this.value !== window.location.href) window.location.href = this.value;"
+                                    class="w-full appearance-none rounded-2xl bg-white border border-black/12 hover:border-black/25 focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15 pl-4 pr-11 py-3.5 text-[15px] font-semibold text-[#1d1d1f] shadow-[0_2px_8px_rgba(0,0,0,0.03)] transition-all cursor-pointer focus:outline-none">
+                                @foreach($variantOptions as $opt)
+                                    <option value="{{ $opt['url'] }}" @selected($opt['is_active'])>
+                                        {{ $opt['label'] }} — {{ $opt['price_formatted'] }}@if(!$opt['same_color'] && $opt['colour'] !== '') ({{ $opt['colour'] }})@endif
+                                    </option>
+                                @endforeach
+                            </select>
+                            <svg class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6e6e73]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                    </div>
+                @endif
+
+                <!-- Матрица сравнения цен и размеров по магазинам (Skroutz / BestPrice) -->
+                <x-public-ui.store-offers-box :offers="$storeOffers" :all-sizes="$offerAllSizes ?? []" />
+            @else
+                <div class="space-y-1">
+                    <div class="apple-pdp-price-row">
+                        <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
+                        @if($product->old_price)
+                            <span class="apple-pdp-price-old tabular-nums">{{ $currency->format((float) $product->old_price) }}</span>
+                        @endif
+                    </div>
+                    @if($currency->isGel())
+                        <p class="text-xs text-[#6e6e73] tabular-nums">
+                            {{ __('Цена магазина') }}: €{{ number_format((float) $product->price, 2) }} &middot; {{ __('курс NBG') }} (1 € = {{ number_format($currency->eurToGelRate(), 2, '.', '') }} ₾)
+                        </p>
                     @endif
                 </div>
-            @endif
 
-            <!-- Действие -->
-            <div class="apple-pdp-actions">
-                <a href="{{ $outboundUrl }}" target="_blank" rel="sponsored nofollow noopener noreferrer" class="apple-btn-primary">
-                    @if($isUnavailable)
-                        {{ __('Проверить наличие на :store', ['store' => $storeName]) }}
-                    @else
-                        {{ __('Купить на :store', ['store' => $storeName]) }}
-                    @endif
-                </a>
-            </div>
+                @if($product->colour)
+                    <div class="apple-pdp-colour space-y-1">
+                        <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
+                        <div>
+                            <x-public-ui.color-dots :colour="$product->colour" :label="$colour ?? $product->colour" :only-dots="false" />
+                        </div>
+                    </div>
+                @endif
+
+                <!-- Другие расцветки (уникальные цвета, сохраняют текущую конфигурацию) -->
+                @if($colorways->count() > 1)
+                    <div class="apple-pdp-colors" role="list">
+                        @foreach($colorways as $cw)
+                            <a href="{{ route('feed-product.show', ['feed' => $cw->feed, 'sku' => $cw->sku]) }}"
+                               role="listitem"
+                               title="{{ $cw->colour }}"
+                               class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
+                                @if($cw->image_url)
+                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="apple-photo-lift">
+                                @endif
+                            </a>
+                        @endforeach
+                    </div>
+                @endif
+
+                <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
+                @if(!empty($variantOptions) && count($variantOptions) > 1)
+                    <div class="space-y-1.5">
+                        <label for="pdp-variant-select" class="apple-pdp-label block">
+                            {{ $variantAxisLabel ?? __('Вариант') }}
+                        </label>
+                        <div class="relative">
+                            <select id="pdp-variant-select"
+                                    onchange="if (this.value && this.value !== window.location.href) window.location.href = this.value;"
+                                    class="w-full appearance-none rounded-2xl bg-white border border-black/12 hover:border-black/25 focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15 pl-4 pr-11 py-3.5 text-[15px] font-semibold text-[#1d1d1f] shadow-[0_2px_8px_rgba(0,0,0,0.03)] transition-all cursor-pointer focus:outline-none">
+                                @foreach($variantOptions as $opt)
+                                    <option value="{{ $opt['url'] }}" @selected($opt['is_active'])>
+                                        {{ $opt['label'] }} — {{ $opt['price_formatted'] }}@if(!$opt['same_color'] && $opt['colour'] !== '') ({{ $opt['colour'] }})@endif
+                                    </option>
+                                @endforeach
+                            </select>
+                            <svg class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6e6e73]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                    </div>
+                @endif
+
+                <!-- Размеры -->
+                @if(!empty($product->sizes))
+                    <div>
+                        <p class="apple-pdp-label">{{ __('Размеры в наличии') }}</p>
+                        <div class="apple-pdp-sizes">
+                            @foreach($product->sizes as $size)
+                                <span class="apple-pdp-size @if(isset($size['stock']) && $size['stock'] <= 0) is-out @endif">{{ $size['size'] }}</span>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
+
+                @if($isUnavailable)
+                    <div class="rounded-2xl bg-amber-50/80 border border-amber-200/70 px-4 py-3 text-sm text-[#1d1d1f] space-y-1.5">
+                        <p class="font-semibold">{{ __('Сейчас нет в наличии') }}</p>
+                        <p class="text-xs text-[#424245]">
+                            {{ __('Товар временно закончился в магазине — посмотрите похожие предложения в наличии ниже.') }}
+                        </p>
+                        @if(isset($relatedProducts) && $relatedProducts->isNotEmpty())
+                            <a href="#related-products" class="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#0066cc] hover:underline">
+                                {{ __('Смотреть похожие') }} ↓
+                            </a>
+                        @endif
+                    </div>
+                @endif
+
+                <!-- Действие -->
+                <div class="apple-pdp-actions">
+                    <a href="{{ $outboundUrl }}" target="_blank" rel="sponsored nofollow noopener noreferrer" class="apple-btn-primary">
+                        @if($isUnavailable)
+                            {{ __('Проверить наличие на :store', ['store' => $storeName]) }}
+                        @else
+                            {{ __('Купить на :store', ['store' => $storeName]) }}
+                        @endif
+                    </a>
+                </div>
+            @endif
 
             <p class="apple-pdp-note">
                 {{ __('Цена и наличие обновляются ежедневно, итоговые данные смотрите на сайте магазина.') }}
-           <!-- {{ __('Ссылка на магазин партнёрская: мы получаем комиссию, а цена для вас не меняется.') }} -->
             </p>
 
             <!-- Характеристики -->
@@ -310,7 +365,7 @@
             'sku' => (string) $product->sku,
             'brand' => (string) ($product->brand ?? ''),
             'title' => (string) $title,
-            'price' => $currency->format((float) $product->price),
+            'price' => $currency->format($recentPriceEur),
             'discount' => (int) ($product->discount_percent ?? 0),
             'image' => (string) ($product->image_url ?? ''),
         ]));

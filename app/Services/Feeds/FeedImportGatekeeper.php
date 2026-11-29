@@ -41,8 +41,8 @@ public function shouldImport(string $feedKey, array$row): bool
         $categoryPath = mb_strtolower(trim((string) ($row['category_path'] ?? '')));
         $nameLower = mb_strtolower(trim((string) ($row['name'] ?? '')));
 
-        $pathScope = $categoryTop . ' \vert{} ' .$categoryPath;
-        $categoryText = $pathScope . ' \vert{} ' .$nameLower;
+        $pathScope = $categoryTop . ' | ' .$categoryPath;
+        $categoryText = $pathScope . ' | ' .$nameLower;
 
         // 1. Черный список брендов
         foreach ((array) ($rules['exclude_brands'] ?? []) as$excludedBrand) {
