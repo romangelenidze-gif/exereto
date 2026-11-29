@@ -642,7 +642,7 @@ class AwinFeedImporter
     }
 
     /**
-     * Валидирует, дедуплицирует и очищает массив URL картинок (отбрасывает обрезанные URL и прокси productserve.com).
+     * Валидирует, дедуплицирует и очищает массив URL картинок (кодирует не-ASCII пути, отбрасывает обрезанные URL и прокси productserve.com).
      *
      * @param  string[]  $rawUrls
      * @return string[]
@@ -653,8 +653,8 @@ class AwinFeedImporter
         $fallback = [];
 
         foreach ($rawUrls as $url) {
-            $u = trim($url);
-            if ($u === '' || !preg_match('#^https?://#i', $u) || !filter_var($u, FILTER_VALIDATE_URL)) {
+            $u = self::normalizeImageUrl($url);
+            if ($u === null) {
                 continue;
             }
             // Отсекаем обрезанные URL со скобкой без закрывающей пары (например, сломанные Modivo CDN)
@@ -671,6 +671,51 @@ class AwinFeedImporter
         }
 
         return array_keys($direct !== [] ? $direct : $fallback);
+    }
+
+    /**
+     * Кодирует пробелы и не-ASCII символы (греческие/кириллические папки) в пути/параметрах URL без повторного кодирования %XX.
+     */
+    protected static function normalizeImageUrl(string $rawUrl): ?string
+    {
+        $u = trim($rawUrl);
+        if ($u === '' || !preg_match('#^https?://#i', $u)) {
+            return null;
+        }
+
+        if (filter_var($u, FILTER_VALIDATE_URL)) {
+            return $u;
+        }
+
+        $parts = parse_url($u);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $host = (string) $parts['host'];
+        if (preg_match('/[^\x20-\x7E]/', $host) && function_exists('idn_to_ascii')) {
+            $asciiHost = idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+            if ($asciiHost !== false) {
+                $host = $asciiHost;
+            }
+        }
+
+        $encodePart = static fn (string $part): string => (string) preg_replace_callback(
+            '/[^\x21-\x7E]+|\s+/u',
+            static fn (array $m): string => rawurlencode($m[0]),
+            $part
+        );
+
+        $path = isset($parts['path']) ? $encodePart((string) $parts['path']) : '';
+        $query = isset($parts['query']) ? $encodePart((string) $parts['query']) : '';
+
+        $normalized = $parts['scheme'] . '://'
+            . $host
+            . (isset($parts['port']) ? ':' . $parts['port'] : '')
+            . $path
+            . ($query !== '' ? '?' . $query : '');
+
+        return filter_var($normalized, FILTER_VALIDATE_URL) ? $normalized : null;
     }
 
     protected static function stripTrailingSizeFromCode(string $code, string $size, string $sepRegex = '[-_]'): ?string

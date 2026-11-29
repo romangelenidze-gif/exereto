@@ -1,14 +1,51 @@
 @props(['categories' => []])
 
 @php
+    $currentLocale = app()->getLocale();
+
+    $drawerCategoryLabels = [
+        'sales-offers' => ['ru' => 'Скидки',             'en' => 'Sale',            'ka' => 'ფასდაკლებები'],
+        'clothing'     => ['ru' => 'Одежда',             'en' => 'Clothing',        'ka' => 'ტანსაცმელი'],
+        'shoes'        => ['ru' => 'Обувь',              'en' => 'Shoes',           'ka' => 'ფეხსაცმელი'],
+        'accessories'  => ['ru' => 'Аксессуары',         'en' => 'Accessories',     'ka' => 'აქსესუარები'],
+        'beauty'       => ['ru' => 'Красота и здоровье', 'en' => 'Beauty & Health', 'ka' => 'სილამაზე და ჯანმრთელობა'],
+        'toys'         => ['ru' => 'Игрушки и хобби',    'en' => 'Toys & Hobbies',  'ka' => 'სათამაშოები და ჰობი'],
+        'baby-mom'     => ['ru' => 'Малышам и мамам',    'en' => 'Baby & Mom',      'ka' => 'ჩვილი და დედა'],
+        'tech'         => ['ru' => 'Техника и гейминг',  'en' => 'Tech & Gaming',   'ka' => 'ტექნიკა და გეიმინგი'],
+    ];
+
     $treeByGender = app(\App\Services\FeedCategoryTiles::class)->getTreeByGender();
+
+    foreach ($treeByGender as $tabKey => $depts) {
+        foreach ($depts as $idx => $dept) {
+            $slug = (string) ($dept['slug'] ?? '');
+            if (isset($drawerCategoryLabels[$slug][$currentLocale])) {
+                $treeByGender[$tabKey][$idx]['label'] = $drawerCategoryLabels[$slug][$currentLocale];
+            }
+
+            $editorialRel = 'images/categories/home/' . $slug . '.webp';
+            if ($slug !== '' && is_file(public_path($editorialRel))) {
+                $treeByGender[$tabKey][$idx]['image'] = '/' . $editorialRel . '?v=' . filemtime(public_path($editorialRel));
+                $treeByGender[$tabKey][$idx]['is_editorial'] = true;
+            } else {
+                $treeByGender[$tabKey][$idx]['is_editorial'] = false;
+            }
+        }
+    }
+
     $tabs = [
         ['key' => 'all', 'label' => __('Все')],
         ['key' => 'women', 'label' => __('Женщинам')],
         ['key' => 'men', 'label' => __('Мужчинам')],
         ['key' => 'kids', 'label' => __('Детям')],
     ];
+
     $salesUrl = route('feed-category.show', ['slug' => 'sales-offers']);
+    $salesLabel = $drawerCategoryLabels['sales-offers'][$currentLocale] ?? __('Скидки');
+    $salesEditorialRel = 'images/categories/home/sales-offers.webp';
+    $salesImage = is_file(public_path($salesEditorialRel))
+        ? '/' . $salesEditorialRel . '?v=' . filemtime(public_path($salesEditorialRel))
+        : null;
 @endphp
 
 <template x-teleport="body">
@@ -36,7 +73,7 @@
              x-transition:enter-start="opacity-0"
              x-transition:enter-end="opacity-100"
              x-transition:leave="transition-opacity ease-in duration-200"
-             x-transition:leave-start="opacity-0"
+             x-transition:leave-start="opacity-100"
              x-transition:leave-end="opacity-0"
              @click="categoriesDrawerOpen = false"
              class="fixed inset-0 bg-white/40 backdrop-blur-md will-change-[opacity]"
@@ -130,26 +167,36 @@
             <!-- Прокручиваемое дерево категорий -->
             <div x-ref="scrollContainer" class="flex-1 overflow-y-auto p-4 sm:p-5 pb-10 space-y-3">
 
-                <!-- Премиальный блок скидок -->
-                <a href="{{ $salesUrl }}"
-                   class="flex items-center justify-between gap-3.5 px-4 py-4 rounded-2xl bg-[#1d1d1f] hover:bg-[#2c2c2e] text-white transition-colors group">
-                    <div class="flex items-center gap-3.5 min-w-0">
-                        <span class="w-11 h-11 rounded-xl bg-white/12 text-white flex items-center justify-center text-lg font-bold shrink-0">
-                            %
-                        </span>
-                        <div class="min-w-0">
-                            <div class="text-[17px] font-semibold leading-tight tracking-tight truncate">
-                                {{ __('Скидки и акции') }}
+                <!-- Плитка «Скидки» в едином стиле со всеми категориями -->
+                <div class="rounded-2xl bg-white overflow-hidden border border-black/[0.05] shadow-[0_2px_10px_rgba(0,0,0,0.03)]">
+                    <a href="{{ $salesUrl }}"
+                       class="w-full flex items-center justify-between gap-3.5 pl-2.5 pr-4 py-2 text-left hover:bg-[#fafafa] active:bg-[#f5f5f7] transition-colors group">
+                        <div class="flex items-center gap-4 min-w-0">
+                            <div class="w-[72px] h-[72px] rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-[#f5f5f7]">
+                                @if($salesImage)
+                                    <img src="{{ $salesImage }}"
+                                         alt="{{ $salesLabel }}"
+                                         loading="lazy"
+                                         decoding="async"
+                                         class="w-full h-full object-cover">
+                                @else
+                                    <span class="text-xl font-bold text-[#1d1d1f]">%</span>
+                                @endif
                             </div>
-                            <div class="text-[13px] text-white/70 mt-0.5 truncate">
-                                {{ __('Товары со сниженной ценой') }}
+                            <div class="min-w-0 py-1">
+                                <div class="text-[18px] sm:text-[19px] font-semibold leading-snug tracking-tight text-[#1d1d1f] truncate">
+                                    {{ $salesLabel }}
+                                </div>
+                                <div class="text-[14px] text-[#6e6e73] font-medium mt-0.5 truncate">
+                                    {{ __('Товары со сниженной ценой') }}
+                                </div>
                             </div>
                         </div>
-                    </div>
-                    <svg class="w-5 h-5 text-white/60 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                    </svg>
-                </a>
+                        <svg class="w-5 h-5 text-[#6e6e73] group-hover:text-[#1d1d1f] group-hover:translate-x-0.5 transition-all shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                    </a>
+                </div>
 
                 <!-- 7 департаментов L1 с автофокусом при раскрытии -->
                 <template x-for="dept in departments" :key="activeTab + ':' + dept.slug">
@@ -160,13 +207,14 @@
                                 @click="dept.children.length ? toggleDept(dept.slug, $el.closest('[data-dept-card]')) : (window.location.href = dept.url)"
                                 class="w-full flex items-center justify-between gap-3.5 pl-2.5 pr-4 py-2 text-left hover:bg-[#fafafa] active:bg-[#f5f5f7] transition-colors cursor-pointer">
                             <div class="flex items-center gap-4 min-w-0">
-                                <div class="w-[72px] h-[72px] rounded-xl flex items-center justify-center shrink-0 overflow-hidden">
+                                <div class="w-[72px] h-[72px] rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-[#f5f5f7]">
                                     <img x-show="dept.image && !imgError"
                                          :src="dept.image"
                                          :alt="dept.label"
                                          loading="lazy"
+                                         decoding="async"
                                          x-on:error="imgError = true"
-                                         class="w-full h-full object-contain mix-blend-multiply">
+                                         :class="dept.is_editorial ? 'w-full h-full object-cover' : 'w-full h-full object-contain mix-blend-multiply'">
                                     <div x-show="!dept.image || imgError" x-cloak class="w-12 h-12 rounded-xl bg-[#f5f5f7] flex items-center justify-center text-[#6e6e73]">
                                         <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
@@ -207,6 +255,7 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
                 </template>
 
             </div>
