@@ -27,6 +27,18 @@
     $brandsDisplay = '1 000';
     $maxDisc = (int) ($maxCatalogDiscount ?? 70);
     $heroCatalogUrl = $recommendedBlock['url'] ?? route('feed-category.show', ['slug' => 'sales-offers']);
+
+    $currentLocale = app()->getLocale();
+    $homeCategoryLabels = [
+        'sales-offers' => ['ru' => 'Скидки',            'en' => 'Sale',            'ka' => 'ფასდაკლებები'],
+        'clothing'     => ['ru' => 'Одежда',            'en' => 'Clothing',        'ka' => 'ტანსაცმელი'],
+        'shoes'        => ['ru' => 'Обувь',             'en' => 'Shoes',           'ka' => 'ფეხსაცმელი'],
+        'accessories'  => ['ru' => 'Аксессуары',        'en' => 'Accessories',     'ka' => 'აქსესუარები'],
+        'beauty'       => ['ru' => 'Красота и здоровье','en' => 'Beauty & Health', 'ka' => 'სილამაზე და ჯანმრთელობა'],
+        'toys'         => ['ru' => 'Игрушки и хобби',   'en' => 'Toys & Hobbies',  'ka' => 'სათამაშოები და ჰობი'],
+        'baby-mom'     => ['ru' => 'Малышам и мамам',   'en' => 'Baby & Mom',      'ka' => 'ჩვილი და დედა'],
+        'tech'         => ['ru' => 'Техника и гейминг', 'en' => 'Tech & Gaming',   'ka' => 'ტექნიკა და გეიმინგი'],
+    ];
 @endphp
 
     <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-14 pt-2 lg:pt-4 space-y-6 lg:space-y-11 relative"
@@ -94,7 +106,7 @@
                                     {{ __('Exereto — это единая точка доступа к мировым брендам, ценам и скидкам, созданная в интересах покупателя.') }}
                                 </p>
 
-                                <!-- Обычная компактная кнопка с переходом сразу в каталог с фильтрами и товарами -->
+                                <!-- Компактная кнопка с переходом сразу в каталог с фильтрами и товарами -->
                                 <div class="pt-1 lg:pt-2">
                                     <a href="{{ $heroCatalogUrl }}"
                                        @click="loading = true"
@@ -249,15 +261,19 @@
                     @foreach($homeCategories as $tile)
                         @php
                             $tSlug = is_array($tile) ? ($tile['slug'] ?? '') : ($tile->slug ?? '');
-                            $tLabel = is_array($tile) ? ($tile['label'] ?? $tile['title'] ?? $tile['name'] ?? '') : ($tile->label ?? $tile->title ?? $tile->name ?? '');
+                            $rawLabel = is_array($tile) ? ($tile['label'] ?? $tile['title'] ?? $tile['name'] ?? '') : ($tile->label ?? $tile->title ?? $tile->name ?? '');
+                            $tLabel = $homeCategoryLabels[$tSlug][$currentLocale] ?? $rawLabel;
                             $tImg = is_array($tile) ? ($tile['image'] ?? null) : ($tile->image ?? null);
                             $tUrl = is_array($tile) ? ($tile['url'] ?? null) : ($tile->url ?? null);
                             if (empty($tUrl) && $tSlug !== '') {
                                 $tUrl = route('feed-category.show', ['slug' => $tSlug]);
                             }
 
-                            $editorialRel = 'images/categories/home/' . $tSlug . '.webp';$hasEditorial = $tSlug !== '' && is_file(public_path($editorialRel));
-                            $bgImg =$hasEditorial ? '/' . $editorialRel :$tImg;
+                            $editorialRel = 'images/categories/home/' . $tSlug . '.webp';
+                            $hasEditorial = $tSlug !== '' && is_file(public_path($editorialRel));
+                            $bgImg = $hasEditorial
+                                ? '/' . $editorialRel . '?v=' . filemtime(public_path($editorialRel))
+                                : $tImg;
                         @endphp
                         <a href="{{ $tUrl ?: '#' }}"
                            @click="loading = true"
@@ -266,8 +282,8 @@
                             @if(!empty($bgImg))
                                 <img src="{{ $bgImg }}"
                                      alt=""
-                                     width="360"
-                                     height="360"
+                                     width="400"
+                                     height="400"
                                      loading="lazy"
                                      decoding="async"
                                      class="absolute inset-0 w-full h-full object-cover object-center">
