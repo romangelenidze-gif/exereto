@@ -27,18 +27,6 @@
     $brandsDisplay = '1 000';
     $maxDisc = (int) ($maxCatalogDiscount ?? 70);
     $heroCatalogUrl = $recommendedBlock['url'] ?? route('feed-category.show', ['slug' => 'sales-offers']);
-
-    $currentLocale = app()->getLocale();
-    $homeCategoryLabels = [
-        'sales-offers' => ['ru' => 'Скидки',            'en' => 'Sale',            'ka' => 'ფასდაკლებები'],
-        'clothing'     => ['ru' => 'Одежда',            'en' => 'Clothing',        'ka' => 'ტანსაცმელი'],
-        'shoes'        => ['ru' => 'Обувь',             'en' => 'Shoes',           'ka' => 'ფეხსაცმელი'],
-        'accessories'  => ['ru' => 'Аксессуары',        'en' => 'Accessories',     'ka' => 'აქსესუარები'],
-        'beauty'       => ['ru' => 'Красота и здоровье','en' => 'Beauty & Health', 'ka' => 'სილამაზე და ჯანმრთელობა'],
-        'toys'         => ['ru' => 'Игрушки и хобби',   'en' => 'Toys & Hobbies',  'ka' => 'სათამაშოები და ჰობი'],
-        'baby-mom'     => ['ru' => 'Малышам и мамам',   'en' => 'Baby & Mom',      'ka' => 'ჩვილი და დედა'],
-        'tech'         => ['ru' => 'Техника и гейминг', 'en' => 'Tech & Gaming',   'ka' => 'ტექნიკა და გეიმინგი'],
-    ];
 @endphp
 
     <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-14 pt-2 lg:pt-4 space-y-6 lg:space-y-11 relative"
@@ -242,87 +230,7 @@
 
         </section>
 
-        <!-- 2. КАТЕГОРИИ (1 ряд на ПК: 8 квадратных плиток + «Все категории», без ручного зума)
-        @if(!empty($homeCategories))
-            <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3 lg:space-y-4">
-                <div class="flex items-baseline justify-between gap-2">
-                    <h2 class="text-[20px] sm:text-[24px] lg:text-[26px] font-bold tracking-tight text-[#1d1d1f]">
-                        {{ __('Категории') }}
-                    </h2>
-                    <button type="button"
-                            @click="$dispatch('open-categories')"
-                            class="home-section-link lg:hidden shrink-0 cursor-pointer">
-                        <span>{{ __('Все категории') }}</span>
-                        <span aria-hidden="true">&rarr;</span>
-                    </button>
-                </div>
-
-                <div class="flex lg:grid lg:grid-cols-9 gap-2.5 xl:gap-3.5 overflow-x-auto lg:overflow-visible snap-x snap-mandatory scroll-px-4 pb-1 lg:pb-0 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    @foreach($homeCategories as $tile)
-                        @php
-                            $tSlug = is_array($tile) ? ($tile['slug'] ?? '') : ($tile->slug ?? '');
-                            $rawLabel = is_array($tile) ? ($tile['label'] ?? $tile['title'] ?? $tile['name'] ?? '') : ($tile->label ?? $tile->title ?? $tile->name ?? '');
-                            $tLabel = $homeCategoryLabels[$tSlug][$currentLocale] ?? $rawLabel;
-                            $tImg = is_array($tile) ? ($tile['image'] ?? null) : ($tile->image ?? null);
-                            $tUrl = is_array($tile) ? ($tile['url'] ?? null) : ($tile->url ?? null);
-                            if (empty($tUrl) && $tSlug !== '') {
-                                $tUrl = route('feed-category.show', ['slug' => $tSlug]);
-                            }
-
-                            $editorialRel = 'images/categories/home/' . $tSlug . '.webp';
-                            $hasEditorial = $tSlug !== '' && is_file(public_path($editorialRel));
-                            $bgImg = $hasEditorial
-                                ? '/' . $editorialRel . '?v=' . filemtime(public_path($editorialRel))
-                                : $tImg;
-                        @endphp
-                        <a href="{{ $tUrl ?: '#' }}"
-                           @click="loading = true"
-                           class="home-cat-tile w-[132px] sm:w-[148px] lg:w-auto shrink-0 snap-start group">
-
-                            @if(!empty($bgImg))
-                                <img src="{{ $bgImg }}"
-                                     alt=""
-                                     width="400"
-                                     height="400"
-                                     loading="lazy"
-                                     decoding="async"
-                                     class="absolute inset-0 w-full h-full object-cover object-center">
-                            @endif
-
-                            <div class="home-cat-tile__scrim" aria-hidden="true"></div>
-
-                            <div class="home-cat-tile__bar">
-                                <span class="home-cat-tile__title">
-                                    {{ $tLabel }}
-                                </span>
-                                <span class="home-cat-tile__arrow" aria-hidden="true">
-                                    <svg class="w-3 h-3 xl:w-3.5 xl:h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 6l6 6-6 6" />
-                                    </svg>
-                                </span>
-                            </div>
-                        </a>
-                    @endforeach -->
-
-                    <!-- 9-я плитка в этом же ряду: Все категории -->
-                    <button type="button"
-                            @click="$dispatch('open-categories')"
-                            class="home-cat-tile home-cat-tile--all w-[132px] sm:w-[148px] lg:w-auto shrink-0 snap-start cursor-pointer group">
-                        <svg class="w-7 h-7 xl:w-8 xl:h-8 text-[#4f46e5] transition-transform duration-200 group-hover:scale-105" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                            <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
-                            <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
-                            <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
-                            <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
-                        </svg>
-                        <span class="text-[12px] xl:text-[13.5px] font-bold text-[#1d1d1f] leading-tight text-center">
-                            {{ __('Все категории') }}
-                        </span>
-                    </button>
-                </div>
-            </section>
-        @endif
-
-        <!-- 3. ПОПУЛЯРНЫЕ БРЕНДЫ -->
+        <!-- 2. ПОПУЛЯРНЫЕ БРЕНДЫ -->
         @if(!empty($popularBrands))
             <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3 lg:space-y-4">
                 <div class="flex items-end justify-between gap-4">
@@ -364,7 +272,7 @@
             <x-public-ui.brands-drawer :total-count="$totalBrandsCount ?? 0" />
         @endif
 
-        <!-- 4. РЕКОМЕНДУЕМЫЕ ПРЕДЛОЖЕНИЯ -->
+        <!-- 3. РЕКОМЕНДУЕМЫЕ ПРЕДЛОЖЕНИЯ -->
         @if(!empty($recommendedBlock))
             <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3.5 lg:space-y-5">
                 <div class="flex items-end justify-between gap-4">
