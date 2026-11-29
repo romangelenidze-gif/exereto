@@ -162,6 +162,9 @@
                 </p>
             @endif
 
+
+        </div>
+
         <!-- Информация -->
         <div class="apple-pdp-info">
 
