@@ -62,6 +62,22 @@ class FeedVariantGrouper
         'μεταλλικο' => true, 'ματ' => true,
     ];
 
+
+    /** @var array<string, int> */
+    private const SIZE_VARIANT_ORDER = [
+        'XXS' => 1, '2XS' => 1,
+        'XS' => 2, 'XS/S' => 3,
+        'S' => 4, 'S/M' => 5,
+        'M' => 6, 'M/L' => 7,
+        'L' => 8, 'L/XL' => 9,
+        'XL' => 10, 'XL/XXL' => 11,
+        'XXL' => 12, '2XL' => 12,
+        'XXXL' => 13, '3XL' => 13,
+        '4XL' => 14, '5XL' => 15,
+        'OS' => 99, 'ONE SIZE' => 99,
+    ];
+
+
     /**
      * Группирует варианты и пересчитывает агрегаты (group_min_price, variants_count, has_price_range)
      * по одному фиду или по всем активным фидам глобально.
@@ -433,6 +449,22 @@ class FeedVariantGrouper
             $work = trim(preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($vm[0], '/') . '(?![\p{L}\p{N}])/iu', '', $work, 1) ?? $work);
         }
 
+        // 3d. Размеры одежды/бижутерии в скобках: "(XS)", "(S)", "(M)", "(Μ)", "(L)", "(XL)" + хвостовой "-XL" у артикула
+        if ($variantParts === [] && preg_match('/(?<![\p{L}\p{N}])\(\s*([A-Za-z0-9Α-Ωα-ωА-Яа-я\/]{1,6})\s*\)(?![\p{L}\p{N}])/u', $work, $szm)) {
+            $normSize = $this->normalizeLetterSize($szm[1]);
+            if ($normSize !== null) {
+                $variantParts[] = $normSize;
+                $work = trim(str_replace($szm[0], ' ', $work));
+
+                // Срезаем дублирующий размер в конце артикула ("- 101193-XL" -> "- 101193")
+                $work = trim((string) preg_replace_callback(
+                    '/([-_])([A-Za-z0-9Α-Ωα-ωА-Яа-я\/]{1,6})$/u',
+                    fn (array $tm): string => $this->normalizeLetterSize($tm[2]) === $normSize ? '' : $tm[0],
+                    $work
+                ));
+            }
+        }
+
         $baseTitle = trim(preg_replace('/\s{2,}/u', ' ', trim($work, " \t\n\r\0\x0B-,/|")) ?? $work);
         $baseKey = mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $baseTitle) ?? '');
         $baseKey = trim(preg_replace('/\s+/u', ' ', $baseKey) ?? '');
@@ -466,10 +498,16 @@ class FeedVariantGrouper
     }
 
     /**
-     * Сортировка подписей вариантов по возрастанию (64GB -> 128GB -> 256GB -> 512GB -> 1TB; 30ml -> 50ml -> 100ml).
+     * Сортировка подписей вариантов по возрастанию (XS -> S -> M -> L -> XL; 64GB -> 128GB -> 1TB; 30ml -> 50ml -> 100ml).
      */
     public static function compareVariantLabels(string $a, string $b): int
     {
+        $oa = self::SIZE_VARIANT_ORDER[strtoupper(trim($a))] ?? null;
+        $ob = self::SIZE_VARIANT_ORDER[strtoupper(trim($b))] ?? null;
+        if ($oa !== null && $ob !== null) {
+            return $oa <=> $ob;
+        }
+
         $score = static function (string $label): float {
             $val = 0.0;
             if (preg_match('/(\d+(?:\.\d+)?)\s*TB/i', $label, $m)) {
@@ -509,6 +547,18 @@ class FeedVariantGrouper
      */
     public static function detectAxisLabel(array $labels): string
     {
+        if ($labels !== []) {
+            $sizeMatches = 0;
+            foreach ($labels as $lbl) {
+                if (isset(self::SIZE_VARIANT_ORDER[strtoupper(trim($lbl))])) {
+                    $sizeMatches++;
+                }
+            }
+            if ($sizeMatches === count($labels)) {
+                return __('Размер');
+            }
+        }
+
         $joined = mb_strtolower(implode(' ', $labels));
         if (preg_match('/\b\d+(?:\.\d+)?\s*(gb|tb)\b/i', $joined)) {
             return __('Память и конфигурация');
@@ -518,6 +568,18 @@ class FeedVariantGrouper
         }
 
         return __('Вариант');
+    }
+
+
+    private function normalizeLetterSize(string $raw): ?string
+    {
+        // Приводим греческие и кириллические омоглифы (Μ -> M, Χ -> X, С -> S) к латинице
+        $mapped = strtr(mb_strtoupper(trim($raw), 'UTF-8'), [
+            'Μ' => 'M', 'Χ' => 'X', 'Α' => 'A', 'Ο' => 'O',
+            'М' => 'M', 'Х' => 'X', 'С' => 'S', 'О' => 'O',
+        ]);
+
+        return isset(self::SIZE_VARIANT_ORDER[$mapped]) ? $mapped : null;
     }
 
     private function isColorPhrase(string $phrase): bool
