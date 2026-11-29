@@ -162,12 +162,6 @@
                 </p>
             @endif
 
-            <p class="apple-pdp-photo-note">
-                {{ __('Больше фото этого товара:') }}
-                <a href="{{ $outboundUrl }}" target="_blank" rel="sponsored nofollow noopener noreferrer" class="underline underline-offset-2">{{ __('смотреть на :store', ['store' => $storeName]) }}</a>
-            </p>
-        </div>
-
         <!-- Информация -->
         <div class="apple-pdp-info">
 
