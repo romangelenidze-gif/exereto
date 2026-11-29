@@ -242,7 +242,7 @@
 
         </section>
 
-        <!-- 2. КАТЕГОРИИ (1 ряд на ПК: 8 квадратных плиток + «Все категории», без ручного зума) -->
+        <!-- 2. КАТЕГОРИИ (1 ряд на ПК: 8 квадратных плиток + «Все категории», без ручного зума)
         @if(!empty($homeCategories))
             <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3 lg:space-y-4">
                 <div class="flex items-baseline justify-between gap-2">
@@ -302,7 +302,7 @@
                                 </span>
                             </div>
                         </a>
-                    @endforeach
+                    @endforeach -->
 
                     <!-- 9-я плитка в этом же ряду: Все категории -->
                     <button type="button"
