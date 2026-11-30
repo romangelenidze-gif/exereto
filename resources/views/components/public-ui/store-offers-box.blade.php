@@ -275,8 +275,8 @@
                            target="_blank"
                            rel="sponsored nofollow noopener noreferrer"
                            :class="offerRank(offer) === 0
-                               ? 'bg-[#1d1d1f] hover:bg-[#0066cc] text-white'
-                               : 'bg-[#f5f5f7] hover:bg-[#0055b3] text-[#1d1d1f]'"
+                               ? 'bg-[#0066cc] hover:bg-[#0055b3] text-white'
+                               : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f]'"
                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap">
                             <span x-text="t.go_store"></span>
                             <span aria-hidden="true">&rarr;</span>
