@@ -52,6 +52,15 @@ public function shouldImport(string $feedKey, array$row): bool
             }
         }
 
+        // 1.1. Белый список брендов (если задан — пропускаем строго бренды из списка)
+        $allowedBrands = array_values(array_filter(array_map(
+            fn ($b) => mb_strtolower(trim((string) $b)),
+            (array) ($rules['allow_brands'] ?? [])
+        )));
+        if ($allowedBrands !== [] && !in_array($brand, $allowedBrands, true)) {
+            return false;
+        }
+
         // 2. Белый список корневой категории (точное совпадение category_top)
         $allowedTops = array_values(array_filter(array_map(
             fn ($t) => mb_strtolower(trim((string)$t)),

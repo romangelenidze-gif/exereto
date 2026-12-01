@@ -216,6 +216,32 @@ return [
             'strip_words' => ['public'],
         ],
 
+        'answear' => [
+            'enabled' => (bool) env('FEEDS_ANSWEAR_ENABLED', true),
+            'network' => env('FEEDS_ANSWEAR_NETWORK', 'linkwise'),
+            'merge_variants' => false,
+            'label' => 'Answear',
+            'brand' => null,
+            'store_name' => 'answear.gr',
+            'url' => env('FEED_ANSWEAR_URL'),
+            'brand_aliases' => ['answear'],
+            'model_keywords' => [],
+            'strip_words' => [],
+        ],
+
+        'spartoo' => [
+            'enabled' => (bool) env('FEEDS_SPARTOO_ENABLED', true),
+            'network' => env('FEEDS_SPARTOO_NETWORK', 'linkwise'),
+            'merge_variants' => false,
+            'label' => 'Spartoo',
+            'brand' => null,
+            'store_name' => 'spartoo.gr',
+            'url' => env('FEED_SPARTOO_URL'),
+            'brand_aliases' => ['spartoo'],
+            'model_keywords' => [],
+            'strip_words' => [],
+        ],
+
     ],
 
     // Сколько моделей (карточек) отдавать в выдачу из фида.

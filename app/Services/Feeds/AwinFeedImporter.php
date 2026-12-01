@@ -157,7 +157,7 @@ class AwinFeedImporter
 
                 $validRows++;
 
-                if ($network === 'linkwise' && $mapped['sizes'] !== null) {
+                if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true) && $mapped['sizes'] !== null) {
                     $mapped = $this->mergeLinkwiseVariant($mapped, $mergedMeta, $feedKey);
                 }
 
@@ -347,7 +347,11 @@ class AwinFeedImporter
         $tmp = tempnam(sys_get_temp_dir(), 'feed_');
 
         try {
-            Http::timeout(300)->withOptions(['sink' => $tmp])->get($source)->throw();
+            Http::timeout(300)
+                ->withHeaders(['Accept-Encoding' => 'gzip'])
+                ->withOptions(['sink' => $tmp, 'decode_content' => false])
+                ->get($source)
+                ->throw();
         } catch (RequestException $e) {
             @unlink($tmp);
             throw new \RuntimeException('Не удалось скачать фид: HTTP ' . $e->response->status());
@@ -431,7 +435,7 @@ class AwinFeedImporter
         $colour = html_entity_decode($get('colour') ?: $get('color'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         // Безопасное разделение extra_images: не рвём запятые внутри URL Modivo (...jpg,jpg)/...
-        $rawExtra = $get('extra_images');
+        $rawExtra = rtrim($get('extra_images'), " ,|\t\r\n");
         $extraImages = $rawExtra !== ''
             ? (preg_split('/(?:\s*\|\s*|\s*,\s*(?=https?:\/\/)|\s+(?=https?:\/\/))/i', $rawExtra) ?: [])
             : [];
@@ -448,12 +452,15 @@ class AwinFeedImporter
         $imgEan = self::extractEanFromImageUrl($image);
         $ean = self::extractEan($get('gtin'), $get('ean'), $get('sku'), $imgEan);
         
-        $sizeList = self::list($get('size'));
-        $sizes = array_map(fn (string $s) => [
+        $sizeList = array_values(array_filter(
+            self::list($get('size')),
+            static fn (string $s): bool => $s !== ''
+        ));
+        $sizes = self::sortSizes(array_map(fn (string $s) => [
             'size' => $s,
             'stock' => null,
             'ean' => $ean,
-        ], $sizeList);
+        ], $sizeList));
 
         $merchantUrl = filter_var($get('site_url'), FILTER_VALIDATE_URL) ?: null;
         if ($merchantUrl === null) {

@@ -418,5 +418,71 @@ return [
             'url_modifier' => null,
         ],
 
+        // 15. Answear.gr — одежда, обувь и премиум-бренды (без Home и без дублей Adidas; tracking_url через CJ — без url_modifier)
+        'answear' => [
+            'enabled' => true,
+            'store_name' => 'Answear',
+            'base_priority' => 75,
+            'require_in_stock' => true,
+            'brand_priorities' => [
+                'nike' => 185,
+                'jordan' => 185,
+                'polo ralph lauren' => 115,
+                'lauren ralph lauren' => 110,
+                'boss' => 110,
+                'hugo' => 110,
+                'karl lagerfeld' => 105,
+                'armani exchange' => 105,
+                'pinko' => 105,
+                'allsaints' => 105,
+                'marc o\'polo' => 100,
+                'tommy hilfiger' => 100,
+                'tommy jeans' => 100,
+                'calvin klein' => 100,
+                'guess' => 95,
+            ],
+            'allow_categories' => [],
+            'exclude_categories' => ['Home', 'Σπίτι'],
+            'exclude_brands' => [
+                'adidas', 'adidas originals', 'adidas performance', 'adidas terrex', 'adidas sportswear',
+            ],
+            'url_modifier' => null,
+        ],
+
+        // 16. Spartoo.gr (подфид 399-226) — строгий белый список сильных брендов (без Σπίτι, adidas и ноунеймов)
+        'spartoo' => [
+            'enabled' => true,
+            'store_name' => 'Spartoo',
+            'base_priority' => 65,
+            'require_in_stock' => true,
+            'brand_priorities' => [
+                'nike' => 180,
+                'jordan' => 180,
+                'the north face' => 165,
+                'columbia' => 160,
+                'timberland' => 160,
+                'ugg' => 160,
+                'dr. martens' => 160,
+                'birkenstock' => 155,
+                'salomon' => 160,
+                'under armour' => 160,
+                'crocs' => 150,
+            ],
+            'allow_brands' => [
+                'nike', 'jordan', 'converse', 'vans', 'new balance', 'puma', 'skechers',
+                'timberland', 'ugg', 'birkenstock', 'dr. martens', 'asics', 'reebok',
+                'under armour', 'salomon', 'lacoste', 'tommy hilfiger', 'calvin klein',
+                'calvin klein jeans', 'guess', 'levis', 'levi\'s', 'geox', 'the north face',
+                'columbia', 'clarks', 'ecco', 'crocs', 'dc shoes', 'fila', 'kappa',
+            ],
+            'allow_categories' => [],
+            'exclude_categories' => ['Σπίτι', 'Home'],
+            'exclude_brands' => [
+                'adidas', 'adidas originals', 'adidas performance', 'adidas terrex',
+            ],
+            'url_modifier' => null,
+        ],
+
+
     ],
 ];
