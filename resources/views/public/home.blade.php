@@ -334,7 +334,6 @@
                                          onerror="this.style.display='none'"
                                          class="home-brand-card__img">
                                 @endif
-                                <div class="home-brand-card__scrim" aria-hidden="true"></div>
                                 <span class="home-brand-card__name">{{ $brand['name'] }}</span>
                             </a>
                         @endforeach
