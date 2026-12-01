@@ -418,7 +418,7 @@ return [
             'url_modifier' => null,
         ],
 
-        // 15. Answear.gr — одежда, обувь и премиум-бренды (без Home и без дублей Adidas; tracking_url через CJ — без url_modifier)
+        // 15. Answear.gr — строгий белый список под пробелы каталога (без Home и adidas; tracking_url через CJ)
         'answear' => [
             'enabled' => true,
             'store_name' => 'Answear',
@@ -427,19 +427,18 @@ return [
             'brand_priorities' => [
                 'nike' => 185,
                 'jordan' => 185,
-                'polo ralph lauren' => 115,
-                'lauren ralph lauren' => 110,
-                'boss' => 110,
-                'hugo' => 110,
-                'karl lagerfeld' => 105,
-                'armani exchange' => 105,
-                'pinko' => 105,
-                'allsaints' => 105,
-                'marc o\'polo' => 100,
-                'tommy hilfiger' => 100,
-                'tommy jeans' => 100,
-                'calvin klein' => 100,
-                'guess' => 95,
+                'boss' => 120,
+                'armani exchange' => 110,
+                'pinko' => 110,
+                'allsaints' => 110,
+                'marc o\'polo' => 105,
+                'patrizia pepe' => 105,
+                'twinset' => 105,
+                'united colors of benetton' => 100,
+            ],
+            'allow_brands' => [
+                'nike', 'jordan', 'boss', 'marc o\'polo', 'united colors of benetton',
+                'armani exchange', 'pinko', 'patrizia pepe', 'allsaints', 'twinset',
             ],
             'allow_categories' => [],
             'exclude_categories' => ['Home', 'Σπίτι'],
@@ -449,7 +448,7 @@ return [
             'url_modifier' => null,
         ],
 
-        // 16. Spartoo.gr (подфид 399-226) — строгий белый список сильных брендов (без Σπίτι, adidas и ноунеймов)
+        // 16. Spartoo.gr (подфид 399-226) — строгий белый список под пробелы каталога (без Σπίτι и adidas)
         'spartoo' => [
             'enabled' => true,
             'store_name' => 'Spartoo',
@@ -458,22 +457,18 @@ return [
             'brand_priorities' => [
                 'nike' => 180,
                 'jordan' => 180,
-                'the north face' => 165,
-                'columbia' => 160,
-                'timberland' => 160,
+                'dr. martens' => 165,
+                'birkenstock' => 165,
+                'converse' => 165,
                 'ugg' => 160,
-                'dr. martens' => 160,
-                'birkenstock' => 155,
+                'asics' => 160,
                 'salomon' => 160,
                 'under armour' => 160,
-                'crocs' => 150,
+                'crocs' => 155,
             ],
             'allow_brands' => [
-                'nike', 'jordan', 'converse', 'vans', 'new balance', 'puma', 'skechers',
-                'timberland', 'ugg', 'birkenstock', 'dr. martens', 'asics', 'reebok',
-                'under armour', 'salomon', 'lacoste', 'tommy hilfiger', 'calvin klein',
-                'calvin klein jeans', 'guess', 'levis', 'levi\'s', 'geox', 'the north face',
-                'columbia', 'clarks', 'ecco', 'crocs', 'dc shoes', 'fila', 'kappa',
+                'nike', 'jordan', 'birkenstock', 'converse', 'crocs',
+                'asics', 'dr. martens', 'ugg', 'under armour', 'salomon',
             ],
             'allow_categories' => [],
             'exclude_categories' => ['Σπίτι', 'Home'],
