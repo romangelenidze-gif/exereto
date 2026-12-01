@@ -111,6 +111,52 @@ class FeedImportGatekeeperTest extends TestCase
         ]));
     }
 
+    public function test_answear_and_spartoo_allow_brands_and_exclusions(): void
+    {
+        // Answear: пропускает белый список (включая апостроф) и режет Home / adidas / чужие бренды / out of stock
+        $this->assertTrue($this->gatekeeper->shouldImport('answear', [
+            'brand' => 'Nike', 'category_top' => 'Γυναικεία', 'category_path' => 'Γυναικεία, Παπούτσια, Αθλητικά', 'name' => 'Nike Pegasus 42', 'in_stock' => 1,
+        ]));
+        $this->assertTrue($this->gatekeeper->shouldImport('answear', [
+            'brand' => "Marc O'Polo", 'category_top' => 'Ανδρικά', 'category_path' => 'Ανδρικά, Ρούχα, Πουλόβερ', 'name' => "Marc O'Polo Sweater", 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('answear', [
+            'brand' => 'Answear.LAB', 'category_top' => 'Γυναικεία', 'category_path' => 'Γυναικεία, Ρούχα', 'name' => 'Φόρεμα', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('answear', [
+            'brand' => 'BOSS', 'category_top' => 'Home', 'category_path' => 'Home, Πετσέτες', 'name' => 'BOSS Towel', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('answear', [
+            'brand' => 'adidas Originals', 'category_top' => 'Ανδρικά', 'category_path' => 'Ανδρικά, Παπούτσια', 'name' => 'Samba', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('answear', [
+            'brand' => 'Nike', 'category_top' => 'Ανδρικά', 'category_path' => 'Ανδρικά, Παπούτσια', 'name' => 'Nike Air', 'in_stock' => 0,
+        ]));
+
+        // Spartoo: trim() пробелов в бренде, белый список, отсечка Σπίτι / ноунеймов / adidas
+        $this->assertTrue($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'Nike ', 'category_top' => 'Άνδρας', 'category_path' => 'Άνδρας, Παπούτσια, Sneakers', 'name' => 'Nike AIR MAX 270', 'in_stock' => 1,
+        ]));
+        $this->assertTrue($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'Dr. Martens', 'category_top' => 'Γυναίκα', 'category_path' => 'Γυναίκα, Παπούτσια, Μποτάκια', 'name' => '1460 Smooth', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'Rugsx ', 'category_top' => 'Σπίτι', 'category_path' => 'Σπίτι, Χαλιά', 'name' => 'Rug', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'Nike', 'category_top' => 'Σπίτι', 'category_path' => 'Σπίτι, Αξεσουάρ', 'name' => 'Nike Bottle', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'Skechers', 'category_top' => 'Άνδρας', 'category_path' => 'Άνδρας, Παπούτσια', 'name' => 'Skechers Slip-ins', 'in_stock' => 1,
+        ]));
+        $this->assertFalse($this->gatekeeper->shouldImport('spartoo', [
+            'brand' => 'adidas', 'category_top' => 'Άνδρας', 'category_path' => 'Άνδρας, Παπούτσια', 'name' => 'adidas Gazelle', 'in_stock' => 1,
+        ]));
+
+        $this->assertSame(185, $this->gatekeeper->calculatePriority('answear', 'Nike'));
+        $this->assertSame(180, $this->gatekeeper->calculatePriority('spartoo', 'Nike '));
+    }
+
     public function test_ean_checksum_validation_and_toy_set_extraction(): void
     {
         // Валидный EAN-13 (контрольная цифра верна)

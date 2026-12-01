@@ -110,6 +110,7 @@ class ImportFeedCommand extends Command
         Cache::forget('home.popular_cards.v4');
         Cache::forget('home.discount_cards.v4');
         Cache::forget('home.top_brands.v4');
+        Cache::forget('home.all_brands_index.v1');
         $this->info('Кэш категорий обновлён без простоя.');
 
         return self::SUCCESS;
