@@ -475,6 +475,11 @@ class AwinFeedImporter
             $specs[] = 'GTIN: ' . $ean;
         }
 
+        if ($colour !== '' && str_starts_with($colour, '[') && str_contains($colour, ':')) {
+            [$colour, $structuredSpecs] = self::parseStructuredColourField($colour);
+            $specs = array_merge($specs, $structuredSpecs);
+        }
+
         $brandFromModel = (bool) config("feed_rules.stores.{$feedKey}.brand_from_model", false);
         $rawBrand = html_entity_decode($get('brand_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         if ($rawBrand === '' && $brandFromModel && $get('model_name') !== '') {
@@ -826,6 +831,64 @@ class AwinFeedImporter
         $value = str_replace(',', '.', trim($value));
 
         return is_numeric($value) ? round((float) $value, 2) : null;
+    }
+
+    /**
+     * Parses bracketed Notino attributes from colour ("[Key: Val, ...]") into shade colour + specs.
+     *
+     * @return array{0: string, 1: string[]}
+     */
+    public static function parseStructuredColourField(string $raw): array
+    {
+        $inner = trim($raw, " \t\n\r\0\x0B[]");
+        if ($inner === '') {
+            return ['', []];
+        }
+
+        $parts = preg_split('/,\s*(?=[^,:]{2,70}:\s+)/u', $inner) ?: [];
+        $shadePrefixes = ['απόχρωση', 'αποχρωση', 'χρώμα', 'χρωμα', 'color', 'colour', 'shade'];
+        $skipKeys = ['market type', 'submarket type'];
+
+        $colour = '';
+        $specs = [];
+
+        foreach ($parts as $part) {
+            $part = trim($part);
+            $colonPos = mb_strpos($part, ':');
+            if ($colonPos === false) {
+                continue;
+            }
+
+            $key = trim(mb_substr($part, 0, $colonPos));
+            $val = trim(mb_substr($part, $colonPos + 1));
+            if ($key === '' || $val === '') {
+                continue;
+            }
+
+            $keyLower = mb_strtolower($key);
+            if (in_array($keyLower, $skipKeys, true)) {
+                continue;
+            }
+
+            $isShade = false;
+            foreach ($shadePrefixes as $prefix) {
+                if (str_starts_with($keyLower, $prefix)) {
+                    $isShade = true;
+                    break;
+                }
+            }
+
+            if ($isShade) {
+                if ($colour === '') {
+                    $colour = $val;
+                }
+                continue;
+            }
+
+            $specs[] = $key . ': ' . $val;
+        }
+
+        return [$colour, $specs];
     }
 
     /** @return string[] */
