@@ -158,18 +158,13 @@ class HomeController extends Controller
     private function buildPopularBrandPills(FeedCategoryTiles $categoryTiles, array $allBrandsIndex): array
     {
         $curated = [
-            'adidas',
-            'New Balance',
-            'Guess',
-            'Tommy Hilfiger',
-            'Calvin Klein',
-            'Stradivarius',
-            'BOSS',
-            'Lacoste',
-            'Puma',
-            'Polo Ralph Lauren',
-            'Vans',
-            'Geox',
+            ['name' => 'Adidas', 'image' => '/images/brands/adidas.webp', 'dark' => false],
+            ['name' => 'Stradivarius', 'image' => '/images/brands/stradivarius.webp', 'dark' => false],
+            ['name' => 'Nike', 'image' => '/images/brands/nike.webp', 'dark' => false],
+            ['name' => 'Lacoste', 'image' => '/images/brands/lacoste.webp', 'dark' => true],
+            ['name' => 'Guess', 'image' => '/images/brands/guess.webp', 'dark' => false],
+            ['name' => 'New Balance', 'image' => '/images/brands/new-balance.webp', 'dark' => false],
+            ['name' => 'BOSS', 'image' => '/images/brands/boss.webp', 'dark' => true],
         ];
 
         $availableLower = [];
@@ -178,11 +173,8 @@ class HomeController extends Controller
         }
 
         $pills = [];
-        foreach ($curated as $brandName) {
-            if (count($pills) >= 8) {
-                break;
-            }
-
+        foreach ($curated as $item) {
+            $brandName = $item['name'];
             $family = $categoryTiles->resolveMatchingBrands($brandName);
             if ($family === []) {
                 $family = [$brandName];
@@ -200,6 +192,8 @@ class HomeController extends Controller
                 $pills[] = [
                     'name' => $brandName,
                     'url' => route('product-search', ['q' => $brandName]),
+                    'image' => $item['image'],
+                    'dark' => $item['dark'],
                 ];
             }
         }

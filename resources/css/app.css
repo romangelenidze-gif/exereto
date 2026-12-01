@@ -1819,3 +1819,192 @@ html .pswp {
     pointer-events: auto;
     transition: opacity 220ms ease-out, visibility 0s linear 0s;
 }
+
+/* Full-width scrollable Popular Brands strip */
+.is-dragging {
+    cursor: grabbing !important;
+    user-select: none !important;
+}
+
+.home-brands-band {
+    position: relative;
+    width: 100%;
+    background-color: #e5e5ea;
+    padding-block: 1.125rem;
+}
+
+@media (min-width: 640px) {
+    .home-brands-band {
+        padding-block: 1.5rem;
+    }
+}
+
+.home-brands-track {
+    display: flex;
+    align-items: stretch;
+    gap: 0.75rem;
+    overflow-x: auto;
+    padding-inline: 1rem;
+    cursor: grab;
+    user-select: none;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+
+.home-brands-track::-webkit-scrollbar {
+    display: none;
+}
+
+@media (min-width: 640px) {
+    .home-brands-track {
+        gap: 1.125rem;
+        padding-inline: 1.5rem;
+    }
+}
+
+@media (min-width: 1024px) {
+    .home-brands-track {
+        padding-inline: max(2rem, calc((100vw - 1680px) / 2 + 2rem));
+    }
+}
+
+.home-brand-card {
+    position: relative;
+    flex: 0 0 auto;
+    width: 184px;
+    height: 143px;
+    border-radius: 1.125rem;
+    overflow: hidden;
+    display: block;
+    text-decoration: none;
+    user-select: none;
+    -webkit-user-drag: none;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    transition: transform 0.25s var(--apple-ease), box-shadow 0.25s var(--apple-ease);
+}
+
+@media (min-width: 640px) {
+    .home-brand-card {
+        width: 254px;
+        height: 197px;
+        border-radius: 1.25rem;
+    }
+}
+
+.home-brand-card--light {
+    background-color: #ffffff;
+}
+
+.home-brand-card--dark {
+    background-color: #1d1d1f;
+}
+
+.home-brand-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.11);
+}
+
+.home-brand-card__img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    pointer-events: none;
+    display: block;
+    transition: transform 0.45s var(--apple-ease);
+}
+
+.home-brand-card:hover .home-brand-card__img {
+    transform: scale(1.04);
+}
+
+.home-brand-card__scrim {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 44%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.home-brand-card--light .home-brand-card__scrim {
+    background: linear-gradient(
+        to top,
+        rgba(255, 255, 255, 0.90) 0%,
+        rgba(255, 255, 255, 0.50) 52%,
+        rgba(255, 255, 255, 0) 100%
+    );
+}
+
+.home-brand-card--dark .home-brand-card__scrim {
+    background: linear-gradient(
+        to top,
+        rgba(16, 18, 24, 0.72) 0%,
+        rgba(16, 18, 24, 0.28) 54%,
+        rgba(16, 18, 24, 0) 100%
+    );
+}
+
+.home-brand-card__name {
+    position: absolute;
+    inset-inline: 0.75rem;
+    bottom: 0.65rem;
+    z-index: 2;
+    text-align: center;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+
+@media (min-width: 640px) {
+    .home-brand-card__name {
+        bottom: 0.85rem;
+        font-size: 1.125rem;
+    }
+}
+
+.home-brand-card--light .home-brand-card__name {
+    color: #1d1d1f;
+}
+
+.home-brand-card--dark .home-brand-card__name {
+    color: #ffffff;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+.home-brands-nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, 0.92);
+    color: #1d1d1f;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background-color 0.2s var(--apple-ease), transform 0.2s var(--apple-ease);
+}
+
+.home-brands-nav:hover {
+    background-color: #ffffff;
+    transform: translateY(-50%) scale(1.06);
+}
+
+.home-brands-nav--left {
+    left: 1rem;
+}
+
+.home-brands-nav--right {
+    right: 1rem;
+}

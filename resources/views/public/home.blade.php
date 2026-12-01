@@ -232,8 +232,8 @@
 
         <!-- 2. ПОПУЛЯРНЫЕ БРЕНДЫ -->
         @if(!empty($popularBrands))
-            <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3 lg:space-y-4">
-                <div class="flex items-end justify-between gap-4">
+            <section class="w-full space-y-3 lg:space-y-4">
+                <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 flex items-end justify-between gap-4">
                     <div>
                         <h2 class="text-[20px] sm:text-[24px] lg:text-[26px] font-bold tracking-tight text-[#1d1d1f]">
                             {{ __('Популярные бренды') }}
@@ -250,20 +250,105 @@
                     </button>
                 </div>
 
-                <div class="flex lg:grid lg:grid-cols-9 gap-2 lg:gap-3 overflow-x-auto lg:overflow-visible snap-x snap-mandatory scroll-px-4 pb-1 lg:pb-0 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    @foreach($popularBrands as $brand)
-                        <a href="{{ $brand['url'] }}"
-                           @click="loading = true"
-                           class="home-brand-pill shrink-0 snap-start min-w-[120px] lg:min-w-0">
-                            <span class="truncate">{{ $brand['name'] }}</span>
-                        </a>
-                    @endforeach
+                <div class="home-brands-band"
+                     x-data="{
+                        dragging: false,
+                        dragged: false,
+                        startX: 0,
+                        startScroll: 0,
+                        canLeft: false,
+                        canRight: false,
+                        init() {
+                            this.$nextTick(() => this.updateArrows());
+                        },
+                        updateArrows() {
+                            const el = this.$refs.track;
+                            if (!el) return;
+                            this.canLeft = el.scrollLeft > 4;
+                            this.canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+                        },
+                        scrollCards(dir) {
+                            const el = this.$refs.track;
+                            if (!el) return;
+                            el.scrollBy({ left: dir * 544, behavior: 'smooth' });
+                        },
+                        startDrag(e) {
+                            if (e.button !== 0) return;
+                            const el = this.$refs.track;
+                            if (!el) return;
+                            this.dragging = true;
+                            this.dragged = false;
+                            this.startX = e.clientX;
+                            this.startScroll = el.scrollLeft;
+                        },
+                        moveDrag(e) {
+                            if (!this.dragging) return;
+                            const el = this.$refs.track;
+                            if (!el) return;
+                            const dx = e.clientX - this.startX;
+                            if (Math.abs(dx) > 5) this.dragged = true;
+                            el.scrollLeft = this.startScroll - dx;
+                        },
+                        endDrag() {
+                            if (!this.dragging) return;
+                            this.dragging = false;
+                            if (this.dragged) {
+                                setTimeout(() => { this.dragged = false; }, 0);
+                            }
+                        }
+                     }"
+                     @mousemove.window="moveDrag($event)"
+                     @mouseup.window="endDrag()"
+                     @resize.window.debounce.150ms="updateArrows()"
+                >
+                    <button type="button"
+                            x-show="canLeft"
+                            x-cloak
+                            @click="scrollCards(-1)"
+                            aria-label="Previous"
+                            class="home-brands-nav home-brands-nav--left hidden lg:flex">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                        </svg>
+                    </button>
+
+                    <div x-ref="track"
+                         @mousedown="startDrag($event)"
+                         @scroll.passive="updateArrows()"
+                         :class="{ 'is-dragging': dragging }"
+                         class="home-brands-track">
+                        @foreach($popularBrands as $brand)
+                            @php($isDark = !empty($brand['dark']))
+                            <a href="{{ $brand['url'] }}"
+                               draggable="false"
+                               @click="if (dragged) { $event.preventDefault(); return; } loading = true"
+                               class="home-brand-card {{ $isDark ? 'home-brand-card--dark' : 'home-brand-card--light' }}">
+                                @if(!empty($brand['image']))
+                                    <img src="{{ asset(ltrim($brand['image'], '/')) }}"
+                                         alt="{{ $brand['name'] }}"
+                                         width="508"
+                                         height="394"
+                                         loading="lazy"
+                                         decoding="async"
+                                         draggable="false"
+                                         onerror="this.style.display='none'"
+                                         class="home-brand-card__img">
+                                @endif
+                                <div class="home-brand-card__scrim" aria-hidden="true"></div>
+                                <span class="home-brand-card__name">{{ $brand['name'] }}</span>
+                            </a>
+                        @endforeach
+                    </div>
 
                     <button type="button"
-                            @click="$dispatch('open-brands')"
-                            aria-label="{{ __('Все бренды') }}"
-                            class="home-brand-pill shrink-0 snap-start min-w-[68px] lg:min-w-0 tracking-widest">
-                        &bull;&bull;&bull;
+                            x-show="canRight"
+                            x-cloak
+                            @click="scrollCards(1)"
+                            aria-label="Next"
+                            class="home-brands-nav home-brands-nav--right hidden lg:flex">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
                     </button>
                 </div>
             </section>

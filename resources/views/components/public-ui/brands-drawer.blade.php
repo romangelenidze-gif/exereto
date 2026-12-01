@@ -19,6 +19,10 @@
             searchBaseUrl: @js($searchBaseUrl),
             brandsApiUrl: @js($brandsApiUrl),
             letters: [],
+            alphaDragging: false,
+            alphaDragged: false,
+            alphaStartX: 0,
+            alphaScrollLeft: 0,
             init() {
                 if (this.brands.length > 0) {
                     this.buildLetters();
@@ -65,6 +69,36 @@
             closeDrawer() {
                 this.open = false;
             },
+            startAlphaDrag(e) {
+                if (e.button !== 0) return;
+                const el = this.$refs.alphaBar;
+                if (!el) return;
+                this.alphaDragging = true;
+                this.alphaDragged = false;
+                this.alphaStartX = e.clientX;
+                this.alphaScrollLeft = el.scrollLeft;
+            },
+            moveAlphaDrag(e) {
+                if (!this.alphaDragging) return;
+                const el = this.$refs.alphaBar;
+                if (!el) return;
+                const dx = e.clientX - this.alphaStartX;
+                if (Math.abs(dx) > 4) this.alphaDragged = true;
+                el.scrollLeft = this.alphaScrollLeft - dx;
+            },
+            endAlphaDrag() {
+                if (!this.alphaDragging) return;
+                this.alphaDragging = false;
+                if (this.alphaDragged) {
+                    setTimeout(() => { this.alphaDragged = false; }, 0);
+                }
+            },
+            wheelAlphaBar(e) {
+                const el = this.$refs.alphaBar;
+                if (!el) return;
+                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                if (delta !== 0) el.scrollLeft += delta;
+            },
             selectLetter(letter) {
                 this.q = '';
                 this.activeLetter = letter;
@@ -105,6 +139,8 @@
          x-cloak
          @open-brands.window="openDrawer()"
          @keydown.escape.window="if (open) closeDrawer()"
+         @mousemove.window="moveAlphaDrag($event)"
+         @mouseup.window="endAlphaDrag()"
          x-effect="
             if (open) {
                 const sbw = window.innerWidth - document.documentElement.clientWidth;
@@ -184,10 +220,15 @@
 
             <!-- Алфавитная лента Top / A–Z -->
             <div x-show="loaded && q.trim().length === 0" class="px-4 pb-3 border-b border-black/[0.06] shrink-0">
-                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <div x-ref="alphaBar"
+                     @mousedown="startAlphaDrag($event)"
+                     @wheel.prevent="wheelAlphaBar($event)"
+                     :class="{ 'is-dragging': alphaDragging }"
+                     class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 cursor-grab select-none">
                     <template x-for="letter in letters" :key="letter">
                         <button type="button"
-                                @click="selectLetter(letter)"
+                                draggable="false"
+                                @click="if (!alphaDragged) selectLetter(letter)"
                                 :class="activeLetter === letter ? 'bg-[#1d1d1f] text-white' : 'bg-white text-[#1d1d1f] hover:bg-black/[0.05] border border-black/[0.06]'"
                                 class="h-8 min-w-[34px] px-2.5 rounded-full text-[12px] font-semibold transition-colors shrink-0 cursor-pointer"
                                 x-text="letter === 'TOP' ? '{{ __('Топ') }}' : letter">
