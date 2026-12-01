@@ -113,6 +113,27 @@
         lastPage: {{ (int) $pagination['last_page'] }},
         totalItems: {{ (int) $pagination['total'] }},
         shownCount: {{ count($products) }},
+        autoLoadsLeft: 3,
+        loadMoreObserver: null,
+        init() {
+            this.$nextTick(() => this.setupAutoLoad());
+        },
+        destroy() {
+            if (this.loadMoreObserver) {
+                this.loadMoreObserver.disconnect();
+                this.loadMoreObserver = null;
+            }
+        },
+        setupAutoLoad() {
+            if (typeof IntersectionObserver === 'undefined' || !this.$refs.loadMoreTrigger) return;
+            if (this.loadMoreObserver) this.loadMoreObserver.disconnect();
+            this.loadMoreObserver = new IntersectionObserver((entries) => {
+                if (entries.some(e => e.isIntersecting) && this.autoLoadsLeft > 0 && !this.loadingMore && this.currentPage < this.lastPage) {
+                    this.loadMore(true);
+                }
+            }, { rootMargin: '450px 0px' });
+            this.loadMoreObserver.observe(this.$refs.loadMoreTrigger);
+        },
         submitSearchBar() {
             if (this.openSuggestions && this.activeIndex >= 0 && this.suggestions[this.activeIndex]) {
                 this.selectSuggestion(this.suggestions[this.activeIndex]);
@@ -233,9 +254,14 @@
             this.loading = true;
             this.$refs.filterForm.submit();
         },
-        loadMore() {
+        loadMore(isAuto = false) {
             if (this.loadingMore || this.currentPage >= this.lastPage) return;
             this.loadingMore = true;
+            if (isAuto) {
+                this.autoLoadsLeft = Math.max(0, this.autoLoadsLeft - 1);
+            } else {
+                this.autoLoadsLeft = 3;
+            }
             const params = new URLSearchParams(window.location.search);
             params.set('page', String(this.currentPage + 1));
 
@@ -243,7 +269,10 @@
                 headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                 credentials: 'same-origin'
             })
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
             .then(data => {
                 const grid = document.getElementById('apple-product-grid');
                 if (grid && data.html) grid.insertAdjacentHTML('beforeend', data.html);
@@ -254,8 +283,15 @@
                 }
                 this.shownCount = grid ? grid.children.length : this.shownCount;
                 this.loadingMore = false;
+                if (this.currentPage >= this.lastPage && this.loadMoreObserver) {
+                    this.loadMoreObserver.disconnect();
+                    this.loadMoreObserver = null;
+                }
             })
-            .catch(() => { this.loadingMore = false; });
+            .catch(() => {
+                this.autoLoadsLeft = 0;
+                this.loadingMore = false;
+            });
         }
      }"
      @pageshow.window="loading = false"
@@ -726,13 +762,17 @@
 
                     <!-- Кнопка «Показать ещё» (реальная ссылка ?page=N для Googlebot + AJAX для пользователей) -->
                     @if($pagination['current_page'] < $pagination['last_page'])
-                        <div x-show="currentPage < lastPage" class="flex flex-col items-center justify-center pt-6 space-y-2">
+                        <div x-ref="loadMoreTrigger" x-show="currentPage < lastPage" class="flex flex-col items-center justify-center pt-6 space-y-2">
                             <a href="{{ request()->fullUrlWithQuery(['page' => $pagination['current_page'] + 1]) }}"
                                :href="(() => { const p = new URLSearchParams(window.location.search); p.set('page', String(currentPage + 1)); return `${window.location.pathname}?${p.toString()}`; })()"
-                               @click.prevent="loadMore()"
-                               :class="{ 'opacity-60 pointer-events-none': loadingMore }"
+                               @click.prevent="loadMore(false)"
+                               :class="{ 'opacity-70 pointer-events-none': loadingMore }"
                                rel="next"
-                               class="px-8 py-3 rounded-full bg-white hover:bg-[#e8e8ed] text-[#1d1d1f] app-text-body text-sm font-semibold shadow-sm border border-black/[0.08] transition-all cursor-pointer">
+                               class="inline-flex items-center gap-2 px-8 py-3 rounded-full bg-white hover:bg-[#e8e8ed] text-[#1d1d1f] app-text-body text-sm font-semibold shadow-sm border border-black/[0.08] transition-all cursor-pointer">
+                                <svg x-show="loadingMore" x-cloak class="animate-spin h-4 w-4 text-[#0066cc]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                </svg>
                                 <span x-text="loadingMore ? '{{ __('Загружаем...') }}' : '{{ __('Показать ещё') }}'">{{ __('Показать ещё') }}</span>
                             </a>
                             <span class="app-text-xs text-[#6e6e73]">
