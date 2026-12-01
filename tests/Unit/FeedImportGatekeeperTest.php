@@ -172,4 +172,109 @@ class FeedImportGatekeeperTest extends TestCase
         $this->assertSame('playmobil:71234', FeedDeduplicator::extractToySetKey('Playmobil', 'Playmobil City Action 71234'));
         $this->assertNull(FeedDeduplicator::extractToySetKey('Adidas', 'Adidas Running 42154'));
     }
+
+    public function test_linkwise_intra_feed_deduplication_and_gender_merge(): void
+    {
+        $now = '2026-12-01 00:00:00';
+        $notosCfg = ['network' => 'linkwise'];
+        $spartooCfg = ['network' => 'linkwise'];
+
+        // Notos: 3-segment pipe model_code with W/L sizes collapse to same SKU
+        $n1 = AwinFeedImporter::mapRow([
+            'lw_product_id' => '12471-9-5143000610-EE6927-2831',
+            'model_name' => '9-5143000610|EE6927|2831',
+            'brand_name' => "LEVI'S",
+            'product_name' => 'Levis Jeans 0083N0006 Gray',
+            'colour' => 'Gray',
+            'size' => '28W 31L',
+            'price' => '130.00',
+            'in_stock' => 'Y',
+            'image_url' => 'https://www.notos.gr/images/9-5143000610/1.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/12471-0/CD28579/?lnkurl=https%3A%2F%2Fwww.notos.gr%2Fitem%3FSize%3D495',
+            'category' => 'Women, Jeans',
+        ], 'notos', $notosCfg, $now, $this->gatekeeper);
+
+        $n2 = AwinFeedImporter::mapRow([
+            'lw_product_id' => '12471-9-5143000610-EE6927-2631',
+            'model_name' => '9-5143000610|EE6927|2631',
+            'brand_name' => "LEVI'S",
+            'product_name' => 'Levis Jeans 0083N0006 Gray',
+            'colour' => 'Gray',
+            'size' => '26W 31L',
+            'price' => '130.00',
+            'in_stock' => 'Y',
+            'image_url' => 'https://www.notos.gr/images/9-5143000610/1.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/12471-0/CD28579/?lnkurl=https%3A%2F%2Fwww.notos.gr%2Fitem%3FSize%3D438',
+            'category' => 'Women, Jeans',
+        ], 'notos', $notosCfg, $now, $this->gatekeeper);
+
+        $this->assertNotNull($n1);
+        $this->assertNotNull($n2);
+        $this->assertSame('12471-9-5143000610-EE6927', $n1['sku']);
+        $this->assertSame($n1['sku'], $n2['sku']);
+        $this->assertSame('9-5143000610|EE6927', $n1['model_code']);
+
+        // Notos: trailing '+' in model_code tail (3+ vs -3 in SKU)
+        $nPlus = AwinFeedImporter::mapRow([
+            'lw_product_id' => '12471-37-48SFA0046312-0000-3',
+            'model_name' => '37-48SFA0046312|0000|3+',
+            'brand_name' => 'Lacoste',
+            'product_name' => 'Lacoste Sneakers',
+            'colour' => 'Black',
+            'size' => '36',
+            'price' => '110.00',
+            'in_stock' => 'Y',
+            'image_url' => 'https://www.notos.gr/images/lacoste/1.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/12471-0/CD28579/?lnkurl=https%3A%2F%2Fwww.notos.gr%2Flacoste',
+            'category' => 'Women, Sneakers',
+        ], 'notos', $notosCfg, $now, $this->gatekeeper);
+        $this->assertSame('12471-37-48SFA0046312-0000', $nPlus['sku']);
+
+        // Spartoo: F/H gender pair collapses to one canonical SKU + unisex gender merge
+        $sF = AwinFeedImporter::mapRow([
+            'lw_product_id' => '399-10018F',
+            'model_name' => '1914 BLACK SMOOTH',
+            'brand_name' => 'Dr. Martens',
+            'product_name' => 'Dr. Martens 1914 BLACK SMOOTH',
+            'colour' => 'Black',
+            'size' => '42',
+            'price' => '254.21',
+            'in_stock' => 'Y',
+            'image_url' => 'https://photos6.spartoo.gr/photos/10018/10018_1200_A.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/399-226/CD28579/?lnkurl=https%3A%2F%2Fwww.spartoo.gr%2Fx',
+            'category' => 'Women, Boots',
+        ], 'spartoo', $spartooCfg, $now, $this->gatekeeper);
+
+        $sH = AwinFeedImporter::mapRow([
+            'lw_product_id' => '399-10018H',
+            'model_name' => '1914 BLACK SMOOTH',
+            'brand_name' => 'Dr. Martens',
+            'product_name' => 'Dr. Martens 1914 BLACK SMOOTH',
+            'colour' => 'Black',
+            'size' => '47',
+            'price' => '254.21',
+            'in_stock' => 'Y',
+            'image_url' => 'https://photos6.spartoo.gr/photos/10018/10018_1200_A.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/399-226/CD28579/?lnkurl=https%3A%2F%2Fwww.spartoo.gr%2Fy',
+            'category' => 'Men, Boots',
+        ], 'spartoo', $spartooCfg, $now, $this->gatekeeper);
+
+        $this->assertSame('399-10018', $sF['sku']);
+        $this->assertSame('399-10018', $sH['sku']);
+        $this->assertSame('unisex', AwinFeedImporter::mergeGender('women', 'men'));
+        $this->assertSame('kids', AwinFeedImporter::mergeGender('kids', 'kids'));
+
+        // Universal dedupe key: collapses identical visual items, keeps distinct non-sized EANs separate
+        $k1 = AwinFeedImporter::buildLinkwiseDedupeKey($n1);
+        $k2 = AwinFeedImporter::buildLinkwiseDedupeKey($n2);
+        $this->assertNotNull($k1);
+        $this->assertSame($k1, $k2);
+
+        $dye1 = ['brand' => 'Brelil', 'name' => 'Hair Dye', 'colour' => 'Brown', 'image_url' => 'https://ex/1.jpg', 'sizes' => null, 'ean' => '8011935067749'];
+        $dye2 = ['brand' => 'Brelil', 'name' => 'Hair Dye', 'colour' => 'Brown', 'image_url' => 'https://ex/1.jpg', 'sizes' => null, 'ean' => '8011935067459'];
+        $this->assertNotSame(
+            AwinFeedImporter::buildLinkwiseDedupeKey($dye1),
+            AwinFeedImporter::buildLinkwiseDedupeKey($dye2)
+        );
+    }
 }

@@ -136,6 +136,7 @@ class AwinFeedImporter
             $batch = [];
             $seenSkus = [];
             $mergedMeta = [];
+            $dedupeKeyToSku = [];
 
             while (($row = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
                 if ($row === [null]) {
@@ -157,7 +158,16 @@ class AwinFeedImporter
 
                 $validRows++;
 
-                if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true) && $mapped['sizes'] !== null) {
+                if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true)) {
+                    $dedupeKey = self::buildLinkwiseDedupeKey($mapped);
+                    if ($dedupeKey !== null) {
+                        if (isset($dedupeKeyToSku[$dedupeKey])) {
+                            $mapped['sku'] = $dedupeKeyToSku[$dedupeKey];
+                        } else {
+                            $dedupeKeyToSku[$dedupeKey] = (string) $mapped['sku'];
+                        }
+                    }
+
                     $mapped = $this->mergeLinkwiseVariant($mapped, $mergedMeta, $feedKey);
                 }
 
@@ -226,7 +236,7 @@ class AwinFeedImporter
     protected function mergeLinkwiseVariant(array $mapped, array &$mergedMeta, string $feedKey): array
     {
         $sku = (string) $mapped['sku'];
-        $incomingSizes = json_decode((string) $mapped['sizes'], true);
+        $incomingSizes = $mapped['sizes'] !== null ? json_decode((string) $mapped['sizes'], true) : [];
         if (!is_array($incomingSizes)) {
             $incomingSizes = [];
         }
@@ -250,6 +260,9 @@ class AwinFeedImporter
                 'old_price' => $mapped['old_price'],
                 'discount_percent' => (int) $mapped['discount_percent'],
                 'deep_link' => $mapped['deep_link'],
+                'merchant_url' => $mapped['merchant_url'],
+                'gender' => $mapped['gender'],
+                'model_code' => $mapped['model_code'],
                 'ean' => $mapped['ean'],
                 'image_url' => $mapped['image_url'],
                 'image_urls' => $mapped['image_urls'],
@@ -284,6 +297,7 @@ class AwinFeedImporter
             $meta['old_price'] = $mapped['old_price'];
             $meta['discount_percent'] = (int) $mapped['discount_percent'];
             $meta['deep_link'] = $mapped['deep_link'];
+            $meta['merchant_url'] = $mapped['merchant_url'];
         } elseif ($incomingInStock === 1) {
             $meta['in_stock'] = 1;
         }
@@ -298,6 +312,11 @@ class AwinFeedImporter
             $meta['image_count'] = $incomingImageCount;
         }
 
+        $meta['gender'] = self::mergeGender($meta['gender'], $mapped['gender'] ?? null);
+        if ($meta['model_code'] === null && !empty($mapped['model_code'])) {
+            $meta['model_code'] = $mapped['model_code'];
+        }
+
         $sortedSizes = self::sortSizes(array_values($meta['sizes']));
 
         $mapped['sizes'] = $sortedSizes === [] ? null : json_encode($sortedSizes, JSON_UNESCAPED_UNICODE);
@@ -306,6 +325,9 @@ class AwinFeedImporter
         $mapped['old_price'] = $meta['old_price'];
         $mapped['discount_percent'] = $meta['discount_percent'];
         $mapped['deep_link'] = $meta['deep_link'];
+        $mapped['merchant_url'] = $meta['merchant_url'];
+        $mapped['gender'] = $meta['gender'];
+        $mapped['model_code'] = $meta['model_code'];
         $mapped['ean'] = $meta['ean'];
         $mapped['image_url'] = $meta['image_url'];
         $mapped['image_urls'] = $meta['image_urls'];
@@ -503,6 +525,12 @@ class AwinFeedImporter
                         $model = $strippedModel;
                     }
                 }
+            } elseif (substr_count($model, '|') >= 2) {
+                [$strippedPipeSku, $strippedPipeModel] = self::stripPipeSizeSuffix($sku, $model);
+                if ($strippedPipeSku !== null) {
+                    $canonicalSku = $strippedPipeSku;
+                    $model = $strippedPipeModel;
+                }
             } elseif (in_array($feedKey, ['stradivarius', 'energiers'], true)) {
                 $name = self::stripTrailingSizeFromName($name, $singleSize);
                 $groupSeed = mb_strtolower(trim(($brand ?? '') . '|' . $name . '|' . $colour));
@@ -510,6 +538,10 @@ class AwinFeedImporter
                     $canonicalSku = $feedKey . '-' . substr(sha1($groupSeed), 0, 16);
                 }
             }
+        }
+
+        if ($feedKey === 'spartoo' && preg_match('/^(\d+-\d+)[FHBG]$/i', $canonicalSku, $spartooMatch)) {
+            $canonicalSku = $spartooMatch[1];
         }
 
         $searchText = ' ' . FeedText::normalize(implode(' ', array_filter([$brand, $name, $colour, $categoryPath, $canonicalSku, $rawSku, $model, $ean]))) . ' ';
@@ -725,6 +757,82 @@ class AwinFeedImporter
             . ($query !== '' ? '?' . $query : '');
 
         return filter_var($normalized, FILTER_VALIDATE_URL) ? $normalized : null;
+    }
+
+    /** @return array{0: ?string, 1: string} */
+    protected static function stripPipeSizeSuffix(string $sku, string $model): array
+    {
+        $segments = explode('|', $model);
+        if (count($segments) < 3) {
+            return [null, $model];
+        }
+
+        $tail = trim((string) array_pop($segments));
+        $baseModel = trim(implode('|', $segments), " \t\n\r\0\x0B|-_");
+        if ($tail === '' || strlen($baseModel) < 5) {
+            return [null, $model];
+        }
+
+        $candidates = array_values(array_unique(array_filter([
+            $tail,
+            preg_replace('/[^A-Za-z0-9]+/', '', $tail) ?: '',
+        ])));
+
+        foreach ($candidates as $cand) {
+            $stripped = preg_replace('/[-_]' . preg_quote($cand, '/') . '$/i', '', $sku, 1, $count);
+            if ($count === 1 && is_string($stripped)) {
+                $stripped = rtrim($stripped, '-_|');
+                if (strlen($stripped) >= 6) {
+                    return [$stripped, $baseModel];
+                }
+            }
+        }
+
+        return [null, $model];
+    }
+
+    /**
+     * Universal per-feed visual dedupe key for Linkwise products.
+     *
+     * @param  array<string, mixed>  $mapped
+     */
+    public static function buildLinkwiseDedupeKey(array $mapped): ?string
+    {
+        $image = trim((string) ($mapped['image_url'] ?? ''));
+        $name = mb_strtolower(trim((string) ($mapped['name'] ?? '')));
+        if ($image === '' || $name === '') {
+            return null;
+        }
+
+        $brand = mb_strtolower(trim((string) ($mapped['brand'] ?? '')));
+        $colour = mb_strtolower(trim((string) ($mapped['colour'] ?? '')));
+        $seed = $brand . '|' . $name . '|' . $colour . '|' . $image;
+
+        if (($mapped['sizes'] ?? null) === null && !empty($mapped['ean'])) {
+            $seed .= '|ean:' . $mapped['ean'];
+        }
+
+        return md5($seed);
+    }
+
+    public static function mergeGender(?string $current, ?string $incoming): ?string
+    {
+        $a = $current !== null ? strtolower(trim($current)) : null;
+        $b = $incoming !== null ? strtolower(trim($incoming)) : null;
+
+        if ($a === null || $a === '') {
+            return $b !== '' ? $b : null;
+        }
+        if ($b === null || $b === '' || $a === $b) {
+            return $a;
+        }
+
+        $adult = ['men', 'women', 'unisex'];
+        if (in_array($a, $adult, true) && in_array($b, $adult, true)) {
+            return 'unisex';
+        }
+
+        return $a;
     }
 
     protected static function stripTrailingSizeFromCode(string $code, string $size, string $sepRegex = '[-_]'): ?string
