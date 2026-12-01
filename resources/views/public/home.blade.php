@@ -24,7 +24,7 @@
         ? '/' . $heroMobile . '?v=' . filemtime(public_path($heroMobile))
         : null;
 
-    $brandsDisplay = '1 000';
+    $brandsDisplay = '2000';
     $maxDisc = (int) ($maxCatalogDiscount ?? 70);
     $heroCatalogUrl = $recommendedBlock['url'] ?? route('feed-category.show', ['slug' => 'sales-offers']);
 @endphp
@@ -142,7 +142,7 @@
                                 <span class="block text-[13px] font-medium text-white/80">
                                     {{ __('На платформе') }}
                                 </span>
-                                <strong class="aura-count block text-[54px] xl:text-[60px] font-extrabold text-white whitespace-nowrap">
+                                <strong class="aura-count block text-[54px] xl:text-[60px] font-bold text-white whitespace-nowrap">
                                     {{ $brandsDisplay }}<span class="aura-plus-glow">+</span>
                                 </strong>
                                 <span class="block text-[18px] font-semibold text-white/95">
