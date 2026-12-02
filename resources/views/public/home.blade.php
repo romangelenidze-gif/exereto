@@ -52,13 +52,14 @@
             $heroLiveDiscount = (int) ($maxCatalogDiscount ?? $maxDisc ?? 70);
             $isGeorgianHero = app()->getLocale() === 'ka';
             $heroTitleHtml = preg_replace('/\.\s+/u', '.<br>', e(__('Мы не продаём. Мы помогаем покупать!')), 1);
+            $heroSalesUrl = $recommendedBlock['url'] ?? $heroCatalogUrl;
         @endphp
 
         <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8">
 
             <!-- Главный баннер -->
             <div class="relative rounded-[20px] lg:rounded-[24px] overflow-hidden bg-[#5d7ca6] shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
-                <div class="relative h-[310px] sm:h-[350px] lg:h-[440px] xl:h-[460px] flex flex-col justify-between">
+                <div class="relative h-[340px] sm:h-[370px] lg:h-[440px] xl:h-[460px] flex flex-col justify-between">
 
                     @if($heroDesktopUrl || $heroMobileUrl)
                         <picture class="absolute inset-0 w-full h-full pointer-events-none">
@@ -77,18 +78,22 @@
                         </picture>
                     @endif
 
-                    {{-- Едва заметное усиление контраста строго за левой колонкой текста --}}
+                    {{-- Едва заметное усиление контраста за текстом (верх и лица моделей чистые) --}}
                     <div class="pointer-events-none absolute inset-0"
                          style="background: linear-gradient(90deg, rgba(16, 28, 48, 0.24) 0%, rgba(16, 28, 48, 0.10) 32%, transparent 54%);"></div>
+                    <div class="lg:hidden pointer-events-none absolute inset-0"
+                         style="background: linear-gradient(0deg, rgba(14, 22, 38, 0.36) 0%, rgba(14, 22, 38, 0.14) 44%, transparent 66%);"></div>
 
-                    <!-- Контент поверх баннера (верх/центр слева) -->
-                    <div class="relative z-10 flex-1 flex flex-col justify-center px-5 py-5 sm:px-8 sm:py-6 lg:px-12 xl:px-14">
+                    <!-- Контент поверх баннера (моб — внизу над доком, ПК — по центру слева) -->
+                    <div class="relative z-10 flex-1 flex flex-col justify-end lg:justify-center px-5 pb-4 pt-20 sm:px-8 sm:pb-5 sm:pt-24 lg:py-6 lg:px-12 xl:px-14">
                         <div class="max-w-[270px] sm:max-w-[360px] lg:max-w-[370px] xl:max-w-[420px] home-hero-text">
                             <h1 class="home-hero-title">{!! $heroTitleHtml !!}</h1>
 
                             <!-- ПК: живые динамические цифры «лесенкой» -->
                             <div class="hidden lg:flex flex-col gap-2 mt-5 xl:mt-6">
-                                <div class="flex items-center gap-2.5">
+                                <a href="{{ $heroSalesUrl }}"
+                                   @click="loading = true"
+                                   class="flex items-center gap-2.5 w-fit hover:opacity-85 transition-opacity">
                                     @if($isGeorgianHero)
                                         <span class="home-hero-stat-label text-right">
                                             {{ __('Скидки') }}<br>{{ __('сегодня') }}
@@ -101,18 +106,20 @@
                                         </span>
                                         <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
                                     @endif
-                                </div>
+                                </a>
 
-                                <div class="flex items-center gap-3">
+                                <button type="button"
+                                        @click="$dispatch('open-brands')"
+                                        class="flex items-center gap-3 w-fit text-left cursor-pointer hover:opacity-85 transition-opacity">
                                     <span class="home-hero-stat-num">{{ $heroExactBrands }}</span>
                                     <span class="home-hero-stat-label text-left">
                                         {{ __('мировых') }}<br>{{ __('брендов') }}
                                     </span>
-                                </div>
+                                </button>
                             </div>
 
                             <!-- Единственная кнопка CTA -->
-                            <div class="mt-4 sm:mt-5 lg:mt-6">
+                            <div class="mt-3 sm:mt-4 lg:mt-6">
                                 <a href="{{ $heroCatalogUrl }}"
                                    @click="loading = true"
                                    class="home-hero-cta group">
@@ -125,7 +132,9 @@
 
                     <!-- МОБИЛЬНЫЙ / ПЛАНШЕТ: нижняя стеклянная полоса с живыми цифрами -->
                     <div class="relative z-10 home-hero-mobile-dock">
-                        <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                        <a href="{{ $heroSalesUrl }}"
+                           @click="loading = true"
+                           class="flex items-center gap-1.5 sm:gap-2.5 min-w-0 active:opacity-80 transition-opacity">
                             @if($isGeorgianHero)
                                 <span class="home-hero-dock-label text-right">
                                     {{ __('Скидки') }}<br>{{ __('сегодня') }}
@@ -138,14 +147,18 @@
                                 </span>
                                 <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
                             @endif
-                        </div>
+                        </a>
 
-                        <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                        <span class="w-px h-6 sm:h-7 bg-white/20 shrink-0" aria-hidden="true"></span>
+
+                        <button type="button"
+                                @click="$dispatch('open-brands')"
+                                class="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left cursor-pointer active:opacity-80 transition-opacity">
                             <span class="home-hero-dock-num">{{ $heroExactBrands }}</span>
                             <span class="home-hero-dock-label text-left">
                                 {{ __('мировых') }}<br>{{ __('брендов') }}
                             </span>
-                        </div>
+                        </button>
                     </div>
 
                 </div>
