@@ -52,7 +52,6 @@
             $heroLiveDiscount = (int) ($maxCatalogDiscount ?? $maxDisc ?? 70);
             $isGeorgianHero = app()->getLocale() === 'ka';
             $heroTitleHtml = preg_replace('/\.\s+/u', '.<br>', e(__('Мы не продаём. Мы помогаем покупать!')), 1);
-            $heroSalesUrl = $recommendedBlock['url'] ?? $heroCatalogUrl;
         @endphp
 
         <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -89,11 +88,9 @@
                         <div class="max-w-[270px] sm:max-w-[360px] lg:max-w-[370px] xl:max-w-[420px] home-hero-text">
                             <h1 class="home-hero-title">{!! $heroTitleHtml !!}</h1>
 
-                            <!-- ПК: живые динамические цифры «лесенкой» -->
+                            <!-- ПК: живые динамические цифры «лесенкой» (статичный текст) -->
                             <div class="hidden lg:flex flex-col gap-2 mt-5 xl:mt-6">
-                                <a href="{{ $heroSalesUrl }}"
-                                   @click="loading = true"
-                                   class="flex items-center gap-2.5 w-fit hover:opacity-85 transition-opacity">
+                                <div class="flex items-center gap-2.5">
                                     @if($isGeorgianHero)
                                         <span class="home-hero-stat-label text-right">
                                             {{ __('Скидки') }}<br>{{ __('сегодня') }}
@@ -106,35 +103,31 @@
                                         </span>
                                         <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
                                     @endif
-                                </a>
+                                </div>
 
-                                <button type="button"
-                                        @click="$dispatch('open-brands')"
-                                        class="flex items-center gap-3 w-fit text-left cursor-pointer hover:opacity-85 transition-opacity">
+                                <div class="flex items-center gap-3">
                                     <span class="home-hero-stat-num">{{ $heroExactBrands }}</span>
                                     <span class="home-hero-stat-label text-left">
                                         {{ __('мировых') }}<br>{{ __('брендов') }}
                                     </span>
-                                </button>
+                                </div>
                             </div>
 
-                            <!-- Единственная кнопка CTA -->
+                            <!-- Единственная кнопка CTA: открывает шторку брендов -->
                             <div class="mt-3 sm:mt-4 lg:mt-6">
-                                <a href="{{ $heroCatalogUrl }}"
-                                   @click="loading = true"
-                                   class="home-hero-cta group">
+                                <button type="button"
+                                        @click="$dispatch('open-brands')"
+                                        class="home-hero-cta group cursor-pointer">
                                     <span>{{ __('Открыть каталог') }}</span>
                                     <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
-                                </a>
+                                </button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- МОБИЛЬНЫЙ / ПЛАНШЕТ: нижняя стеклянная полоса с живыми цифрами -->
+                    <!-- МОБИЛЬНЫЙ / ПЛАНШЕТ: нижняя стеклянная полоса с живыми цифрами (статичный текст) -->
                     <div class="relative z-10 home-hero-mobile-dock">
-                        <a href="{{ $heroSalesUrl }}"
-                           @click="loading = true"
-                           class="flex items-center gap-1.5 sm:gap-2.5 min-w-0 active:opacity-80 transition-opacity">
+                        <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
                             @if($isGeorgianHero)
                                 <span class="home-hero-dock-label text-right">
                                     {{ __('Скидки') }}<br>{{ __('сегодня') }}
@@ -147,18 +140,14 @@
                                 </span>
                                 <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
                             @endif
-                        </a>
+                        </div>
 
-                        <span class="w-px h-6 sm:h-7 bg-white/20 shrink-0" aria-hidden="true"></span>
-
-                        <button type="button"
-                                @click="$dispatch('open-brands')"
-                                class="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left cursor-pointer active:opacity-80 transition-opacity">
+                        <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
                             <span class="home-hero-dock-num">{{ $heroExactBrands }}</span>
                             <span class="home-hero-dock-label text-left">
                                 {{ __('мировых') }}<br>{{ __('брендов') }}
                             </span>
-                        </button>
+                        </div>
                     </div>
 
                 </div>
