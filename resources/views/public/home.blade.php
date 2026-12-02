@@ -47,11 +47,17 @@
         </template>
 
         <!-- 1. ПЕРВЫЙ ЭКРАН -->
-        <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-2.5 lg:space-y-0">
+        @php
+            $heroExactBrands = number_format((int) ($totalBrandsCount ?? 0), 0, '.', ' ');
+            $heroLiveDiscount = (int) ($maxCatalogDiscount ?? $maxDisc ?? 70);
+            $isGeorgianHero = app()->getLocale() === 'ka';
+        @endphp
+
+        <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8">
 
             <!-- Главный баннер -->
-            <div class="relative rounded-[20px] lg:rounded-[24px] overflow-hidden bg-[#18273e] shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
-                <div class="relative h-[288px] sm:h-[330px] lg:h-[440px] xl:h-[460px] flex flex-col justify-end lg:justify-between">
+            <div class="relative rounded-[20px] lg:rounded-[24px] overflow-hidden bg-[#5d7ca6] shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
+                <div class="relative h-[310px] sm:h-[350px] lg:h-[440px] xl:h-[460px] flex flex-col justify-between">
 
                     @if($heroDesktopUrl || $heroMobileUrl)
                         <picture class="absolute inset-0 w-full h-full pointer-events-none">
@@ -70,161 +76,75 @@
                         </picture>
                     @endif
 
-                    {{-- Мобильный градиент: верх чистый для моделей, затемнение только внизу под текст --}}
-                    <div class="lg:hidden pointer-events-none absolute inset-0"
-                         style="background: linear-gradient(0deg, rgba(14, 24, 42, 0.92) 0%, rgba(18, 32, 56, 0.68) 38%, rgba(18, 32, 56, 0.12) 60%, transparent 76%);"></div>
+                    {{-- Едва заметное усиление контраста строго за левой колонкой текста --}}
+                    <div class="pointer-events-none absolute inset-0"
+                         style="background: linear-gradient(90deg, rgba(16, 28, 48, 0.24) 0%, rgba(16, 28, 48, 0.10) 32%, transparent 54%);"></div>
 
-                    {{-- Десктопный градиент: читаемость текста слева + мягкое свечение справа внизу --}}
-                    <div class="hidden lg:block pointer-events-none absolute inset-0"
-                         style="background:
-                            radial-gradient(ellipse 46% 68% at 96% 100%, rgba(109, 74, 255, 0.42) 0%, rgba(37, 99, 235, 0.28) 38%, transparent 72%),
-                            linear-gradient(90deg, rgba(18, 34, 58, 0.92) 0%, rgba(24, 46, 78, 0.74) 32%, rgba(24, 46, 78, 0.14) 52%, transparent 66%),
-                            linear-gradient(0deg, rgba(14, 24, 40, 0.68) 0%, rgba(14, 24, 40, 0.16) 28%, transparent 52%);"></div>
+                    <!-- Контент поверх баннера (верх/центр слева) -->
+                    <div class="relative z-10 flex-1 flex flex-col justify-center px-5 py-5 sm:px-8 sm:py-6 lg:px-12 xl:px-14">
+                        <div class="max-w-[260px] sm:max-w-[360px] lg:max-w-[440px] xl:max-w-[490px] home-hero-text">
+                            <h1 class="home-hero-title">
+                                {{ __('Мы не продаём. Мы помогаем покупать!') }}
+                            </h1>
 
-                    <!-- Контент поверх баннера -->
-                    <div class="relative z-10 w-full flex flex-col justify-end lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-6 p-4 sm:p-6 lg:px-11 lg:py-9 xl:px-14 xl:py-11 flex-1">
+                            <!-- ПК: живые динамические цифры «лесенкой» -->
+                            <div class="hidden lg:flex flex-col gap-1.5 mt-5 xl:mt-6">
+                                <div class="flex items-center gap-2.5">
+                                    <span class="home-hero-stat-label text-right">
+                                        {{ __('Скидки') }}<br>{{ __('сегодня') }}
+                                    </span>
+                                    @if($isGeorgianHero)
+                                        <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
+                                        <span class="home-hero-stat-affix">{{ __('до') }}</span>
+                                    @else
+                                        <span class="home-hero-stat-affix">{{ __('до') }}</span>
+                                        <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
+                                    @endif
+                                </div>
 
-                        <!-- Левая колонка: заголовок, подзаголовок, компактная кнопка в каталог, 3 преимущества (ПК) -->
-                        <div class="w-full max-w-[490px] xl:max-w-[540px] flex flex-col justify-end lg:justify-between gap-3 lg:gap-6 lg:self-stretch">
-                            <div class="space-y-2.5 lg:space-y-3.5 lg:my-auto">
-                                <h1 class="home-hero-title">
-                                    {{ __('Мы не продаём. Мы помогаем покупать!') }}
-                                </h1>
-                                <p class="hidden sm:block home-hero-subtitle max-w-[460px]">
-                                    {{ __('Exereto — это единая точка доступа к мировым брендам, ценам и скидкам, созданная в интересах покупателя.') }}
-                                </p>
-
-                                <!-- Компактная кнопка с переходом сразу в каталог с фильтрами и товарами -->
-                                <div class="pt-1 lg:pt-2">
-                                    <a href="{{ $heroCatalogUrl }}"
-                                       @click="loading = true"
-                                       class="home-hero-cta group">
-                                        <span>{{ __('Открыть каталог') }}</span>
-                                        <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
-                                    </a>
+                                <div class="flex items-center gap-3">
+                                    <span class="home-hero-stat-num">{{ $heroExactBrands }}</span>
+                                    <span class="home-hero-stat-label text-left">
+                                        {{ __('мировых') }}<br>{{ __('брендов') }}
+                                    </span>
                                 </div>
                             </div>
 
-                            <!-- 3 преимущества прямо внизу единого баннера (только ПК) -->
-                            <div class="hidden lg:grid grid-cols-3 gap-4 pt-3 border-t border-white/15">
-                                <div class="flex items-center gap-2.5 min-w-0">
-                                    <svg class="w-5 h-5 text-white/90 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                                    </svg>
-                                    <span class="text-[12.5px] xl:text-[13px] font-medium text-white/95 leading-snug">
-                                        {{ __('Проверенные магазины') }}
-                                    </span>
-                                </div>
-
-                                <div class="flex items-center gap-2.5 min-w-0 border-l border-white/20 pl-4">
-                                    <svg class="w-5 h-5 text-white/90 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                                    </svg>
-                                    <span class="text-[12.5px] xl:text-[13px] font-medium text-white/95 leading-snug">
-                                        {{ __('Покупка напрямую') }}
-                                    </span>
-                                </div>
-
-                                <div class="flex items-center gap-2.5 min-w-0 border-l border-white/20 pl-4">
-                                    <svg class="w-5 h-5 text-white/90 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0" />
-                                    </svg>
-                                    <span class="text-[12.5px] xl:text-[13px] font-medium text-white/95 leading-snug">
-                                        {{ __('Доставка в Грузию') }}
-                                    </span>
-                                </div>
+                            <!-- Единственная кнопка CTA -->
+                            <div class="mt-4 sm:mt-5 lg:mt-6 xl:mt-7">
+                                <a href="{{ $heroCatalogUrl }}"
+                                   @click="loading = true"
+                                   class="home-hero-cta group">
+                                    <span>{{ __('Открыть каталог') }}</span>
+                                    <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
+                                </a>
                             </div>
                         </div>
-
-                        <!-- Статичный блок брендов поверх баннера (только ПК, анимируется только стрелка внутри кнопки) -->
-                        <div class="hidden lg:flex aura-card-floating w-[264px] xl:w-[288px] shrink-0 flex-col justify-between gap-5 p-6 xl:p-7 text-left">
-                            <div class="space-y-1">
-                                <span class="block text-[13px] font-medium text-white/80">
-                                    {{ __('На платформе') }}
-                                </span>
-                                <strong class="aura-count block text-[54px] xl:text-[60px] font-bold text-white whitespace-nowrap">
-                                    {{ $brandsDisplay }}<span class="aura-plus-glow">+</span>
-                                </strong>
-                                <span class="block text-[18px] font-semibold text-white/95">
-                                    {{ __('брендов') }}
-                                </span>
-                            </div>
-
-                            <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/15">
-                                <span class="text-[13px] text-white/80">{{ __('Скидки') }}</span>
-                                <strong class="text-[19px] font-extrabold text-[#93c5fd] tabular-nums">
-                                    {{ __('до :percent%', ['percent' => $maxDisc]) }}
-                                </strong>
-                            </div>
-
-                            <button type="button"
-                                    @click="$dispatch('open-brands')"
-                                    class="aura-cta-pill group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a5b4fc] focus-visible:ring-offset-2 focus-visible:ring-offset-[#121520]">
-                                <span>{{ __('Перейти к брендам') }}</span>
-                                <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
-                            </button>
-                        </div>
-
                     </div>
-                </div>
-            </div>
 
-            <!-- МОБИЛЬНЫЙ: отдельная карточка брендов + скидок -->
-            <button type="button"
-                    @click="$dispatch('open-brands')"
-                    class="grid lg:hidden w-full aura-card grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_34px] items-center gap-2.5 px-4 py-3.5 text-left cursor-pointer">
-                <div class="min-w-0">
-                    <strong class="aura-count block text-[30px] sm:text-[36px] font-extrabold text-white whitespace-nowrap">
-                        {{ $brandsDisplay }}<span class="aura-plus-glow">+</span>
-                    </strong>
-                    <span class="block text-[13px] text-white/80 mt-0.5 truncate">
-                        {{ __('брендов') }} &middot; A&ndash;Z
-                    </span>
-                </div>
+                    <!-- МОБИЛЬНЫЙ / ПЛАНШЕТ: нижняя стеклянная полоса с живыми цифрами -->
+                    <div class="lg:hidden relative z-10 home-hero-mobile-dock">
+                        <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                            <span class="home-hero-dock-label text-right">
+                                {{ __('Скидки') }}<br>{{ __('сегодня') }}
+                            </span>
+                            @if($isGeorgianHero)
+                                <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
+                                <span class="home-hero-dock-affix">{{ __('до') }}</span>
+                            @else
+                                <span class="home-hero-dock-affix">{{ __('до') }}</span>
+                                <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
+                            @endif
+                        </div>
 
-                <div class="border-l border-white/20 pl-3 min-w-0">
-                    <span class="block text-[12px] text-white/75 leading-tight">
-                        {{ __('Скидки') }}
-                    </span>
-                    <strong class="block text-[22px] sm:text-[26px] font-extrabold text-[#93c5fd] leading-tight tracking-tight whitespace-nowrap mt-0.5 tabular-nums">
-                        {{ __('до :percent%', ['percent' => $maxDisc]) }}
-                    </strong>
-                </div>
+                        <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                            <span class="home-hero-dock-num">{{ $heroExactBrands }}</span>
+                            <span class="home-hero-dock-label text-left">
+                                {{ __('мировых') }}<br>{{ __('брендов') }}
+                            </span>
+                        </div>
+                    </div>
 
-                <span class="aura-card-circle w-8 h-8" aria-hidden="true">
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 6l6 6-6 6" />
-                    </svg>
-                </span>
-            </button>
-
-            <!-- МОБИЛЬНЫЙ: отдельная светлая полоса 3 преимуществ -->
-            <div class="grid lg:hidden grid-cols-3 gap-2 py-2.5 border-b border-black/[0.06]">
-                <div class="flex flex-col items-center text-center gap-1 min-w-0">
-                    <svg class="w-5 h-5 text-[#1d1d1f] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                    </svg>
-                    <span class="text-[11px] font-semibold text-[#1d1d1f] leading-tight">
-                        {{ __('Проверенные магазины') }}
-                    </span>
-                </div>
-
-                <div class="flex flex-col items-center text-center gap-1 min-w-0 border-x border-black/[0.08] px-1">
-                    <svg class="w-5 h-5 text-[#1d1d1f] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                    </svg>
-                    <span class="text-[11px] font-semibold text-[#1d1d1f] leading-tight">
-                        {{ __('Покупка напрямую') }}
-                    </span>
-                </div>
-
-                <div class="flex flex-col items-center text-center gap-1 min-w-0">
-                    <svg class="w-5 h-5 text-[#1d1d1f] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0" />
-                    </svg>
-                    <span class="text-[11px] font-semibold text-[#1d1d1f] leading-tight">
-                        {{ __('Доставка в Грузию') }}
-                    </span>
                 </div>
             </div>
 

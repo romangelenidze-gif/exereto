@@ -67,9 +67,9 @@ class HomeController extends Controller
 
         $maxCatalogDiscount = 70;
         if ($allBrandsIndex !== []) {
-            $maxDisc = max(array_column($allBrandsIndex, 'd'));
+            $maxDisc = (int) max(array_column($allBrandsIndex, 'd'));
             if ($maxDisc >= 20) {
-                $maxCatalogDiscount = min(80, (int) (floor($maxDisc / 5) * 5));
+                $maxCatalogDiscount = min(90, $maxDisc);
             }
         }
 

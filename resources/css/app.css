@@ -1448,40 +1448,67 @@ html .pswp {
 }
 
 /* 1. Заголовок баннера: аккуратнее держит 3 строки на грузинском и не залезает на модель */
+.home-hero-text {
+    text-shadow: 0 1px 14px rgba(15, 26, 46, 0.24);
+}
+
 .home-hero-title {
-    font-size: clamp(1.45rem, 2.75vw, 3rem);
+    font-size: clamp(1.4rem, 2.55vw, 2.65rem);
     font-weight: 700;
     letter-spacing: -0.025em;
-    line-height: 1.09;
+    line-height: 1.13;
     color: #ffffff;
 }
 
-.home-hero-subtitle {
-    font-size: 1.125rem;
-    line-height: 1.5;
-    color: rgba(255, 255, 255, 0.92);
-    font-weight: 400;
+.home-hero-stat-num {
+    font-size: 2.625rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 @media (min-width: 1280px) {
-    .home-hero-subtitle {
-        font-size: 1.2rem;
+    .home-hero-stat-num {
+        font-size: 3rem;
     }
+}
+
+.home-hero-stat-label {
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.2;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+}
+
+.home-hero-stat-affix {
+    align-self: flex-end;
+    padding-bottom: 0.28rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
 }
 
 .home-hero-cta {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1.5rem;
+    gap: 0.45rem;
+    padding: 0.65rem 1.35rem;
     border-radius: var(--apple-radius-pill);
     background-color: #ffffff;
     color: var(--apple-text-primary);
-    font-size: 0.9375rem;
-    font-weight: 600;
+    font-size: 0.875rem;
+    font-weight: 700;
+    text-shadow: none;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     transition: background-color 0.2s var(--apple-ease), color 0.2s var(--apple-ease);
 }
+
 .home-hero-cta:hover {
     background-color: #ffffff;
     color: #0066cc;
@@ -1489,8 +1516,70 @@ html .pswp {
 
 @media (min-width: 1024px) {
     .home-hero-cta {
-        padding: 0.875rem 1.85rem;
-        font-size: 1.0625rem;
+        padding: 0.78rem 1.65rem;
+        font-size: 0.95rem;
+    }
+}
+
+.home-hero-mobile-dock {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 0.75rem 0.875rem;
+    background: rgba(24, 34, 52, 0.48);
+    border-top: 1px solid rgba(255, 255, 255, 0.2);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+}
+
+@media (min-width: 640px) {
+    .home-hero-mobile-dock {
+        gap: 2.25rem;
+        padding: 0.95rem 1.5rem;
+    }
+}
+
+.home-hero-dock-num {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.home-hero-dock-label {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.18;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+}
+
+.home-hero-dock-affix {
+    align-self: flex-end;
+    padding-bottom: 0.14rem;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+    .home-hero-dock-num {
+        font-size: 2rem;
+    }
+
+    .home-hero-dock-label,
+    .home-hero-dock-affix {
+        font-size: 0.8125rem;
+    }
+
+    .home-hero-dock-affix {
+        padding-bottom: 0.22rem;
     }
 }
 
