@@ -1453,18 +1453,30 @@ html .pswp {
 }
 
 .home-hero-title {
-    font-size: clamp(1.4rem, 2.55vw, 2.65rem);
+    font-size: clamp(1.375rem, 4.8vw, 1.875rem);
     font-weight: 700;
     letter-spacing: -0.025em;
-    line-height: 1.13;
+    line-height: 1.14;
     color: #ffffff;
 }
 
+@media (min-width: 1024px) {
+    .home-hero-title {
+        font-size: 2.125rem;
+    }
+}
+
+@media (min-width: 1280px) {
+    .home-hero-title {
+        font-size: 2.375rem;
+    }
+}
+
 .home-hero-stat-num {
-    font-size: 2.625rem;
+    font-size: 3rem;
     font-weight: 700;
     letter-spacing: -0.03em;
-    line-height: 1;
+    line-height: 0.96;
     color: #ffffff;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -1472,26 +1484,37 @@ html .pswp {
 
 @media (min-width: 1280px) {
     .home-hero-stat-num {
-        font-size: 3rem;
+        font-size: 3.375rem;
     }
 }
 
 .home-hero-stat-label {
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
     font-weight: 500;
-    line-height: 1.2;
-    color: rgba(255, 255, 255, 0.9);
+    line-height: 1.15;
+    color: rgba(255, 255, 255, 0.92);
     white-space: nowrap;
 }
 
 .home-hero-stat-affix {
     align-self: flex-end;
-    padding-bottom: 0.28rem;
-    font-size: 0.875rem;
+    padding-bottom: 0.32rem;
+    font-size: 0.9375rem;
     font-weight: 500;
     line-height: 1;
-    color: rgba(255, 255, 255, 0.9);
+    color: rgba(255, 255, 255, 0.92);
     white-space: nowrap;
+}
+
+@media (min-width: 1280px) {
+    .home-hero-stat-label,
+    .home-hero-stat-affix {
+        font-size: 1rem;
+    }
+
+    .home-hero-stat-affix {
+        padding-bottom: 0.38rem;
+    }
 }
 
 .home-hero-cta {
@@ -1525,9 +1548,10 @@ html .pswp {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 1rem;
+    gap: 1.125rem;
     padding: 0.75rem 0.875rem;
-    background: rgba(24, 34, 52, 0.48);
+    border-radius: 18px 18px 0 0;
+    background: rgba(24, 34, 52, 0.46);
     border-top: 1px solid rgba(255, 255, 255, 0.2);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
@@ -1540,8 +1564,14 @@ html .pswp {
     }
 }
 
+@media (min-width: 1024px) {
+    .home-hero-mobile-dock {
+        display: none;
+    }
+}
+
 .home-hero-dock-num {
-    font-size: 1.5rem;
+    font-size: 1.55rem;
     font-weight: 700;
     letter-spacing: -0.025em;
     line-height: 1;
@@ -1551,20 +1581,20 @@ html .pswp {
 }
 
 .home-hero-dock-label {
-    font-size: 0.6875rem;
+    font-size: 0.72rem;
     font-weight: 500;
-    line-height: 1.18;
-    color: rgba(255, 255, 255, 0.9);
+    line-height: 1.15;
+    color: rgba(255, 255, 255, 0.92);
     white-space: nowrap;
 }
 
 .home-hero-dock-affix {
     align-self: flex-end;
     padding-bottom: 0.14rem;
-    font-size: 0.6875rem;
+    font-size: 0.72rem;
     font-weight: 500;
     line-height: 1;
-    color: rgba(255, 255, 255, 0.9);
+    color: rgba(255, 255, 255, 0.92);
     white-space: nowrap;
 }
 
@@ -1575,7 +1605,7 @@ html .pswp {
 
     .home-hero-dock-label,
     .home-hero-dock-affix {
-        font-size: 0.8125rem;
+        font-size: 0.85rem;
     }
 
     .home-hero-dock-affix {

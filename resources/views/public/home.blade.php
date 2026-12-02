@@ -51,6 +51,7 @@
             $heroExactBrands = number_format((int) ($totalBrandsCount ?? 0), 0, '.', ' ');
             $heroLiveDiscount = (int) ($maxCatalogDiscount ?? $maxDisc ?? 70);
             $isGeorgianHero = app()->getLocale() === 'ka';
+            $heroTitleHtml = preg_replace('/\.\s+/u', '.<br>', e(__('Мы не продаём. Мы помогаем покупать!')), 1);
         @endphp
 
         <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -82,22 +83,22 @@
 
                     <!-- Контент поверх баннера (верх/центр слева) -->
                     <div class="relative z-10 flex-1 flex flex-col justify-center px-5 py-5 sm:px-8 sm:py-6 lg:px-12 xl:px-14">
-                        <div class="max-w-[260px] sm:max-w-[360px] lg:max-w-[440px] xl:max-w-[490px] home-hero-text">
-                            <h1 class="home-hero-title">
-                                {{ __('Мы не продаём. Мы помогаем покупать!') }}
-                            </h1>
+                        <div class="max-w-[270px] sm:max-w-[360px] lg:max-w-[370px] xl:max-w-[420px] home-hero-text">
+                            <h1 class="home-hero-title">{!! $heroTitleHtml !!}</h1>
 
                             <!-- ПК: живые динамические цифры «лесенкой» -->
-                            <div class="hidden lg:flex flex-col gap-1.5 mt-5 xl:mt-6">
+                            <div class="hidden lg:flex flex-col gap-2 mt-5 xl:mt-6">
                                 <div class="flex items-center gap-2.5">
-                                    <span class="home-hero-stat-label text-right">
-                                        {{ __('Скидки') }}<br>{{ __('сегодня') }}
-                                    </span>
                                     @if($isGeorgianHero)
+                                        <span class="home-hero-stat-label text-right">
+                                            {{ __('Скидки') }}<br>{{ __('сегодня') }}
+                                        </span>
                                         <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
                                         <span class="home-hero-stat-affix">{{ __('до') }}</span>
                                     @else
-                                        <span class="home-hero-stat-affix">{{ __('до') }}</span>
+                                        <span class="home-hero-stat-label text-right">
+                                            {{ __('Скидки') }}<br>{{ __('сегодня до') }}
+                                        </span>
                                         <span class="home-hero-stat-num">{{ $heroLiveDiscount }}%</span>
                                     @endif
                                 </div>
@@ -111,7 +112,7 @@
                             </div>
 
                             <!-- Единственная кнопка CTA -->
-                            <div class="mt-4 sm:mt-5 lg:mt-6 xl:mt-7">
+                            <div class="mt-4 sm:mt-5 lg:mt-6">
                                 <a href="{{ $heroCatalogUrl }}"
                                    @click="loading = true"
                                    class="home-hero-cta group">
@@ -123,16 +124,18 @@
                     </div>
 
                     <!-- МОБИЛЬНЫЙ / ПЛАНШЕТ: нижняя стеклянная полоса с живыми цифрами -->
-                    <div class="lg:hidden relative z-10 home-hero-mobile-dock">
+                    <div class="relative z-10 home-hero-mobile-dock">
                         <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-                            <span class="home-hero-dock-label text-right">
-                                {{ __('Скидки') }}<br>{{ __('сегодня') }}
-                            </span>
                             @if($isGeorgianHero)
+                                <span class="home-hero-dock-label text-right">
+                                    {{ __('Скидки') }}<br>{{ __('сегодня') }}
+                                </span>
                                 <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
                                 <span class="home-hero-dock-affix">{{ __('до') }}</span>
                             @else
-                                <span class="home-hero-dock-affix">{{ __('до') }}</span>
+                                <span class="home-hero-dock-label text-right">
+                                    {{ __('Скидки') }}<br>{{ __('сегодня до') }}
+                                </span>
                                 <span class="home-hero-dock-num">{{ $heroLiveDiscount }}%</span>
                             @endif
                         </div>
