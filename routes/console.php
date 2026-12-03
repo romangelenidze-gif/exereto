@@ -9,6 +9,9 @@ Schedule::command('quotes:expire')->hourly();
 Schedule::command('autocomplete:sync-hits')->everyTenMinutes();
 
 // Ежедневный ночной цикл обновления всех фидов, каскада, Meilisearch и кэша (04:30)
+// Автосинк сезонных трендов для витрины (1-го и 15-го числа в 03:00 перед ночным импортом)
+Schedule::command('showcase:sync-trends')->twiceMonthly(1, 15, '03:00')->withoutOverlapping();
+
 Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapping();
 
 // Обновление карты сайта после завершения ночного импорта фидов

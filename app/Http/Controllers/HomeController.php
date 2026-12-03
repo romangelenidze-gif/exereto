@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\HomeShowcaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,46 +16,19 @@ class HomeController extends Controller
 {
     private const RECOMMENDED_LIMIT = 12;
 
-    public function index(Request $request, FeedCategoryTiles $categoryTiles, FeedEntityLocalizer $localizer): View
+    public function index(Request $request, FeedCategoryTiles $categoryTiles, FeedEntityLocalizer $localizer, HomeShowcaseService $showcase): View
     {
         $locale = app()->getLocale();
         $tiles = $categoryTiles->get();
 
-       // 1. Управляемая витрина главной — 12 отборных товаров со скидками
-        $recommendedBlock = Cache::remember(
-            "home.recommended_block.v4.{$locale}",
-            now()->addHours(24),
-            function () use ($localizer, $locale, $tiles) {
-                $target = $this->resolveBlockTarget($tiles, ['sales-offers', 'clothing'], 'Guess');
-
-                $rawCards = Cache::remember(
-                    'home.recommended_block.raw.v4',
-                    now()->addHours(24),
-                    fn () => $this->fetchBlockCards(
-                        ['modivo', 'epapoutsia', 'notos', 'samsonite', 'adidas', 'stradivarius', 'notino', 'markakis', 'cosselie'],
-                        self::RECOMMENDED_LIMIT
-                    )
-                );
-
-                if ($rawCards === []) {
-                    return null;
-                }
-
-                $localized = array_values(array_map(
-                    fn (array $c) => $this->localizeCardUrl($c),
-                    $localizer->localizeCardTitles($rawCards, $locale)
-                ));
-
-                return [
-                    'title' => __('Рекомендуемые предложения'),
-                    'subtitle' => __('Отборные предложения со скидками из официальных магазинов'),
-                    'cta' => __('Все предложения'),
-                    'url' => $target['url'],
-                    'count' => (int) $target['count'],
-                    'products' => $localized,
-                ];
-            }
+        // 1. Управляемая 3-секционная витрина (В тренде сейчас / Сравни цены / Лучшие скидки)
+        $showcaseBlocks = $showcase->getLocalizedBlocks(
+            $locale,
+            $tiles,
+            $localizer,
+            fn (array $card) => $this->localizeCardUrl($card)
         );
+        $recommendedBlock = collect($showcaseBlocks)->firstWhere('key', 'deals') ?? ($showcaseBlocks[0] ?? null);
 
         // 2. Индекс активных брендов в Redis (в HTML главной передаём только счётчик, сам список грузится лениво по клику)
         $allBrandsIndex = Cache::remember(
@@ -89,6 +63,7 @@ class HomeController extends Controller
             ->all();
 
         return view('public.home', compact(
+            'showcaseBlocks',
             'recommendedBlock',
             'popularBrands',
             'totalBrandsCount',

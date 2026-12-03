@@ -91,17 +91,16 @@ class SyncAllFeedsCommand extends Command
         $this->info('=== Прогрев кэша категорий (EN / RU / KA) ===');
         $categoryTiles->warmAll();
 
-        $this->info('=== Прогрев тематических блоков и витрин брендов главной (EN / RU / KA / EL) ===');
+        $this->info('=== Пересборка и прогрев витрины главной (EN / RU / KA / EL) ===');
         Cache::forget('home.all_brands_index.v1');
         Cache::forget('home.brand_showcases.v1');
         Cache::forget('home.thematic_blocks.raw.v2');
-        $origLocale = app()->getLocale();
-        foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-            Cache::forget("home.thematic_blocks.v2.{$loc}");
-            app()->setLocale($loc);
-            app()->call([app(HomeController::class), 'index']);
+        try {
+            $this->call('showcase:rebuild');
+        } catch (\Throwable $e) {
+            Log::error('SyncAllFeeds: ошибка showcase:rebuild', ['error' => $e->getMessage()]);
+            $this->error('Ошибка витрины: ' . $e->getMessage());
         }
-        app()->setLocale($origLocale);
 
         $elapsed = round(microtime(true) - $started, 1);
         $this->info("Ночной цикл завершён за {$elapsed} сек. Успешно: " . count($syncedFeeds) . ' | Ошибок: ' . count($failed));
