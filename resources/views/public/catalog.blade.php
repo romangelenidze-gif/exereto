@@ -371,6 +371,12 @@
                         @if($isSearchMode && $searchQuery !== '')
                             <input type="hidden" name="q" value="{{ $searchQuery }}">
                         @endif
+                        @if(!empty($catalogMode))
+                            <input type="hidden" name="mode" value="{{ $catalogMode }}">
+                        @endif
+                        @if(!empty($compareOnly))
+                            <input type="hidden" name="compare" value="1">
+                        @endif
                         @if(!$isSearchMode)
                             <input type="hidden" name="sub" x-ref="subInput" value="{{ $activeSubIndex ?? '' }}">
                         @endif

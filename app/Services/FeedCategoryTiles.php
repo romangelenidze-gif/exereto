@@ -537,6 +537,29 @@ private const CATEGORY_IMAGES = [
     }
 
     /**
+     * Базовый запрос для режима "Сравни цены" (offers_count >= 2, использует индекс offer_group_key).
+     */
+    public function compareBaseQuery(): Builder
+    {
+        return $this->baseActiveQuery()
+            ->whereNotNull('offer_group_key')
+            ->where('offer_group_key', '!=', '')
+            ->where('offers_count', '>=', 2);
+    }
+
+    /**
+     * Базовый запрос для режима "В тренде сейчас" (по пулу ID из HomeShowcaseService).
+     *
+     * @param array<int, int> $ids
+     */
+    public function trendingBaseQuery(array $ids): Builder
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+
+        return $this->baseActiveQuery()->whereIn('id', $ids !== [] ? $ids : [0]);
+    }
+
+    /**
      * Применяет пользовательские фильтры из сайдбара и сохраняет их для Meilisearch.
      */
     public function applyUserFilters(Builder $query, array $filters, ?string $except = null): Builder
@@ -865,17 +888,23 @@ private const CATEGORY_IMAGES = [
     public function buildFacetsForSearch(string $query, array $activeFilters = []): array
     {
         $q = trim($query);
-        if ($q === '') {
-            return ['brands' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
-        }
-
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v2.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v3.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
-            $matchedBrands = $this->resolveMatchingBrands($q);
             $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+
+            if ($q === '') {
+                return $this->computeMeiliFacets(
+                    searchQuery: '',
+                    baseClauses: ['is_active = true', 'in_stock = true'],
+                    filters: $normalizedFilters,
+                    profile: $profile
+                );
+            }
+
+            $matchedBrands = $this->resolveMatchingBrands($q);
 
             if ($matchedBrands !== []) {
                 return $this->computeMeiliFacets(

@@ -662,6 +662,7 @@ PROMPT;
                 continue;
             }
             $t = mb_strtolower(trim((string) $token));
+            $t = preg_replace('/[\x{2010}-\x{2015}\x{2212}]/u', '-', $t) ?? $t;
             if ($t === '' || mb_strlen($t) < 2 || mb_strlen($t) > 40) {
                 continue;
             }

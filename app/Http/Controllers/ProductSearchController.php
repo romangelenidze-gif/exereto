@@ -6,11 +6,13 @@ use App\Services\CategoryMatcher;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\HomeShowcaseService;
 use App\Services\ProductAutocompleteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Route;
 use Illuminate\View\View;
 
 class ProductSearchController extends Controller
@@ -20,9 +22,12 @@ class ProductSearchController extends Controller
         CategoryMatcher $categories,
         FeedCategoryTiles $tiles,
         FeedEntityLocalizer $localizer,
-        CurrencyService $currency
+        CurrencyService $currency,
+        HomeShowcaseService $showcase
     ): View|RedirectResponse|JsonResponse {
         $query = trim((string) $request->input('q', ''));
+        $mode = $request->input('mode') === 'trending' ? 'trending' : null;
+        $compareOnly = $request->boolean('compare');
         $page = max(1, (int) $request->input('page', 1));
         $perPage = (int) config('feeds.search_limit', 24);
 
@@ -57,6 +62,8 @@ class ProductSearchController extends Controller
             $filters['size'] !== '',
             $filters['color'] !== '',
             $filters['discount'],
+            $compareOnly,
+            $mode !== null,
         ], true);
 
         $products = [];
@@ -77,8 +84,58 @@ class ProductSearchController extends Controller
             }
 
             $base = $tiles->searchBaseQuery($query);
+            if ($compareOnly) {
+                $base->whereNotNull('offer_group_key')->where('offers_count', '>=', 2);
+            }
             $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'search:' . md5(mb_strtolower($query) . ':' . json_encode($filters));
+            $cachePrefix = 'search:' . md5(mb_strtolower($query) . ':' . ($compareOnly ? 'cmp:' : '') . json_encode($filters));
+
+            [$rawCards, $total] = $tiles->paginateGroupedCards(
+                $filteredBase,
+                $filters['sort'],
+                $page,
+                $perPage,
+                $cachePrefix
+            );
+
+            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
+        } elseif ($compareOnly) {
+            $base = $tiles->compareBaseQuery();
+            $filteredBase = $tiles->applyUserFilters($base, $filters);
+            $cachePrefix = 'catalog_compare:' . md5(json_encode($filters));
+
+            [$rawCards, $total] = $tiles->paginateGroupedCards(
+                $filteredBase,
+                $filters['sort'],
+                $page,
+                $perPage,
+                $cachePrefix
+            );
+
+            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
+        } elseif ($mode === 'trending') {
+            $trendingIds = $showcase->getTrendingPoolIds();
+            $base = $trendingIds !== []
+                ? $tiles->trendingBaseQuery($trendingIds)
+                : $tiles->searchBaseQuery('');
+
+            $filteredBase = $tiles->applyUserFilters($base, $filters);
+            $cachePrefix = 'catalog_trending:' . md5(implode(',', array_slice($trendingIds, 0, 20)) . ':' . json_encode($filters));
+
+            [$rawCards, $total] = $tiles->paginateGroupedCards(
+                $filteredBase,
+                $filters['sort'],
+                $page,
+                $perPage,
+                $cachePrefix
+            );
+
+            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
+        } else {
+            // Центральный каталог: при чистом /product-search сразу показываем весь живой ассортимент
+            $base = $tiles->searchBaseQuery('');
+            $filteredBase = $tiles->applyUserFilters($base, $filters);
+            $cachePrefix = 'catalog_all:' . md5(json_encode($filters));
 
             [$rawCards, $total] = $tiles->paginateGroupedCards(
                 $filteredBase,
@@ -132,13 +189,33 @@ class ProductSearchController extends Controller
             'url' => $cat['url'],
         ])->all();
 
-        $pageTitle = $query !== '' ? $query : __('Каталог и поиск товаров');
+        $locale = app()->getLocale();
+        $searchRoute = match ($locale) {
+            'ru' => Route::has('ru.product-search') ? 'ru.product-search' : 'product-search',
+            'ka' => Route::has('ka.product-search') ? 'ka.product-search' : 'product-search',
+            default => 'product-search',
+        };
+
+        $resetParams = array_filter([
+            'q' => $query !== '' ? $query : null,
+            'mode' => $mode,
+            'compare' => $compareOnly ? 1 : null,
+        ]);
+
+        $pageTitle = match (true) {
+            $query !== '' => $query,
+            $compareOnly => __('Сравни цены'),
+            $mode === 'trending' => __('В тренде сейчас'),
+            default => __('Каталог и поиск товаров'),
+        };
 
         return view('public.catalog', [
             'isSearchMode' => true,
             'searchQuery' => $query,
-            'formAction' => route('product-search'),
-            'resetUrl' => $query !== '' ? route('product-search', ['q' => $query]) : route('product-search'),
+            'catalogMode' => $mode,
+            'compareOnly' => $compareOnly,
+            'formAction' => route($searchRoute),
+            'resetUrl' => route($searchRoute, $resetParams),
             'pageTitle' => $pageTitle,
             'allCategories' => $allCategories,
             'subcategories' => $subcategories,

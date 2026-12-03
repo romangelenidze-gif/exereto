@@ -6,15 +6,14 @@ use App\Models\FeedProduct;
 use App\Services\Feeds\FeedEntityLocalizer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
 /**
  * Единый движок витрины главной страницы:
- * 1) "В тренде сейчас" — матчинг каталога по сезонным правилам showcase_trend_rules за 1 индексный проход + diversity;
- * 2) "Сравни цены" — реальные кросс-магазинные группы (offers_count >= 2) с квотами по L1;
- * 3) "Лучшие скидки" — проверенные скидки >= 25% с контролем размеров и разнообразия.
- *
- * В Redis хранятся только ID товаров; рендер карточек выполняется через FeedProduct::toCard().
+ * 1) "В тренде сейчас" — индексный проход по якорным брендам (idx_fp_active_stock_brand) + пул для /product-search?mode=trending;
+ * 2) "Сравни цены" — индексный проход по offer_group_key (feed_products_offer_group_key_index) с квотами по L1;
+ * 3) "Лучшие скидки" — индексный отбор по idx_fp_home_feed + контроль размеров и разнообразия.
  */
 class HomeShowcaseService
 {
@@ -22,6 +21,7 @@ class HomeShowcaseService
     public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v1.';
     private const IDS_TTL_HOURS = 30;
     private const BLOCKS_TTL_HOURS = 24;
+    private const TRENDING_POOL_LIMIT = 240;
 
     private const SCAN_COLUMNS = [
         'id',
@@ -57,12 +57,14 @@ class HomeShowcaseService
     ) {}
 
     /**
-     * Полная пересборка ID всех трёх секций витрины (вызывается после feeds:sync-all и showcase:sync-trends).
+     * Полная пересборка ID всех трёх секций витрины и расширенного пула трендов для каталога.
      *
      * @return array<string, mixed>
      */
     public function rebuild(): array
     {
+        $this->preloadCategoryL1Map();
+
         $limit = max(6, (int) config('home_showcase.section_limit', 12));
         $usedIds = [];
         $usedOfferGroups = [];
@@ -76,6 +78,7 @@ class HomeShowcaseService
             'built_at' => now()->toIso8601String(),
             'matched_rules' => $trendingResult['matched_rules'],
             'total_rules' => $trendingResult['total_rules'],
+            'trending_pool' => $trendingResult['pool_ids'],
             'sections' => [
                 'trending' => $trendingResult['ids'],
                 'compare' => $compareIds,
@@ -87,6 +90,23 @@ class HomeShowcaseService
         $this->forgetLocalizedBlocks();
 
         return $payload;
+    }
+
+    /**
+     * Возвращает расширенный пул ID трендовых товаров для страницы /product-search?mode=trending.
+     *
+     * @return array<int, int>
+     */
+    public function getTrendingPoolIds(): array
+    {
+        $payload = Cache::get(self::IDS_CACHE_KEY);
+        if (!is_array($payload)) {
+            return [];
+        }
+
+        $pool = (array) ($payload['trending_pool'] ?? $payload['sections']['trending'] ?? []);
+
+        return array_values(array_unique(array_filter(array_map('intval', $pool))));
     }
 
     public function forgetLocalizedBlocks(): void
@@ -142,7 +162,15 @@ class HomeShowcaseService
                     ->get()
                     ->keyBy('id');
 
-                $catalogUrl = route('product-search');
+                $searchRoute = match ($locale) {
+                    'ru' => Route::has('ru.product-search') ? 'ru.product-search' : 'product-search',
+                    'ka' => Route::has('ka.product-search') ? 'ka.product-search' : 'product-search',
+                    default => 'product-search',
+                };
+
+                $catalogUrl = route($searchRoute);
+                $trendingUrl = route($searchRoute, ['mode' => 'trending']);
+                $compareUrl = route($searchRoute, ['compare' => 1]);
                 $salesTile = collect($tiles)->firstWhere('slug', 'sales-offers');
                 $salesUrl = (string) (data_get($salesTile, 'url') ?: $catalogUrl);
 
@@ -153,7 +181,7 @@ class HomeShowcaseService
                         'title' => __('В тренде сейчас'),
                         'subtitle' => __('Популярные и сезонные модели ведущих мировых брендов'),
                         'cta' => __('Смотреть каталог'),
-                        'url' => $catalogUrl,
+                        'url' => $trendingUrl,
                     ],
                     'compare' => [
                         'key' => 'compare',
@@ -161,7 +189,7 @@ class HomeShowcaseService
                         'title' => __('Сравни цены'),
                         'subtitle' => __('Один товар — предложения из разных официальных магазинов'),
                         'cta' => __('Все предложения'),
-                        'url' => $catalogUrl,
+                        'url' => $compareUrl,
                     ],
                     'deals' => [
                         'key' => 'deals',
@@ -203,12 +231,12 @@ class HomeShowcaseService
     }
 
     /**
-     * Секция 1: В тренде сейчас — 1 проход chunkById(2500) по якорным брендам вместо N full-table scans.
+     * Секция 1: В тренде сейчас — быстрые индексные курсоры по idx_fp_active_stock_brand без ORDER BY id.
      *
      * @param array<int, bool> $usedIds
      * @param array<string, bool> $usedOfferGroups
      * @param array<string, bool> $usedModelCodes
-     * @return array{ids: array<int, int>, matched_rules: int, total_rules: int}
+     * @return array{ids: array<int, int>, pool_ids: array<int, int>, matched_rules: int, total_rules: int}
      */
     private function buildTrendingIds(
         int $limit,
@@ -224,15 +252,15 @@ class HomeShowcaseService
 
         foreach ($rules as $idx => $rule) {
             $rules[$idx]['must_tokens'] = array_values(array_filter(array_map(
-                static fn ($t) => mb_strtolower(trim((string) $t)),
+                fn ($t) => $this->normalizeForMatch((string) $t),
                 $rule['must_tokens']
             )));
             $rules[$idx]['any_tokens'] = array_values(array_filter(array_map(
-                static fn ($t) => mb_strtolower(trim((string) $t)),
+                fn ($t) => $this->normalizeForMatch((string) $t),
                 $rule['any_tokens']
             )));
             $rules[$idx]['exclude_tokens'] = array_values(array_filter(array_map(
-                static fn ($t) => mb_strtolower(trim((string) $t)),
+                fn ($t) => $this->normalizeForMatch((string) $t),
                 $rule['exclude_tokens']
             )));
 
@@ -245,8 +273,9 @@ class HomeShowcaseService
                 if ($vTrim === '') {
                     continue;
                 }
-                $allBrandVariants[$vTrim] = $vTrim;
-                $brandKeyToRuleIndexes[mb_strtolower($vTrim)][$idx] = true;
+                $vKey = mb_strtolower($vTrim);
+                $allBrandVariants[$vKey] = $vTrim;
+                $brandKeyToRuleIndexes[$vKey][$idx] = true;
             }
         }
 
@@ -255,111 +284,108 @@ class HomeShowcaseService
         /** @var array<int, int> $ruleMatchCounts */
         $ruleMatchCounts = [];
 
-        if ($allBrandVariants !== []) {
-            DB::table('feed_products')
+        // Индексный проход по каждому варианту бренда (idx_fp_active_stock_brand: is_active, in_stock, brand)
+        foreach ($allBrandVariants as $bKey => $brandVariant) {
+            $ruleIndexes = array_keys($brandKeyToRuleIndexes[$bKey] ?? []);
+            if ($ruleIndexes === []) {
+                continue;
+            }
+
+            $cursor = DB::table('feed_products')
                 ->select(self::SCAN_COLUMNS)
                 ->where('is_active', 1)
                 ->where('in_stock', 1)
+                ->where('brand', $brandVariant)
                 ->where('cascade_hidden', 0)
                 ->where('price', '>=', $minPrice)
-                ->whereNotNull('image_url')
-                ->where('image_url', '!=', '')
-                ->whereIn('brand', array_values($allBrandVariants))
-                ->orderBy('id')
-                ->chunkById(2500, function ($rows) use (
-                    &$ruleTopCandidates,
-                    &$ruleMatchCounts,
-                    $rules,
-                    $brandKeyToRuleIndexes,
-                    $minPrice
-                ): void {
-                    foreach ($rows as $product) {
-                        $bKey = mb_strtolower(trim((string) ($product->brand ?? '')));
-                        if ($bKey === '' || empty($brandKeyToRuleIndexes[$bKey])) {
-                            continue;
-                        }
+                ->cursor();
 
-                        $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
-                        if (!$this->passesQualityGate($product, $l1, $minPrice)) {
-                            continue;
-                        }
+            foreach ($cursor as $product) {
+                if (empty($product->image_url)) {
+                    continue;
+                }
 
-                        $searchHaystack = mb_strtolower(trim((string) ($product->search_text ?: $product->name)));
-                        $metaHaystack = mb_strtolower(trim(
-                            (string) $product->name . ' ' . ($product->category_path ?? '') . ' ' . ($product->gender ?? '')
-                        ));
+                $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
+                if (!$this->passesQualityGate($product, $l1, $minPrice)) {
+                    continue;
+                }
 
-                        foreach (array_keys($brandKeyToRuleIndexes[$bKey]) as $ruleIdx) {
-                            $rule = $rules[$ruleIdx];
+                $searchHaystack = $this->normalizeForMatch((string) ($product->search_text ?: $product->name));
+                $metaHaystack = $this->normalizeForMatch(
+                    (string) $product->name . ' ' . ($product->category_path ?? '') . ' ' . ($product->gender ?? '')
+                );
 
-                            if ($rule['category_l1'] !== null && $l1 !== null && $l1 !== $rule['category_l1']) {
-                                continue;
-                            }
+                foreach ($ruleIndexes as $ruleIdx) {
+                    $rule = $rules[$ruleIdx];
 
-                            $allMustFound = true;
-                            foreach ($rule['must_tokens'] as $token) {
-                                if (!str_contains($searchHaystack, $token)) {
-                                    $allMustFound = false;
-                                    break;
-                                }
-                            }
-                            if (!$allMustFound) {
-                                continue;
-                            }
+                    if ($rule['category_l1'] !== null && $l1 !== null && $l1 !== $rule['category_l1']) {
+                        continue;
+                    }
 
-                            $excluded = false;
-                            foreach ($rule['exclude_tokens'] as $ex) {
-                                if ($ex !== '' && str_contains($metaHaystack, $ex)) {
-                                    $excluded = true;
-                                    break;
-                                }
-                            }
-                            if ($excluded) {
-                                continue;
-                            }
-
-                            if ($this->looksLikeInfantKidsShoe($product, $l1, $rule['exclude_tokens'])) {
-                                continue;
-                            }
-
-                            $ruleMatchCounts[$ruleIdx] = ($ruleMatchCounts[$ruleIdx] ?? 0) + 1;
-
-                            $score = (11 - min(10, (int) $rule['rank'])) * 14.0;
-                            if (($rule['source'] ?? 'llm') === 'manual') {
-                                $score += 60.0;
-                            }
-                            foreach ($rule['any_tokens'] as $any) {
-                                if ($any !== '' && str_contains($metaHaystack, $any)) {
-                                    $score += 8.0;
-                                    break;
-                                }
-                            }
-                            if ((int) $product->offers_count >= 2) {
-                                $score += 14.0;
-                            }
-                            $score += min(18.0, ((int) $product->discount_percent) * 0.35);
-                            $score += min(10.0, max(0, (int) $product->variants_count - 1) * 2.5);
-                            $score += min(14.0, ((int) $product->priority_score) / 10.0);
-
-                            $entry = [
-                                'product' => $product,
-                                'l1' => $l1 ?? ($rule['category_l1'] ?? 'other'),
-                                'score' => $score,
-                                'rule_key' => mb_strtolower($rule['brand'] . '|' . $rule['model']),
-                            ];
-
-                            if (!isset($ruleTopCandidates[$ruleIdx])) {
-                                $ruleTopCandidates[$ruleIdx] = [$entry];
-                            } elseif (count($ruleTopCandidates[$ruleIdx]) < 3) {
-                                $ruleTopCandidates[$ruleIdx][] = $entry;
-                                usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
-                            } elseif ($score > $ruleTopCandidates[$ruleIdx][2]['score']) {
-                                $ruleTopCandidates[$ruleIdx][2] = $entry;
-                                usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
-                            }
+                    $allMustFound = true;
+                    foreach ($rule['must_tokens'] as $token) {
+                        if (!$this->tokenMatches($searchHaystack, $token)) {
+                            $allMustFound = false;
+                            break;
                         }
                     }
-                });
+                    if (!$allMustFound) {
+                        continue;
+                    }
+
+                    $excluded = false;
+                    foreach ($rule['exclude_tokens'] as $ex) {
+                        if ($ex !== '' && $this->tokenMatches($metaHaystack, $ex)) {
+                            $excluded = true;
+                            break;
+                        }
+                    }
+                    if ($excluded) {
+                        continue;
+                    }
+
+                    if ($this->looksLikeInfantKidsShoe($product, $l1, $rule['exclude_tokens'])) {
+                        continue;
+                    }
+
+                    $ruleMatchCounts[$ruleIdx] = ($ruleMatchCounts[$ruleIdx] ?? 0) + 1;
+
+                    $score = (11 - min(10, (int) $rule['rank'])) * 14.0;
+                    if (($rule['source'] ?? 'llm') === 'manual') {
+                        $score += 60.0;
+                    }
+                    foreach ($rule['any_tokens'] as $any) {
+                        if ($any !== '' && $this->tokenMatches($metaHaystack, $any)) {
+                            $score += 8.0;
+                            break;
+                        }
+                    }
+                    if ((int) $product->offers_count >= 2) {
+                        $score += 14.0;
+                    }
+                    $score += min(18.0, ((int) $product->discount_percent) * 0.35);
+                    $score += min(10.0, max(0, (int) $product->variants_count - 1) * 2.5);
+                    $score += min(14.0, ((int) $product->priority_score) / 10.0);
+
+                    $entry = [
+                        'product' => $product,
+                        'l1' => $l1 ?? ($rule['category_l1'] ?? 'other'),
+                        'score' => $score,
+                        'rule_key' => mb_strtolower($rule['brand'] . '|' . $rule['model']),
+                    ];
+
+                    // Храним топ-6 лучших товаров на каждое правило (2 на витрину + до 6 в пул /product-search?mode=trending)
+                    if (!isset($ruleTopCandidates[$ruleIdx])) {
+                        $ruleTopCandidates[$ruleIdx] = [$entry];
+                    } elseif (count($ruleTopCandidates[$ruleIdx]) < 6) {
+                        $ruleTopCandidates[$ruleIdx][] = $entry;
+                        usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
+                    } elseif ($score > $ruleTopCandidates[$ruleIdx][5]['score']) {
+                        $ruleTopCandidates[$ruleIdx][5] = $entry;
+                        usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
+                    }
+                }
+            }
         }
 
         // Сохраняем статистику попаданий по каждому правилу в одной транзакции
@@ -386,17 +412,22 @@ class HomeShowcaseService
             }
         }
 
-        $candidates = [];
+        $homeCandidates = [];
+        $poolCandidates = [];
         foreach ($ruleTopCandidates as $topList) {
             foreach (array_slice($topList, 0, 2) as $entry) {
-                $candidates[] = $entry;
+                $homeCandidates[] = $entry;
+            }
+            foreach ($topList as $entry) {
+                $poolCandidates[] = $entry;
             }
         }
 
-        usort($candidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($homeCandidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($poolCandidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
 
         $picked = $this->selectDiverse(
-            $candidates,
+            $homeCandidates,
             $limit,
             $usedIds,
             $usedOfferGroups,
@@ -407,18 +438,30 @@ class HomeShowcaseService
             maxPerL1Total: 4
         );
 
-        // Добираем до 12 позиций лучшими витринными товарами, если часть трендов не нашлась в фидах
+        // Собираем расширенный пул (до 240 уникальных трендовых ID) для /product-search?mode=trending
+        $poolIds = $picked;
+        $poolSeen = array_fill_keys($picked, true);
+        foreach ($poolCandidates as $entry) {
+            if (count($poolIds) >= self::TRENDING_POOL_LIMIT) {
+                break;
+            }
+            $pid = (int) $entry['product']->id;
+            if (!isset($poolSeen[$pid])) {
+                $poolSeen[$pid] = true;
+                $poolIds[] = $pid;
+            }
+        }
+
+        // Фолбэк, если часть трендов не нашлась в фидах
         if (count($picked) < $limit) {
             $fallbackRows = DB::table('feed_products')
                 ->select(self::SCAN_COLUMNS)
                 ->where('is_active', 1)
                 ->where('in_stock', 1)
                 ->where('cascade_hidden', 0)
-                ->whereNotNull('image_url')
-                ->where('image_url', '!=', '')
                 ->where('price', '>=', $minPrice)
                 ->orderByDesc('priority_score')
-                ->limit(180)
+                ->limit(220)
                 ->get();
 
             $fbCandidates = [];
@@ -450,17 +493,24 @@ class HomeShowcaseService
                 maxPerL1Total: 4
             );
             $picked = array_merge($picked, $more);
+            foreach ($more as $pid) {
+                if (!isset($poolSeen[$pid])) {
+                    $poolSeen[$pid] = true;
+                    $poolIds[] = $pid;
+                }
+            }
         }
 
         return [
             'ids' => $picked,
+            'pool_ids' => $poolIds,
             'matched_rules' => $matchedRules,
             'total_rules' => count($rules),
         ];
     }
 
     /**
-     * Секция 2: Сравни цены (offers_count >= 2, квота 6 обувь + 6 бьюти/прочее вперемешку).
+     * Секция 2: Сравни цены — индексный проход по offer_group_key (~8.2k строк вместо 922k).
      *
      * @param array<int, bool> $usedIds
      * @param array<string, bool> $usedOfferGroups
@@ -475,19 +525,16 @@ class HomeShowcaseService
     ): array {
         $minPrice = (float) config('home_showcase.quality_gate.min_price', 25.0);
 
-        $rows = DB::table('feed_products')
+        $cursor = DB::table('feed_products')
             ->select(self::SCAN_COLUMNS)
+            ->whereNotNull('offer_group_key')
+            ->where('offer_group_key', '!=', '')
             ->where('is_active', 1)
             ->where('in_stock', 1)
             ->where('cascade_hidden', 0)
             ->where('offers_count', '>=', 2)
-            ->whereNotNull('image_url')
-            ->where('image_url', '!=', '')
             ->where('price', '>=', $minPrice)
-            ->orderByDesc('offers_count')
-            ->orderByDesc('priority_score')
-            ->limit(400)
-            ->get();
+            ->cursor();
 
         $pools = [
             'shoes' => [],
@@ -495,7 +542,10 @@ class HomeShowcaseService
             'other' => [],
         ];
 
-        foreach ($rows as $product) {
+        foreach ($cursor as $product) {
+            if (empty($product->image_url)) {
+                continue;
+            }
             $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
             if (!$this->passesQualityGate($product, $l1, $minPrice)) {
                 continue;
@@ -521,6 +571,8 @@ class HomeShowcaseService
                 'rule_key' => null,
             ];
         }
+
+        usort($pools['shoes'], static fn ($a, $b) => $b['score'] <=> $a['score']);
 
         $half = (int) ceil($limit / 2);
         $shoesPicked = $this->selectDiverse(
@@ -566,7 +618,7 @@ class HomeShowcaseService
     }
 
     /**
-     * Секция 3: Лучшие скидки (discount >= 25%, >= 3 размеров, без ID из секций 1–2).
+     * Секция 3: Лучшие скидки — индексный отбор по idx_fp_home_feed без filesort.
      *
      * @param array<int, bool> $usedIds
      * @param array<string, bool> $usedOfferGroups
@@ -591,14 +643,11 @@ class HomeShowcaseService
                 ->where('is_active', 1)
                 ->where('in_stock', 1)
                 ->where('cascade_hidden', 0)
-                ->whereNotNull('image_url')
-                ->where('image_url', '!=', '')
                 ->where('discount_percent', '>=', $minDiscount)
                 ->where('price', '>=', $minPrice)
                 ->whereColumn('old_price', '>', 'price')
                 ->orderByDesc('priority_score')
-                ->orderByDesc('discount_percent')
-                ->limit(40)
+                ->limit(60)
                 ->get();
 
             foreach ($rows as $product) {
@@ -762,6 +811,12 @@ class HomeShowcaseService
         return true;
     }
 
+    /**
+     * Корректно считает доступные размеры:
+     * - если у размера указан числовой stock (Adidas) — учитываем только stock > 0;
+     * - если stock === null (Modivo, Notos, Stradivarius) — сам факт наличия размера в списке считается доступностью;
+     * - для ONE SIZE / NOSIZE возвращаем null (ограничение >= 3 размеров не применяется).
+     */
     private function countInStockSizes(object $p): ?int
     {
         $sizes = $p->sizes;
@@ -770,15 +825,16 @@ class HomeShowcaseService
         }
 
         if (is_array($sizes) && $sizes !== []) {
-            $hasStockField = false;
             $inStockCount = 0;
             $totalCount = 0;
+            $allOneSize = true;
 
             foreach ($sizes as $entry) {
+                $label = '';
                 if (is_array($entry)) {
                     $totalCount++;
-                    if (array_key_exists('stock', $entry)) {
-                        $hasStockField = true;
+                    $label = mb_strtolower(trim((string) ($entry['size'] ?? '')));
+                    if (isset($entry['stock']) && $entry['stock'] !== '') {
                         if ((int) $entry['stock'] > 0) {
                             $inStockCount++;
                         }
@@ -787,12 +843,17 @@ class HomeShowcaseService
                     }
                 } elseif (is_string($entry) || is_numeric($entry)) {
                     $totalCount++;
+                    $label = mb_strtolower(trim((string) $entry));
                     $inStockCount++;
+                }
+
+                if ($label !== '' && !in_array($label, ['one size', 'onesize', 'nosize', 'os', 'tu', 'u', 'unique', 'uni'], true)) {
+                    $allOneSize = false;
                 }
             }
 
             if ($totalCount > 0) {
-                return $hasStockField ? $inStockCount : $totalCount;
+                return $allOneSize ? null : $inStockCount;
             }
         }
 
@@ -857,6 +918,29 @@ class HomeShowcaseService
         return $numericSizes !== [] && max($numericSizes) <= 35;
     }
 
+    private function normalizeForMatch(string $text): string
+    {
+        $text = mb_strtolower(trim($text));
+
+        return preg_replace('/[\x{2010}-\x{2015}\x{2212}]/u', '-', $text) ?? $text;
+    }
+
+    private function tokenMatches(string $haystack, string $token): bool
+    {
+        if ($token === '') {
+            return false;
+        }
+        if (str_contains($haystack, $token)) {
+            return true;
+        }
+        if (str_contains($token, '-')) {
+            return str_contains($haystack, str_replace('-', ' ', $token))
+                || str_contains($haystack, str_replace('-', '', $token));
+        }
+
+        return false;
+    }
+
     /**
      * @return array<int, array<string, mixed>>
      */
@@ -916,27 +1000,32 @@ class HomeShowcaseService
         return $seed;
     }
 
+    private function preloadCategoryL1Map(): void
+    {
+        if ($this->categoryToL1 !== null) {
+            return;
+        }
+        $this->categoryToL1 = [];
+        $rows = DB::table('categories')->get(['id', 'parent_id', 'slug'])->keyBy('id');
+        foreach ($rows as $id => $cat) {
+            $cur = $cat;
+            $guard = 0;
+            while ($cur && $cur->parent_id !== null && isset($rows[$cur->parent_id]) && $guard < 6) {
+                $cur = $rows[$cur->parent_id];
+                $guard++;
+            }
+            if ($cur) {
+                $this->categoryToL1[(int) $id] = (string) $cur->slug;
+            }
+        }
+    }
+
     private function resolveL1Slug(?int $categoryId): ?string
     {
         if ($categoryId === null) {
             return null;
         }
-
-        if ($this->categoryToL1 === null) {
-            $this->categoryToL1 = [];
-            $rows = DB::table('categories')->get(['id', 'parent_id', 'slug'])->keyBy('id');
-            foreach ($rows as $id => $cat) {
-                $cur = $cat;
-                $guard = 0;
-                while ($cur && $cur->parent_id !== null && isset($rows[$cur->parent_id]) && $guard < 6) {
-                    $cur = $rows[$cur->parent_id];
-                    $guard++;
-                }
-                if ($cur) {
-                    $this->categoryToL1[(int) $id] = (string) $cur->slug;
-                }
-            }
-        }
+        $this->preloadCategoryL1Map();
 
         return $this->categoryToL1[$categoryId] ?? null;
     }
