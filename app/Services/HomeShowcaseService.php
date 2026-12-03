@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Единый движок витрины главной страницы:
- * 1) "В тренде сейчас" — матчинг каталога по сезонным правилам showcase_trend_rules + diversity;
+ * 1) "В тренде сейчас" — матчинг каталога по сезонным правилам showcase_trend_rules за 1 индексный проход + diversity;
  * 2) "Сравни цены" — реальные кросс-магазинные группы (offers_count >= 2) с квотами по L1;
  * 3) "Лучшие скидки" — проверенные скидки >= 25% с контролем размеров и разнообразия.
  *
@@ -22,6 +22,32 @@ class HomeShowcaseService
     public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v1.';
     private const IDS_TTL_HOURS = 30;
     private const BLOCKS_TTL_HOURS = 24;
+
+    private const SCAN_COLUMNS = [
+        'id',
+        'feed',
+        'sku',
+        'model_code',
+        'offer_group_key',
+        'brand',
+        'name',
+        'category_path',
+        'category_id',
+        'gender',
+        'price',
+        'old_price',
+        'discount_percent',
+        'offers_count',
+        'variants_count',
+        'priority_score',
+        'sizes',
+        'group_sizes',
+        'image_url',
+        'search_text',
+        'is_active',
+        'in_stock',
+        'cascade_hidden',
+    ];
 
     /** @var array<int, string>|null */
     private ?array $categoryToL1 = null;
@@ -77,7 +103,7 @@ class HomeShowcaseService
     /**
      * Возвращает готовые локализованные секции для HomeController (ноль внешних запросов).
      *
-     * @param array<int, array<string, mixed>> $tiles
+     * @param iterable<int, array<string, mixed>> $tiles
      * @param callable(array<string, mixed>): array<string, mixed> $localizeUrl
      * @return array<int, array<string, mixed>>
      */
@@ -177,7 +203,7 @@ class HomeShowcaseService
     }
 
     /**
-     * Секция 1: В тренде сейчас (матчинг по showcase_trend_rules + diversity).
+     * Секция 1: В тренде сейчас — 1 проход chunkById(2500) по якорным брендам вместо N full-table scans.
      *
      * @param array<int, bool> $usedIds
      * @param array<string, bool> $usedOfferGroups
@@ -192,106 +218,178 @@ class HomeShowcaseService
     ): array {
         $rules = $this->loadTrendRules();
         $minPrice = (float) config('home_showcase.quality_gate.min_price', 25.0);
-        $candidates = [];
-        $matchedRules = 0;
 
-        foreach ($rules as $rule) {
-            $brandNames = $this->categoryTiles->resolveMatchingBrands($rule['brand']);
-            if ($brandNames === []) {
-                $brandNames = [$rule['brand']];
-            }
-            $brandLowers = array_values(array_unique(array_map(
-                static fn (string $b) => mb_strtolower(trim($b)),
-                $brandNames
+        $allBrandVariants = [];
+        $brandKeyToRuleIndexes = [];
+
+        foreach ($rules as $idx => $rule) {
+            $rules[$idx]['must_tokens'] = array_values(array_filter(array_map(
+                static fn ($t) => mb_strtolower(trim((string) $t)),
+                $rule['must_tokens']
+            )));
+            $rules[$idx]['any_tokens'] = array_values(array_filter(array_map(
+                static fn ($t) => mb_strtolower(trim((string) $t)),
+                $rule['any_tokens']
+            )));
+            $rules[$idx]['exclude_tokens'] = array_values(array_filter(array_map(
+                static fn ($t) => mb_strtolower(trim((string) $t)),
+                $rule['exclude_tokens']
             )));
 
-            $query = FeedProduct::query()
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->where('cascade_hidden', false)
+            $variants = $this->categoryTiles->resolveMatchingBrands($rule['brand']);
+            if ($variants === []) {
+                $variants = [$rule['brand']];
+            }
+            foreach ($variants as $v) {
+                $vTrim = trim((string) $v);
+                if ($vTrim === '') {
+                    continue;
+                }
+                $allBrandVariants[$vTrim] = $vTrim;
+                $brandKeyToRuleIndexes[mb_strtolower($vTrim)][$idx] = true;
+            }
+        }
+
+        /** @var array<int, array<int, array{product: object, l1: string, score: float, rule_key: string}>> $ruleTopCandidates */
+        $ruleTopCandidates = [];
+        /** @var array<int, int> $ruleMatchCounts */
+        $ruleMatchCounts = [];
+
+        if ($allBrandVariants !== []) {
+            DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
+                ->where('price', '>=', $minPrice)
                 ->whereNotNull('image_url')
                 ->where('image_url', '!=', '')
-                ->where('price', '>=', $minPrice)
-                ->whereIn(DB::raw('LOWER(brand)'), $brandLowers);
+                ->whereIn('brand', array_values($allBrandVariants))
+                ->orderBy('id')
+                ->chunkById(2500, function ($rows) use (
+                    &$ruleTopCandidates,
+                    &$ruleMatchCounts,
+                    $rules,
+                    $brandKeyToRuleIndexes,
+                    $minPrice
+                ): void {
+                    foreach ($rows as $product) {
+                        $bKey = mb_strtolower(trim((string) ($product->brand ?? '')));
+                        if ($bKey === '' || empty($brandKeyToRuleIndexes[$bKey])) {
+                            continue;
+                        }
 
-            foreach ($rule['must_tokens'] as $token) {
-                $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], mb_strtolower($token)) . '%';
-                $query->whereRaw('LOWER(COALESCE(search_text, name)) LIKE ?', [$like]);
-            }
+                        $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
+                        if (!$this->passesQualityGate($product, $l1, $minPrice)) {
+                            continue;
+                        }
 
-            $rows = $query
-                ->orderByDesc('offers_count')
-                ->orderByDesc('priority_score')
-                ->orderByDesc('discount_percent')
-                ->limit(28)
-                ->get();
+                        $searchHaystack = mb_strtolower(trim((string) ($product->search_text ?: $product->name)));
+                        $metaHaystack = mb_strtolower(trim(
+                            (string) $product->name . ' ' . ($product->category_path ?? '') . ' ' . ($product->gender ?? '')
+                        ));
 
-            $ruleMatched = [];
-            foreach ($rows as $product) {
-                $l1 = $this->resolveL1Slug($product->category_id);
+                        foreach (array_keys($brandKeyToRuleIndexes[$bKey]) as $ruleIdx) {
+                            $rule = $rules[$ruleIdx];
 
-                if (!$this->passesQualityGate($product, $l1, $minPrice)) {
-                    continue;
-                }
+                            if ($rule['category_l1'] !== null && $l1 !== null && $l1 !== $rule['category_l1']) {
+                                continue;
+                            }
 
-                if ($rule['category_l1'] !== null && $l1 !== null && $l1 !== $rule['category_l1']) {
-                    continue;
-                }
+                            $allMustFound = true;
+                            foreach ($rule['must_tokens'] as $token) {
+                                if (!str_contains($searchHaystack, $token)) {
+                                    $allMustFound = false;
+                                    break;
+                                }
+                            }
+                            if (!$allMustFound) {
+                                continue;
+                            }
 
-                $haystack = mb_strtolower(trim($product->name . ' ' . ($product->category_path ?? '') . ' ' . ($product->gender ?? '')));
-                $excluded = false;
-                foreach ($rule['exclude_tokens'] as $ex) {
-                    if ($ex !== '' && str_contains($haystack, mb_strtolower($ex))) {
-                        $excluded = true;
-                        break;
+                            $excluded = false;
+                            foreach ($rule['exclude_tokens'] as $ex) {
+                                if ($ex !== '' && str_contains($metaHaystack, $ex)) {
+                                    $excluded = true;
+                                    break;
+                                }
+                            }
+                            if ($excluded) {
+                                continue;
+                            }
+
+                            if ($this->looksLikeInfantKidsShoe($product, $l1, $rule['exclude_tokens'])) {
+                                continue;
+                            }
+
+                            $ruleMatchCounts[$ruleIdx] = ($ruleMatchCounts[$ruleIdx] ?? 0) + 1;
+
+                            $score = (11 - min(10, (int) $rule['rank'])) * 14.0;
+                            if (($rule['source'] ?? 'llm') === 'manual') {
+                                $score += 60.0;
+                            }
+                            foreach ($rule['any_tokens'] as $any) {
+                                if ($any !== '' && str_contains($metaHaystack, $any)) {
+                                    $score += 8.0;
+                                    break;
+                                }
+                            }
+                            if ((int) $product->offers_count >= 2) {
+                                $score += 14.0;
+                            }
+                            $score += min(18.0, ((int) $product->discount_percent) * 0.35);
+                            $score += min(10.0, max(0, (int) $product->variants_count - 1) * 2.5);
+                            $score += min(14.0, ((int) $product->priority_score) / 10.0);
+
+                            $entry = [
+                                'product' => $product,
+                                'l1' => $l1 ?? ($rule['category_l1'] ?? 'other'),
+                                'score' => $score,
+                                'rule_key' => mb_strtolower($rule['brand'] . '|' . $rule['model']),
+                            ];
+
+                            if (!isset($ruleTopCandidates[$ruleIdx])) {
+                                $ruleTopCandidates[$ruleIdx] = [$entry];
+                            } elseif (count($ruleTopCandidates[$ruleIdx]) < 3) {
+                                $ruleTopCandidates[$ruleIdx][] = $entry;
+                                usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
+                            } elseif ($score > $ruleTopCandidates[$ruleIdx][2]['score']) {
+                                $ruleTopCandidates[$ruleIdx][2] = $entry;
+                                usort($ruleTopCandidates[$ruleIdx], static fn ($a, $b) => $b['score'] <=> $a['score']);
+                            }
+                        }
+                    }
+                });
+        }
+
+        // Сохраняем статистику попаданий по каждому правилу в одной транзакции
+        $matchedRules = 0;
+        if (Schema::hasTable('showcase_trend_rules')) {
+            DB::transaction(function () use ($rules, $ruleMatchCounts, &$matchedRules): void {
+                foreach ($rules as $idx => $rule) {
+                    $cnt = (int) ($ruleMatchCounts[$idx] ?? 0);
+                    if ($cnt > 0) {
+                        $matchedRules++;
+                    }
+                    if ($rule['id'] !== null) {
+                        DB::table('showcase_trend_rules')
+                            ->where('id', $rule['id'])
+                            ->update(['matched_count' => $cnt]);
                     }
                 }
-                if ($excluded) {
-                    continue;
+            });
+        } else {
+            foreach ($ruleMatchCounts as $cnt) {
+                if ($cnt > 0) {
+                    $matchedRules++;
                 }
-
-                if ($this->looksLikeInfantKidsShoe($product, $l1, $rule['exclude_tokens'])) {
-                    continue;
-                }
-
-                $score = (11 - min(10, (int) $rule['rank'])) * 14.0;
-                if (($rule['source'] ?? 'llm') === 'manual') {
-                    $score += 60.0;
-                }
-                foreach ($rule['any_tokens'] as $any) {
-                    if ($any !== '' && str_contains($haystack, mb_strtolower($any))) {
-                        $score += 8.0;
-                        break;
-                    }
-                }
-                if ((int) $product->offers_count >= 2) {
-                    $score += 14.0;
-                }
-                $score += min(18.0, ((int) $product->discount_percent) * 0.35);
-                $score += min(10.0, max(0, (int) $product->variants_count - 1) * 2.5);
-                $score += min(14.0, ((int) $product->priority_score) / 10.0);
-
-                $ruleMatched[] = [
-                    'product' => $product,
-                    'l1' => $l1 ?? ($rule['category_l1'] ?? 'other'),
-                    'score' => $score,
-                    'rule_key' => mb_strtolower($rule['brand'] . '|' . $rule['model']),
-                ];
             }
+        }
 
-            if ($rule['id'] !== null && Schema::hasTable('showcase_trend_rules')) {
-                DB::table('showcase_trend_rules')
-                    ->where('id', $rule['id'])
-                    ->update(['matched_count' => count($ruleMatched)]);
-            }
-
-            if ($ruleMatched !== []) {
-                $matchedRules++;
-                usort($ruleMatched, static fn ($a, $b) => $b['score'] <=> $a['score']);
-                // Берём до 2 лучших товаров на одну трендовую модель (чтобы оставить выбор для разнообразия)
-                foreach (array_slice($ruleMatched, 0, 2) as $entry) {
-                    $candidates[] = $entry;
-                }
+        $candidates = [];
+        foreach ($ruleTopCandidates as $topList) {
+            foreach (array_slice($topList, 0, 2) as $entry) {
+                $candidates[] = $entry;
             }
         }
 
@@ -311,22 +409,21 @@ class HomeShowcaseService
 
         // Добираем до 12 позиций лучшими витринными товарами, если часть трендов не нашлась в фидах
         if (count($picked) < $limit) {
-            $fallbackRows = FeedProduct::query()
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->where('cascade_hidden', false)
+            $fallbackRows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
                 ->whereNotNull('image_url')
                 ->where('image_url', '!=', '')
                 ->where('price', '>=', $minPrice)
                 ->orderByDesc('priority_score')
-                ->orderByDesc('variants_count')
-                ->orderByDesc('discount_percent')
                 ->limit(180)
                 ->get();
 
             $fbCandidates = [];
             foreach ($fallbackRows as $product) {
-                $l1 = $this->resolveL1Slug($product->category_id);
+                $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
                 if (!$this->passesQualityGate($product, $l1, $minPrice)) {
                     continue;
                 }
@@ -378,17 +475,17 @@ class HomeShowcaseService
     ): array {
         $minPrice = (float) config('home_showcase.quality_gate.min_price', 25.0);
 
-        $rows = FeedProduct::query()
-            ->where('is_active', true)
-            ->where('in_stock', true)
-            ->where('cascade_hidden', false)
+        $rows = DB::table('feed_products')
+            ->select(self::SCAN_COLUMNS)
+            ->where('is_active', 1)
+            ->where('in_stock', 1)
+            ->where('cascade_hidden', 0)
             ->where('offers_count', '>=', 2)
             ->whereNotNull('image_url')
             ->where('image_url', '!=', '')
             ->where('price', '>=', $minPrice)
             ->orderByDesc('offers_count')
             ->orderByDesc('priority_score')
-            ->orderByDesc('discount_percent')
             ->limit(400)
             ->get();
 
@@ -399,7 +496,7 @@ class HomeShowcaseService
         ];
 
         foreach ($rows as $product) {
-            $l1 = $this->resolveL1Slug($product->category_id);
+            $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
             if (!$this->passesQualityGate($product, $l1, $minPrice)) {
                 continue;
             }
@@ -425,7 +522,6 @@ class HomeShowcaseService
             ];
         }
 
-        // Отбираем отдельно обувь и бьюти (по 6 шт), затем чередуем (обувь, бьюти, обувь, бьюти...)
         $half = (int) ceil($limit / 2);
         $shoesPicked = $this->selectDiverse(
             $pools['shoes'],
@@ -455,7 +551,6 @@ class HomeShowcaseService
             maxPerL1Total: $beautyNeeded
         );
 
-        // Чередование для визуального ритма на ПК и моб.
         $interleaved = [];
         $maxLen = max(count($shoesPicked), count($beautyPicked));
         for ($i = 0; $i < $maxLen; $i++) {
@@ -490,11 +585,12 @@ class HomeShowcaseService
 
         $candidates = [];
         foreach ($feeds as $feed) {
-            $rows = FeedProduct::query()
+            $rows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
                 ->where('feed', $feed)
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->where('cascade_hidden', false)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
                 ->whereNotNull('image_url')
                 ->where('image_url', '!=', '')
                 ->where('discount_percent', '>=', $minDiscount)
@@ -506,7 +602,7 @@ class HomeShowcaseService
                 ->get();
 
             foreach ($rows as $product) {
-                $l1 = $this->resolveL1Slug($product->category_id);
+                $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
                 if (!$this->passesQualityGate($product, $l1, $minPrice)) {
                     continue;
                 }
@@ -546,7 +642,7 @@ class HomeShowcaseService
     /**
      * Алгоритм разнообразия (Diversity Re-ranking).
      *
-     * @param array<int, array{product: FeedProduct, l1: string, score: float, rule_key: ?string}> $candidates
+     * @param array<int, array{product: object, l1: string, score: float, rule_key: ?string}> $candidates
      * @param array<int, bool> $usedIds
      * @param array<string, bool> $usedOfferGroups
      * @param array<string, bool> $usedModelCodes
@@ -574,17 +670,15 @@ class HomeShowcaseService
         $feedCount = [];
         $ruleUsed = [];
 
-        // Проход 1: строгие квоты на бренд, категорию, фид и модель
         foreach ([false, true] as $relaxed) {
             foreach ($candidates as $item) {
                 if (count($selected) >= $limit) {
                     break 2;
                 }
 
-                /** @var FeedProduct $p */
                 $p = $item['product'];
                 $id = (int) $p->id;
-                $offerKey = $p->offer_group_key ? mb_strtolower((string) $p->offer_group_key) : null;
+                $offerKey = !empty($p->offer_group_key) ? mb_strtolower((string) $p->offer_group_key) : null;
                 $modelKey = mb_strtolower(trim((string) ($p->model_code ?: $p->sku ?: $p->name)));
 
                 if (isset($usedIds[$id])) {
@@ -642,9 +736,9 @@ class HomeShowcaseService
         return $selected;
     }
 
-    private function passesQualityGate(FeedProduct $p, ?string $l1, float $minPrice): bool
+    private function passesQualityGate(object $p, ?string $l1, float $minPrice): bool
     {
-        if (!$p->is_active || !$p->in_stock || $p->cascade_hidden) {
+        if (!(bool) $p->is_active || !(bool) $p->in_stock || (bool) $p->cascade_hidden) {
             return false;
         }
         if (empty($p->image_url) || (float) $p->price < $minPrice) {
@@ -657,7 +751,6 @@ class HomeShowcaseService
             return false;
         }
 
-        // Для одежды и обуви отсекаем "висяки" с 1–2 последними размерами
         if (in_array($l1, ['clothing', 'shoes'], true)) {
             $minSizes = max(1, (int) config('home_showcase.quality_gate.min_sizes_fashion', 3));
             $availableSizes = $this->countInStockSizes($p);
@@ -669,11 +762,7 @@ class HomeShowcaseService
         return true;
     }
 
-    /**
-     * Считает число реально доступных размеров (с stock > 0, если stock указан).
-     * Возвращает null, если у товара вообще нет размерной сетки (например, парфюм/сумки).
-     */
-    private function countInStockSizes(FeedProduct $p): ?int
+    private function countInStockSizes(object $p): ?int
     {
         $sizes = $p->sizes;
         if (is_string($sizes)) {
@@ -719,11 +808,9 @@ class HomeShowcaseService
     }
 
     /**
-     * Отсеивает детскую/ясельную обувь (размеры <= 34) из взрослых трендовых карточек.
-     *
      * @param array<int, string> $excludeTokens
      */
-    private function looksLikeInfantKidsShoe(FeedProduct $p, ?string $l1, array $excludeTokens): bool
+    private function looksLikeInfantKidsShoe(object $p, ?string $l1, array $excludeTokens): bool
     {
         if ($l1 !== 'shoes') {
             return false;
@@ -740,7 +827,14 @@ class HomeShowcaseService
         }
 
         $gender = mb_strtolower(trim((string) ($p->gender ?? '')));
-        if (str_contains($gender, 'kid') || str_contains($gender, 'child') || str_contains($gender, 'boy') || str_contains($gender, 'girl') || str_contains($gender, 'infant') || str_contains($gender, 'baby')) {
+        if (
+            str_contains($gender, 'kid')
+            || str_contains($gender, 'child')
+            || str_contains($gender, 'boy')
+            || str_contains($gender, 'girl')
+            || str_contains($gender, 'infant')
+            || str_contains($gender, 'baby')
+        ) {
             return true;
         }
 
