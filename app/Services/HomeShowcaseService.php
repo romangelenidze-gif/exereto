@@ -83,7 +83,7 @@ class HomeShowcaseService
      */
     public function getLocalizedBlocks(
         string $locale,
-        array $tiles,
+        iterable $tiles,
         FeedEntityLocalizer $localizer,
         callable $localizeUrl
     ): array {
@@ -118,9 +118,7 @@ class HomeShowcaseService
 
                 $catalogUrl = route('product-search');
                 $salesTile = collect($tiles)->firstWhere('slug', 'sales-offers');
-                $salesUrl = is_array($salesTile) && !empty($salesTile['url'])
-                    ? (string) $salesTile['url']
-                    : $catalogUrl;
+                $salesUrl = (string) (data_get($salesTile, 'url') ?: $catalogUrl);
 
                 $meta = [
                     'trending' => [
