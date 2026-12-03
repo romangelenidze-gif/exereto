@@ -243,7 +243,9 @@
                          :class="{ 'is-dragging': dragging }"
                          class="home-brands-track">
                         @foreach($popularBrands as $brand)
-                            @php($isDark = !empty($brand['dark']))
+                            @php
+                            $isDark = !empty($brand['dark']);
+                        @endphp
                             <a href="{{ $brand['url'] }}"
                                draggable="false"
                                @click="if (dragged) { $event.preventDefault(); return; } loading = true"
