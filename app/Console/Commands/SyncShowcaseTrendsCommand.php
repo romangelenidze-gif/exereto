@@ -26,7 +26,8 @@ class SyncShowcaseTrendsCommand extends Command
         }
 
         $this->info(sprintf(
-            'Готово (%s): получено %d валидных правил%s.',
+            'Готово [источник: %s | модель: %s]: получено %d валидных правил%s.',
+            $result['search_source'] ?? 'unknown',
             $result['provider'],
             $result['count'],
             $dryRun ? ' [DRY-RUN]' : ''

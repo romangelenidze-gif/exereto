@@ -46,6 +46,14 @@ return [
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
         'cache_ttl' => env('GEMINI_CACHE_TTL', 10800),
     ],
+
+    'serper' => [
+        'api_key' => env('SERPER_API_KEY'),
+    ],
+
+    'tavily' => [
+        'api_key' => env('TAVILY_API_KEY'),
+    ],
     
 
     'postmark' => [
