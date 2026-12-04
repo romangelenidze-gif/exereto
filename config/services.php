@@ -14,6 +14,9 @@ return [
     |
     */
     'telegram' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'bot_username' => env('TELEGRAM_BOT_USERNAME'),
+        'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
         'username' => env('TELEGRAM_SUPPORT_USERNAME', 'buyer_greece_bot'),
     ],
 
@@ -80,6 +83,19 @@ return [
 
     'facebook' => [
         'app_id' => env('FACEBOOK_APP_ID'),
+    ],
+
+
+    'webpush' => [
+        'subject' => env('VAPID_SUBJECT', 'mailto:support@exereto.com'),
+        'public_key' => env('VAPID_PUBLIC_KEY'),
+        'private_key' => env('VAPID_PRIVATE_KEY'),
+    ],
+
+    'price_alerts' => [
+        'min_drop_percent' => (float) env('PRICE_ALERT_MIN_DROP_PERCENT', 5.0),
+        'min_drop_eur' => (float) env('PRICE_ALERT_MIN_DROP_EUR', 3.0),
+        'cooldown_days' => (int) env('PRICE_ALERT_COOLDOWN_DAYS', 5),
     ],
 
 ];
