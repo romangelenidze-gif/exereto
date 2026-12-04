@@ -389,7 +389,7 @@ class FavoriteController extends Controller
                 ->where('is_active', true)
                 ->where('in_stock', true)
                 ->orderBy('price')
-                ->get(['price', 'sizes']);
+                ->get(['id', 'feed', 'price', 'in_stock', 'sizes', 'group_sizes']);
 
             $sizeLower = mb_strtolower($size);
             foreach ($groupModels as $m) {
