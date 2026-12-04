@@ -142,6 +142,8 @@
         </div>
     @endif
 
+    <x-public-ui.alert-channels-card />
+
     {{-- Баннер для гостей --}}
     @guest
         <div class="mb-6 rounded-3xl bg-white border border-black/[0.07] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
@@ -225,8 +227,8 @@
                             @click.prevent.stop="removeItem(item)"
                             aria-label="{{ __('Убрать из избранного') }}"
                             title="{{ __('Убрать из избранного') }}"
-                            class="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-30 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-rose-500 border border-rose-200 shadow-[0_2px_8px_rgba(0,0,0,0.07)] hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer">
-                        <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            class="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-30 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/90 hover:bg-white text-rose-500 p-0 leading-none flex items-center justify-center transition-colors active:scale-90 cursor-pointer">
+                        <svg class="w-[18px] h-[18px] block translate-y-[0.5px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                             <path d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
                         </svg>
                     </button>

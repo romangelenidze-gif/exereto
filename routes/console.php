@@ -13,6 +13,7 @@ Schedule::command('autocomplete:sync-hits')->everyTenMinutes();
 Schedule::command('showcase:sync-trends')->twiceMonthly(1, 15, '03:00')->withoutOverlapping();
 
 Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapping();
+Schedule::command('prices:notify-drops')->dailyAt('06:00')->withoutOverlapping();
 
 // Обновление карты сайта после завершения ночного импорта фидов
 Schedule::command('sitemap:generate')->dailyAt('05:30')->withoutOverlapping();

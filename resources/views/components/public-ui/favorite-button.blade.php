@@ -12,8 +12,8 @@
         ? 'w-8 h-8 sm:w-9 sm:h-9'
         : 'w-9 h-9 sm:w-10 sm:h-10';
     $iconClasses = $size === 'sm'
-        ? 'w-[17px] h-[17px]'
-        : 'w-[19px] h-[19px]';
+        ? 'w-[18px] h-[18px]'
+        : 'w-[20px] h-[20px]';
 @endphp
 
 <button type="button"
@@ -24,21 +24,54 @@
             price: @js((float) $price),
             selectedSize: null,
             listenSize: @js((bool) $listenSize),
+            bursting: false,
+            burstTimer: null,
             get active() {
                 return this.$store.fav && this.$store.fav.has(this.pk);
+            },
+            onTap() {
+                if (!this.$store.fav) return;
+                const willActivate = !this.active;
+                this.$store.fav.toggleFavorite(this.pk, this.feed, this.sku, this.price, this.selectedSize);
+                if (willActivate) {
+                    this.bursting = false;
+                    clearTimeout(this.burstTimer);
+                    this.$nextTick(() => {
+                        this.bursting = true;
+                        this.burstTimer = setTimeout(() => { this.bursting = false; }, 560);
+                    });
+                }
             }
         }"
         @pdp-size-changed.window="if (listenSize) { selectedSize = $event.detail.size || null; if ($event.detail.priceEur) price = $event.detail.priceEur; }"
-        @click.prevent.stop="$store.fav && $store.fav.toggleFavorite(pk, feed, sku, price, selectedSize)"
+        @click.prevent.stop="onTap()"
         :aria-pressed="active ? 'true' : 'false'"
         :aria-label="active ? @js(__('Убрать из избранного')) : @js(__('В избранное'))"
         :title="active ? @js(__('Убрать из избранного')) : @js(__('В избранное'))"
         :class="active
-            ? 'text-rose-500 border-rose-200 bg-white'
-            : 'text-zinc-600 hover:text-rose-500 border-black/[0.09] bg-white'"
-        class="{{ $btnClasses }} rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.07)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.11)] flex items-center justify-center transition-all cursor-pointer shrink-0">
-    <svg class="{{ $iconClasses }} transition-transform duration-150"
-         :class="active ? 'scale-110' : ''"
+            ? 'text-rose-500 bg-white/90 hover:bg-white'
+            : 'text-zinc-600 hover:text-rose-500 bg-white/80 hover:bg-white'"
+        class="{{ $btnClasses }} relative overflow-visible rounded-full p-0 leading-none flex items-center justify-center transition-colors duration-150 active:scale-90 cursor-pointer shrink-0">
+
+    <span x-show="bursting"
+          x-cloak
+          class="pointer-events-none absolute inset-0 rounded-full border-2 border-rose-400/70 ex-heart-ring"></span>
+
+    <template x-if="bursting">
+        <span class="pointer-events-none absolute inset-0 overflow-visible" aria-hidden="true">
+            <span class="ex-spark w-[4px] h-[4px]" style="--tx: 0px; --ty: -22px; background: #f43f5e;"></span>
+            <span class="ex-spark w-[3.5px] h-[3.5px]" style="--tx: 16px; --ty: -16px; background: #fb923c;"></span>
+            <span class="ex-spark w-[4px] h-[4px]" style="--tx: 22px; --ty: 0px; background: #facc15;"></span>
+            <span class="ex-spark w-[3.5px] h-[3.5px]" style="--tx: 15px; --ty: 16px; background: #ec4899;"></span>
+            <span class="ex-spark w-[4px] h-[4px]" style="--tx: 0px; --ty: 22px; background: #fb7185;"></span>
+            <span class="ex-spark w-[3.5px] h-[3.5px]" style="--tx: -16px; --ty: 15px; background: #38bdf8;"></span>
+            <span class="ex-spark w-[4px] h-[4px]" style="--tx: -22px; --ty: 0px; background: #fb923c;"></span>
+            <span class="ex-spark w-[3.5px] h-[3.5px]" style="--tx: -15px; --ty: -16px; background: #facc15;"></span>
+        </span>
+    </template>
+
+    <svg class="{{ $iconClasses }} block translate-y-[0.5px] transition-transform duration-150"
+         :class="bursting ? 'ex-heart-pop' : ''"
          viewBox="0 0 24 24"
          :fill="active ? 'currentColor' : 'none'"
          stroke="currentColor"

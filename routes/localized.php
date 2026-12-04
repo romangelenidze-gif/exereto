@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\FavoriteController;
+use App\Http\Controllers\PriceAlertChannelController;
 use App\Http\Controllers\FeedCategoryController;
 use App\Http\Controllers\FeedProductController;
 use App\Http\Controllers\HomeController;
@@ -45,6 +46,7 @@ Route::get('/api/autocomplete', [ProductSearchController::class, 'autocomplete']
 
 // --- Избранное (гости + аккаунт) ---
 Route::get('/favorites', [FavoriteController::class, 'index'])->name('favorites.index');
+Route::get('/alerts/unsubscribe/{token}', [PriceAlertChannelController::class, 'unsubscribe'])->name('alerts.unsubscribe');
 Route::post('/api/favorites/resolve', [FavoriteController::class, 'resolve'])
     ->middleware('throttle:60,1')
     ->name('api.favorites.resolve');
@@ -87,6 +89,21 @@ Route::middleware('auth')->group(function () {
     Route::post('/api/favorites/size', [FavoriteController::class, 'updateSize'])
         ->middleware('throttle:60,1')
         ->name('api.favorites.size');
+    Route::post('/api/alerts/preferences', [PriceAlertChannelController::class, 'updatePreferences'])
+        ->middleware('throttle:30,1')
+        ->name('api.alerts.preferences');
+    Route::post('/api/alerts/telegram/link', [PriceAlertChannelController::class, 'createTelegramLink'])
+        ->middleware('throttle:20,1')
+        ->name('api.alerts.telegram.link');
+    Route::delete('/api/alerts/telegram', [PriceAlertChannelController::class, 'disconnectTelegram'])
+        ->middleware('throttle:20,1')
+        ->name('api.alerts.telegram.disconnect');
+    Route::post('/api/alerts/push/subscribe', [PriceAlertChannelController::class, 'subscribePush'])
+        ->middleware('throttle:30,1')
+        ->name('api.alerts.push.subscribe');
+    Route::delete('/api/alerts/push/subscribe', [PriceAlertChannelController::class, 'unsubscribePush'])
+        ->middleware('throttle:30,1')
+        ->name('api.alerts.push.unsubscribe');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     Route::post('/logout', function () {

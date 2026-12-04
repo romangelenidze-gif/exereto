@@ -1,3 +1,46 @@
+<style>
+@keyframes ex-heart-pop {
+    0% { transform: scale(1) translateY(0.5px); }
+    25% { transform: scale(0.74) translateY(0.5px); }
+    58% { transform: scale(1.34) translateY(0.5px); }
+    82% { transform: scale(0.94) translateY(0.5px); }
+    100% { transform: scale(1) translateY(0.5px); }
+}
+@keyframes ex-heart-ring {
+    0% { transform: scale(0.75); opacity: 0.7; }
+    100% { transform: scale(1.65); opacity: 0; }
+}
+@keyframes ex-spark-burst {
+    0% { transform: translate(-50%, -50%) translate(0, 0) scale(0.4); opacity: 1; }
+    65% { opacity: 1; }
+    100% { transform: translate(-50%, -50%) translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+}
+@keyframes ex-bell-ring {
+    0% { transform: rotate(0deg); }
+    18% { transform: rotate(18deg); }
+    36% { transform: rotate(-16deg); }
+    54% { transform: rotate(12deg); }
+    72% { transform: rotate(-8deg); }
+    100% { transform: rotate(0deg); }
+}
+.ex-heart-pop { animation: ex-heart-pop 440ms cubic-bezier(0.22, 1, 0.36, 1); }
+.ex-heart-ring { animation: ex-heart-ring 480ms ease-out forwards; }
+.ex-spark {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    border-radius: 9999px;
+    pointer-events: none;
+    animation: ex-spark-burst 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.ex-bell-ring {
+    transform-origin: 50% 18%;
+    animation: ex-bell-ring 520ms ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .ex-heart-pop, .ex-heart-ring, .ex-spark, .ex-bell-ring { animation: none !important; }
+}
+</style>
 @php
     $isAuth = auth()->check();
     $initialFavorites = [];

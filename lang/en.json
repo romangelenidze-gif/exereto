@@ -771,5 +771,19 @@
     "Аккаунт и связанные данные удалены.": "Your account and associated data have been deleted.",
     "Загрузка...": "Loading...",
     "Любой": "Any",
-    "Уведомление включено": "Alert enabled"
+    "Уведомление включено": "Alert enabled",
+    "Куда присылать уведомления о снижении цены": "Where to send price drop alerts",
+    "Подключить Telegram": "Connect Telegram",
+    "Отключить Telegram": "Disconnect Telegram",
+    "Push в браузере": "Browser Push",
+    "Push в браузере ✓": "Browser Push ✓",
+    "Нажмите «Старт» в открывшемся чате Telegram, затем обновите страницу.": "Tap Start in Telegram, then refresh this page.",
+    "Разрешите уведомления в настройках браузера.": "Please allow notifications in your browser settings.",
+    "Не удалось включить push-уведомления в этом браузере.": "Could not enable push notifications in this browser.",
+    "На iPhone для мгновенных уведомлений удобнее подключить Telegram.": "On iPhone, connecting Telegram is the fastest way to get alerts.",
+    "Уведомления": "Notifications",
+    "Вы отписались от email-уведомлений": "You have unsubscribed from email alerts",
+    "Ссылка недействительна": "Invalid unsubscribe link",
+    "Вы всегда можете управлять каналами уведомлений на странице «Избранное».": "You can manage your notification channels anytime on your Favorites page.",
+    "Перейти в избранное": "Go to Favorites"
 }
