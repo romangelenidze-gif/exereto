@@ -92,7 +92,6 @@ class SyncAllFeedsCommand extends Command
         $categoryTiles->warmAll();
 
         $this->info('=== Пересборка и прогрев витрины главной (EN / RU / KA / EL) ===');
-        Cache::forget('home.all_brands_index.v1');
         Cache::forget('home.brand_showcases.v1');
         Cache::forget('home.thematic_blocks.raw.v2');
         try {

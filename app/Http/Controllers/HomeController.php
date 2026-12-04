@@ -31,11 +31,7 @@ class HomeController extends Controller
         $recommendedBlock = collect($showcaseBlocks)->firstWhere('key', 'deals') ?? ($showcaseBlocks[0] ?? null);
 
         // 2. Индекс активных брендов в Redis (в HTML главной передаём только счётчик, сам список грузится лениво по клику)
-        $allBrandsIndex = Cache::remember(
-            'home.all_brands_index.v1',
-            now()->addHours(48),
-            fn () => $this->fetchAllBrandsIndex()
-        );
+        $allBrandsIndex = $showcase->getAllBrandsIndex();
 
         $totalBrandsCount = count($allBrandsIndex);
 
@@ -71,57 +67,6 @@ class HomeController extends Controller
             'homeCategories',
             'tiles'
         ));
-    }
-
-    /**
-     * Ленивый JSON-индекс всех активных брендов для шторки A–Z.
-     */
-    public function brandsIndex(): JsonResponse
-    {
-        $brands = Cache::remember(
-            'home.all_brands_index.v1',
-            now()->addHours(48),
-            fn () => $this->fetchAllBrandsIndex()
-        );
-
-        return response()
-            ->json($brands)
-            ->header('Cache-Control', 'public, max-age=3600');
-    }
-
-    /**
-     * Все активные бренды с количеством товаров и максимальной скидкой за 1 агрегационный запрос без гидрации моделей.
-     *
-     * @return array<int, array{n: string, c: int, d: int}>
-     */
-    private function fetchAllBrandsIndex(): array
-    {
-        $rows = DB::table('feed_products')
-            ->where('is_active', true)
-            ->where('in_stock', true)
-            ->whereNotNull('brand')
-            ->where('brand', '!=', '')
-            ->selectRaw('brand, COUNT(*) as cnt, MAX(discount_percent) as max_disc')
-            ->groupBy('brand')
-            ->orderByDesc('cnt')
-            ->get();
-
-        $out = [];
-        foreach ($rows as $row) {
-            $name = trim((string) $row->brand);
-            $cnt = (int) $row->cnt;
-            if ($name === '' || $cnt <= 0) {
-                continue;
-            }
-
-            $out[] = [
-                'n' => $name,
-                'c' => $cnt,
-                'd' => (int) ($row->max_disc ?? 0),
-            ];
-        }
-
-        return $out;
     }
 
     /**

@@ -19,6 +19,8 @@ class HomeShowcaseService
 {
     public const IDS_CACHE_KEY = 'home.showcase_ids.v1';
     public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v1.';
+    public const BRANDS_INDEX_CACHE_KEY = 'home.all_brands_index.v1';
+    private const BRANDS_INDEX_TTL_HOURS = 48;
     private const IDS_TTL_HOURS = 30;
     private const BLOCKS_TTL_HOURS = 24;
     private const TRENDING_POOL_LIMIT = 240;
@@ -88,6 +90,7 @@ class HomeShowcaseService
 
         Cache::put(self::IDS_CACHE_KEY, $payload, now()->addHours(self::IDS_TTL_HOURS));
         $this->forgetLocalizedBlocks();
+        $this->warmAllBrandsIndex();
 
         return $payload;
     }
@@ -107,6 +110,84 @@ class HomeShowcaseService
         $pool = (array) ($payload['trending_pool'] ?? $payload['sections']['trending'] ?? []);
 
         return array_values(array_unique(array_filter(array_map('intval', $pool))));
+    }
+
+    /**
+     * Возвращает кэшированный индекс активных брендов для главной и шторки A–Z.
+     *
+     * @return array<int, array{n: string, c: int, d: int}>
+     */
+    public function getAllBrandsIndex(): array
+    {
+        return Cache::remember(
+            self::BRANDS_INDEX_CACHE_KEY,
+            now()->addHours(self::BRANDS_INDEX_TTL_HOURS),
+            fn () => $this->computeAllBrandsIndex()
+        );
+    }
+
+    /**
+     * Атомарно пересчитывает и перезаписывает индекс брендов в Redis (без окна холодного кэша).
+     *
+     * @return array<int, array{n: string, c: int, d: int}>
+     */
+    public function warmAllBrandsIndex(): array
+    {
+        $data = $this->computeAllBrandsIndex();
+        Cache::put(
+            self::BRANDS_INDEX_CACHE_KEY,
+            $data,
+            now()->addHours(self::BRANDS_INDEX_TTL_HOURS)
+        );
+
+        return $data;
+    }
+
+    /**
+     * Быстрый сбор индекса брендов за 2 индексных запроса:
+     * 1) покрывающий скан idx_fp_active_stock_brand (без чтения строк таблицы);
+     * 2) MAX(discount_percent) только по товарам со скидкой.
+     *
+     * @return array<int, array{n: string, c: int, d: int}>
+     */
+    private function computeAllBrandsIndex(): array
+    {
+        $counts = DB::table('feed_products')
+            ->where('is_active', 1)
+            ->where('in_stock', 1)
+            ->whereNotNull('brand')
+            ->where('brand', '>', '')
+            ->selectRaw('brand, COUNT(*) as cnt')
+            ->groupBy('brand')
+            ->orderByDesc('cnt')
+            ->get();
+
+        $discounts = DB::table('feed_products')
+            ->where('is_active', 1)
+            ->where('in_stock', 1)
+            ->where('discount_percent', '>=', 5)
+            ->whereNotNull('brand')
+            ->where('brand', '>', '')
+            ->selectRaw('brand, MAX(discount_percent) as max_disc')
+            ->groupBy('brand')
+            ->pluck('max_disc', 'brand');
+
+        $out = [];
+        foreach ($counts as $row) {
+            $name = trim((string) $row->brand);
+            $cnt = (int) $row->cnt;
+            if ($name === '' || $cnt <= 0) {
+                continue;
+            }
+
+            $out[] = [
+                'n' => $name,
+                'c' => $cnt,
+                'd' => (int) ($discounts[$row->brand] ?? 0),
+            ];
+        }
+
+        return $out;
     }
 
     public function forgetLocalizedBlocks(): void
