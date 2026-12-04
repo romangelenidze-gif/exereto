@@ -769,5 +769,7 @@
     "Аккаунт, избранное и настройки уведомлений будут удалены без возможности восстановления.": "Your account, favorites, and alert settings will be permanently deleted.",
     "Пароль для подтверждения": "Confirm password",
     "Аккаунт и связанные данные удалены.": "Your account and associated data have been deleted.",
-    "Загрузка...": "Loading..."
+    "Загрузка...": "Loading...",
+    "Любой": "Any",
+    "Уведомление включено": "Alert enabled"
 }

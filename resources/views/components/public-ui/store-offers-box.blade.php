@@ -103,6 +103,13 @@
 
         toggleSize(sz) {
             this.selectedSize = (this.selectedSize === sz) ? null : sz;
+            const active = this.activeOffer;
+            window.dispatchEvent(new CustomEvent('pdp-size-changed', {
+                detail: {
+                    size: this.selectedSize,
+                    priceEur: active ? active.price_eur : null,
+                }
+            }));
         },
 
         offerStatus(o) {

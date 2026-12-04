@@ -1,5 +1,6 @@
 @php
     $headerCategories = app(\App\Services\FeedCategoryTiles::class)->get();
+    $showDormant = (bool) config('services.exereto.show_dormant', false);
 @endphp
 
 <header class="sticky top-0 lg:static z-40 text-[#1d1d1f] w-full transition-transform duration-300 ease-out will-change-transform"
@@ -92,11 +93,48 @@ onScroll() {
          </a>
 
          @auth
-             <a href="{{ route('favorites.index') }}"
-                aria-label="{{ __('Аккаунт') }}"
-                class="w-9 h-9 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-xs font-bold shrink-0">
-                 {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
-             </a>
+             <div class="relative shrink-0" x-data="{ mobAccOpen: false }" @click.outside="mobAccOpen = false">
+                 <button type="button"
+                         @click="mobAccOpen = !mobAccOpen"
+                         :aria-expanded="mobAccOpen.toString()"
+                         aria-label="{{ __('Аккаунт') }}"
+                         class="w-9 h-9 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-xs font-bold cursor-pointer">
+                     {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
+                 </button>
+                 <div x-show="mobAccOpen"
+                      x-cloak
+                      x-transition:enter="transition ease-out duration-150"
+                      x-transition:enter-start="opacity-0 scale-95"
+                      x-transition:enter-end="opacity-100 scale-100"
+                      x-transition:leave="transition ease-in duration-100"
+                      x-transition:leave-start="opacity-100 scale-100"
+                      x-transition:leave-end="opacity-0 scale-95"
+                      class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 z-50">
+                     <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
+                         <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
+                         <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
+                     </div>
+                     <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                         {{ __('Избранное') }}
+                     </a>
+                     @if($showDormant)
+                         <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                             {{ __('Личный кабинет') }}
+                         </a>
+                     @elseif(auth()->user()->hasVerifiedEmail())
+                         <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                             {{ __('Профиль') }}
+                         </a>
+                     @endif
+                     <div class="my-1 border-t border-black/[0.06]"></div>
+                     <form method="POST" action="{{ route('logout') }}">
+                         @csrf
+                         <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
+                             {{ __('Выйти') }}
+                         </button>
+                     </form>
+                 </div>
+             </div>
          @else
              <a href="{{ route('login', ['next' => route('favorites.index')]) }}"
                 aria-label="{{ __('Войти') }}"
@@ -111,7 +149,6 @@ onScroll() {
      </div>
 
         <!-- ДЕСКТОПНАЯ ШАПКА (>= lg) -->
-        @php $showDormant = (bool) config('services.exereto.show_dormant', false); @endphp
 
         <div class="hidden lg:flex items-center {{ $showDormant ? 'justify-between' : 'justify-center' }} gap-6 h-20">
             <div class="flex items-center gap-6 {{ $showDormant ? 'flex-1 min-w-0 max-w-3xl' : 'w-full max-w-[720px] min-w-0' }}">
@@ -196,7 +233,11 @@ onScroll() {
                             </button>
                             <div x-show="accOpen"
                                  x-cloak
-                                 class="absolute right-0 mt-2 w-48 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-50">
+                                 class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-50">
+                                <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
+                                    <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
+                                    <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
+                                </div>
                                 <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                     {{ __('Избранное') }}
                                 </a>

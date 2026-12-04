@@ -36,6 +36,7 @@
             initialAlerts: @js($initialAlerts),
             toggleUrl: @js($isAuth ? route('api.favorites.toggle') : ''),
             syncUrl: @js($isAuth ? route('api.favorites.sync') : ''),
+            sizeUrl: @js($isAuth ? route('api.favorites.size') : ''),
             resolveUrl: @js(route('api.favorites.resolve')),
             loginUrl: @js($loginNextUrl),
             registerUrl: @js($registerNextUrl),
@@ -79,11 +80,15 @@
                 ? cfg.initialFavorites
                 : guestItems.map((x) => x && x.k).filter(Boolean);
 
+            const hasPendingSync = cfg.isAuth && (readGuestItems().length > 0 || !!readPendingAlert());
+
             window.Alpine.store('fav', {
                 isAuth: cfg.isAuth,
                 favorites: Array.from(new Set(startFavs)),
                 alerts: Array.from(new Set(cfg.initialAlerts)),
                 authModalOpen: false,
+                syncing: hasPendingSync,
+                lastSyncedItems: null,
                 busy: {},
 
                 get count() {
@@ -106,7 +111,13 @@
                     if (!this.isAuth || !cfg.syncUrl) return;
                     const stored = readGuestItems();
                     const pending = readPendingAlert();
-                    if (stored.length === 0 && !pending) return;
+                    if (stored.length === 0 && !pending) {
+                        this.syncing = false;
+                        return;
+                    }
+
+                    this.syncing = true;
+                    const onFavoritesPage = !!document.querySelector('[data-favorites-page]');
 
                     try {
                         const res = await fetch(cfg.syncUrl, {
@@ -120,6 +131,7 @@
                             body: JSON.stringify({
                                 items: stored,
                                 pending_alert: pending,
+                                include_items: onFavoritesPage,
                             }),
                         });
                         if (res.ok) {
@@ -128,14 +140,24 @@
                                 this.favorites = data.state.favorites || this.favorites;
                                 this.alerts = data.state.alerts || this.alerts;
                             }
+                            if (data && Array.isArray(data.items)) {
+                                this.lastSyncedItems = data.items;
+                            }
                             localStorage.removeItem(STORAGE_KEY);
                             localStorage.removeItem(PENDING_ALERT_KEY);
+                            window.dispatchEvent(new CustomEvent('favorites-synced', {
+                                detail: { items: this.lastSyncedItems }
+                            }));
                             window.dispatchEvent(new CustomEvent('favorites-updated'));
                         }
-                    } catch (e) {}
+                    } catch (e) {
+                    } finally {
+                        this.syncing = false;
+                        window.dispatchEvent(new CustomEvent('favorites-sync-done'));
+                    }
                 },
 
-                async toggleFavorite(priceKey, feed, sku, price) {
+                async toggleFavorite(priceKey, feed, sku, price, selectedSize = null) {
                     if (!priceKey) return;
 
                     if (!this.isAuth) {
@@ -145,7 +167,13 @@
                             items.splice(idx, 1);
                             this.favorites = this.favorites.filter((k) => k !== priceKey);
                         } else {
-                            items.unshift({ k: priceKey, f: feed || '', s: sku || '', p: Number(price) || 0 });
+                            items.unshift({
+                                k: priceKey,
+                                f: feed || '',
+                                s: sku || '',
+                                sz: selectedSize || null,
+                                p: Number(price) || 0,
+                            });
                             this.favorites = [priceKey, ...this.favorites.filter((k) => k !== priceKey)];
                         }
                         writeGuestItems(items);
@@ -177,6 +205,8 @@
                                 price_key: priceKey,
                                 feed: feed || '',
                                 sku: sku || '',
+                                selected_size: selectedSize || null,
+                                price: Number(price) || null,
                                 mode: 'favorite',
                             }),
                         });
@@ -199,21 +229,32 @@
                     }
                 },
 
-                async toggleAlert(priceKey, feed, sku, price) {
+                async toggleAlert(priceKey, feed, sku, price, selectedSize = null) {
                     if (!priceKey) return;
 
                     if (!this.isAuth) {
                         const items = readGuestItems();
-                        if (!items.some((x) => x && x.k === priceKey)) {
-                            items.unshift({ k: priceKey, f: feed || '', s: sku || '', p: Number(price) || 0 });
-                            writeGuestItems(items);
+                        const idx = items.findIndex((x) => x && x.k === priceKey);
+                        if (idx < 0) {
+                            items.unshift({
+                                k: priceKey,
+                                f: feed || '',
+                                s: sku || '',
+                                sz: selectedSize || null,
+                                p: Number(price) || 0,
+                            });
                             this.favorites = [priceKey, ...this.favorites.filter((k) => k !== priceKey)];
+                        } else if (selectedSize) {
+                            items[idx].sz = selectedSize;
+                            if (Number(price) > 0) items[idx].p = Number(price);
                         }
+                        writeGuestItems(items);
                         try {
                             localStorage.setItem(PENDING_ALERT_KEY, JSON.stringify({
                                 k: priceKey,
                                 f: feed || '',
                                 s: sku || '',
+                                sz: selectedSize || null,
                             }));
                         } catch (e) {}
                         this.authModalOpen = true;
@@ -246,6 +287,8 @@
                                 price_key: priceKey,
                                 feed: feed || '',
                                 sku: sku || '',
+                                selected_size: selectedSize || null,
+                                price: Number(price) || null,
                                 mode: 'alert',
                             }),
                         });
@@ -266,6 +309,41 @@
                     } finally {
                         delete this.busy['a:' + priceKey];
                     }
+                },
+
+                async updateSize(priceKey, size, priceEur = null) {
+                    if (!priceKey) return;
+                    const normalized = size || null;
+
+                    if (!this.isAuth) {
+                        const items = readGuestItems();
+                        const idx = items.findIndex((x) => x && x.k === priceKey);
+                        if (idx >= 0) {
+                            items[idx].sz = normalized;
+                            if (Number(priceEur) > 0) {
+                                items[idx].p = Number(priceEur);
+                            }
+                            writeGuestItems(items);
+                        }
+                        return;
+                    }
+
+                    if (!cfg.sizeUrl) return;
+                    try {
+                        await fetch(cfg.sizeUrl, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': csrfToken(),
+                            },
+                            body: JSON.stringify({
+                                price_key: priceKey,
+                                selected_size: normalized,
+                            }),
+                        });
+                    } catch (e) {}
                 },
             });
 

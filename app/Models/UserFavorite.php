@@ -12,6 +12,7 @@ class UserFavorite extends Model
         'price_key',
         'feed',
         'sku',
+        'selected_size',
         'saved_price',
         'notify_price_drop',
         'last_notified_price',

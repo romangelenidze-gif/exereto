@@ -3,6 +3,7 @@
     'feed' => '',
     'sku' => '',
     'price' => 0,
+    'listenSize' => false,
 ])
 
 <button type="button"
@@ -11,11 +12,14 @@
             feed: @js((string) $feed),
             sku: @js((string) $sku),
             price: @js((float) $price),
+            selectedSize: null,
+            listenSize: @js((bool) $listenSize),
             get active() {
                 return this.$store.fav && this.$store.fav.hasAlert(this.pk);
             }
         }"
-        @click.prevent.stop="$store.fav && $store.fav.toggleAlert(pk, feed, sku, price)"
+        @pdp-size-changed.window="if (listenSize) { selectedSize = $event.detail.size || null; if ($event.detail.priceEur) price = $event.detail.priceEur; }"
+        @click.prevent.stop="$store.fav && $store.fav.toggleAlert(pk, feed, sku, price, selectedSize)"
         :aria-pressed="active ? 'true' : 'false'"
         :aria-label="active ? @js(__('Уведомление о цене включено')) : @js(__('Следить за ценой'))"
         :title="active ? @js(__('Уведомление о цене включено')) : @js(__('Следить за ценой'))"

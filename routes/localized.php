@@ -84,6 +84,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/api/favorites/sync', [FavoriteController::class, 'sync'])
         ->middleware('throttle:30,1')
         ->name('api.favorites.sync');
+    Route::post('/api/favorites/size', [FavoriteController::class, 'updateSize'])
+        ->middleware('throttle:60,1')
+        ->name('api.favorites.size');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     Route::post('/logout', function () {

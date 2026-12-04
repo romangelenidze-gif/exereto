@@ -76,12 +76,14 @@
                         :sku="$product->sku"
                         :price="$recentPriceEur"
                         size="md"
+                        :listen-size="true"
                     />
                     <x-public-ui.price-alert-button
                         :price-key="$pdpPriceKey"
                         :feed="$product->feed"
                         :sku="$product->sku"
                         :price="$recentPriceEur"
+                        :listen-size="true"
                     />
                 </div>
 
