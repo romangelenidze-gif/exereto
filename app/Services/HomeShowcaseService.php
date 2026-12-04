@@ -51,129 +51,24 @@ class HomeShowcaseService
         'cascade_hidden',
     ];
 
-    /** @var array<int, string>|null */
-    private ?array $categoryToL1 = null;
-
-    public function __construct(
-        private readonly FeedCategoryTiles $categoryTiles,
-    ) {}
-
     /**
-     * Полная пересборка ID всех трёх секций витрины и расширенного пула трендов для каталога.
-     *
-     * @return array<string, mixed>
-     */
-    public function rebuild(): array
-    {
-        $this->preloadCategoryL1Map();
-
-        $limit = max(6, (int) config('home_showcase.section_limit', 12));
-        $usedIds = [];
-        $usedOfferGroups = [];
-        $usedModelCodes = [];
-
-        $trendingResult = $this->buildTrendingIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
-        $compareIds = $this->buildCompareIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
-        $dealsIds = $this->buildDealsIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
-
-        $payload = [
-            'built_at' => now()->toIso8601String(),
-            'matched_rules' => $trendingResult['matched_rules'],
-            'total_rules' => $trendingResult['total_rules'],
-            'trending_pool' => $trendingResult['pool_ids'],
-            'sections' => [
-                'trending' => $trendingResult['ids'],
-                'compare' => $compareIds,
-                'deals' => $dealsIds,
-            ],
-        ];
-
-        Cache::put(self::IDS_CACHE_KEY, $payload, now()->addHours(self::IDS_TTL_HOURS));
-        $this->forgetLocalizedBlocks();
-        $this->warmAllBrandsIndex();
-
-        return $payload;
-    }
-
-    /**
-     * Возвращает расширенный пул ID трендовых товаров для страницы /product-search?mode=trending.
-     *
-     * @return array<int, int>
-     */
-    public function getTrendingPoolIds(): array
-    {
-        $payload = Cache::get(self::IDS_CACHE_KEY);
-        if (!is_array($payload)) {
-            return [];
-        }
-
-        $pool = (array) ($payload['trending_pool'] ?? $payload['sections']['trending'] ?? []);
-
-        return array_values(array_unique(array_filter(array_map('intval', $pool))));
-    }
-
-    /**
-     * Возвращает кэшированный индекс активных брендов для главной и шторки A–Z.
-     *
-     * @return array<int, array{n: string, c: int, d: int}>
-     */
-    public function getAllBrandsIndex(): array
-    {
-        return Cache::remember(
-            self::BRANDS_INDEX_CACHE_KEY,
-            now()->addHours(self::BRANDS_INDEX_TTL_HOURS),
-            fn () => $this->computeAllBrandsIndex()
-        );
-    }
-
-    /**
-     * Атомарно пересчитывает и перезаписывает индекс брендов в Redis (без окна холодного кэша).
-     *
-     * @return array<int, array{n: string, c: int, d: int}>
-     */
-    public function warmAllBrandsIndex(): array
-    {
-        $data = $this->computeAllBrandsIndex();
-        Cache::put(
-            self::BRANDS_INDEX_CACHE_KEY,
-            $data,
-            now()->addHours(self::BRANDS_INDEX_TTL_HOURS)
-        );
-
-        return $data;
-    }
-
-    /**
-     * Быстрый сбор индекса брендов за 2 индексных запроса:
-     * 1) покрывающий скан idx_fp_active_stock_brand (без чтения строк таблицы);
-     * 2) MAX(discount_percent) только по товарам со скидкой.
+     * Покрывающий индексный проход по idx_fp_active_stock_brand_disc (0 чтений таблицы, 0 filesort).
      *
      * @return array<int, array{n: string, c: int, d: int}>
      */
     private function computeAllBrandsIndex(): array
     {
-        $counts = DB::table('feed_products')
+        $rows = DB::table('feed_products')
             ->where('is_active', 1)
             ->where('in_stock', 1)
             ->whereNotNull('brand')
             ->where('brand', '>', '')
-            ->selectRaw('brand, COUNT(*) as cnt')
+            ->selectRaw('brand, COUNT(*) as cnt, MAX(discount_percent) as max_disc')
             ->groupBy('brand')
-            ->orderByDesc('cnt')
             ->get();
 
-        $discounts = DB::table('feed_products')
-            ->where('is_active', 1)
-            ->where('in_stock', 1)
-            ->where('discount_percent', '>=', 5)
-            ->whereNotNull('brand')
-            ->where('brand', '>', '')
-            ->selectRaw('brand, MAX(discount_percent) as max_disc')
-            ->groupBy('brand')
-            ->pluck('max_disc', 'brand');
-
         $out = [];
-        foreach ($counts as $row) {
+        foreach ($rows as $row) {
             $name = trim((string) $row->brand);
             $cnt = (int) $row->cnt;
             if ($name === '' || $cnt <= 0) {
@@ -183,9 +78,11 @@ class HomeShowcaseService
             $out[] = [
                 'n' => $name,
                 'c' => $cnt,
-                'd' => (int) ($discounts[$row->brand] ?? 0),
+                'd' => (int) ($row->max_disc ?? 0),
             ];
         }
+
+        usort($out, static fn (array $a, array $b): int => $b['c'] <=> $a['c']);
 
         return $out;
     }
