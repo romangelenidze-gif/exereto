@@ -468,6 +468,9 @@ class FeedProduct extends Model
         }
 
         return [
+            'feed' => (string) ($this->feed ?? ''),
+            'sku' => (string) ($this->sku ?? ''),
+            'price_key' => $this->priceKey(),
             'title' => $title,
             'brand' => $this->brand,
             'colour' => $colour,

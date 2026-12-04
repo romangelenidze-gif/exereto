@@ -13,6 +13,38 @@ use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
+    public function showLogin(Request $request): \Illuminate\View\View
+    {
+        $this->rememberSafeNextUrl($request);
+
+        return view('auth.login');
+    }
+
+    public function showRegister(Request $request): \Illuminate\View\View
+    {
+        $this->rememberSafeNextUrl($request);
+
+        return view('auth.register');
+    }
+
+    private function rememberSafeNextUrl(Request $request): void
+    {
+        $next = trim((string) $request->query('next', ''));
+        if ($next === '') {
+            return;
+        }
+
+        if (str_starts_with($next, '/') && !str_starts_with($next, '//')) {
+            $request->session()->put('url.intended', $next);
+            return;
+        }
+
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        $nextHost = parse_url($next, PHP_URL_HOST);
+        if ($appHost && $nextHost && strcasecmp($appHost, $nextHost) === 0) {
+            $request->session()->put('url.intended', $next);
+        }
+    }
     /**
      * Обработка входа пользователя в систему.
      */
@@ -80,6 +112,6 @@ class AuthController extends Controller
 
         Auth::login($user);
 
-        return redirect()->route('dashboard')->with('success', 'Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.');
+        return redirect()->intended(route('dashboard'))->with('success', 'Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.');
     }
 }

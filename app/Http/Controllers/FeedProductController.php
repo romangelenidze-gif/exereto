@@ -216,8 +216,18 @@ class FeedProductController extends Controller
                     : __('Официальная цена магазина в Греции на Exereto.')
             ));
 
+        $priceKey = $product->priceKey();
+        $priceHistory = [];
+        try {
+            $priceHistory = app(\App\Services\PriceHistoryService::class)->getHistory($priceKey, 365);
+        } catch (\Throwable) {
+            $priceHistory = [];
+        }
+
         return view('public.feed-product', [
             'product' => $product,
+            'priceKey' => $priceKey,
+            'priceHistory' => $priceHistory,
             'isUnavailable' => $isUnavailable,
             'productJsonLd' => $productSchema,
             'metaDescription' => $metaDescription,

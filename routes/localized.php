@@ -3,6 +3,7 @@
 use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\FeedCategoryController;
 use App\Http\Controllers\FeedProductController;
 use App\Http\Controllers\HomeController;
@@ -42,11 +43,17 @@ Route::get('/api/autocomplete', [ProductSearchController::class, 'autocomplete']
     ->middleware('throttle:60,1')
     ->name('api.autocomplete');
 
+// --- Избранное (гости + аккаунт) ---
+Route::get('/favorites', [FavoriteController::class, 'index'])->name('favorites.index');
+Route::post('/api/favorites/resolve', [FavoriteController::class, 'resolve'])
+    ->middleware('throttle:60,1')
+    ->name('api.favorites.resolve');
+
 // --- Гостевые маршруты авторизации ---
 Route::middleware('guest')->group(function () {
-    Route::view('/login', 'auth.login')->name('login');
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login']);
-    Route::view('/register', 'auth.register')->name('register');
+    Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
     Route::post('/register', [AuthController::class, 'register']);
 
     Route::get('/forgot-password', [ForgotPasswordController::class, 'create'])->name('password.request');
@@ -70,6 +77,14 @@ Route::middleware('auth')->group(function () {
 
         return back()->with('status', 'verification-link-sent');
     })->middleware('throttle:6,1')->name('verification.send');
+
+    Route::post('/api/favorites/toggle', [FavoriteController::class, 'toggle'])
+        ->middleware('throttle:60,1')
+        ->name('api.favorites.toggle');
+    Route::post('/api/favorites/sync', [FavoriteController::class, 'sync'])
+        ->middleware('throttle:30,1')
+        ->name('api.favorites.sync');
+    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     Route::post('/logout', function () {
         Auth::logout();

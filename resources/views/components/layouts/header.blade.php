@@ -78,6 +78,35 @@ onScroll() {
              </div>
          </div>
 
+         <a href="{{ route('favorites.index') }}"
+            x-data
+            aria-label="{{ __('Избранное') }}"
+            class="relative w-9 h-9 rounded-full bg-white border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.05)] flex items-center justify-center text-[#1d1d1f] shrink-0">
+             <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+             </svg>
+             <span x-show="$store.fav && $store.fav.count > 0"
+                   x-cloak
+                   x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
+                   class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
+         </a>
+
+         @auth
+             <a href="{{ route('favorites.index') }}"
+                aria-label="{{ __('Аккаунт') }}"
+                class="w-9 h-9 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-xs font-bold shrink-0">
+                 {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
+             </a>
+         @else
+             <a href="{{ route('login', ['next' => route('favorites.index')]) }}"
+                aria-label="{{ __('Войти') }}"
+                class="w-9 h-9 rounded-full bg-white border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.05)] flex items-center justify-center text-[#1d1d1f] shrink-0">
+                 <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                     <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
+                 </svg>
+             </a>
+         @endauth
+
          <x-mobile-locale-currency />
      </div>
 
@@ -141,17 +170,59 @@ onScroll() {
                 </nav>
 
                 <div class="flex items-center gap-3 shrink-0">
-                    @if($showDormant)
-                        @auth
-                            <a href="{{ route('dashboard') }}" class="apple-nav-link">
-                                {{ __('Личный кабинет') }}
-                            </a>
-                        @else
-                            <a href="{{ route('login') }}" class="apple-nav-link">
-                                {{ __('Войти') }}
-                            </a>
-                        @endauth
-                    @endif
+                    <a href="{{ route('favorites.index') }}"
+                       x-data
+                       aria-label="{{ __('Избранное') }}"
+                       title="{{ __('Избранное') }}"
+                       class="relative w-9 h-9 rounded-full bg-white border border-black/[0.06] hover:border-black/20 shadow-[0_2px_8px_rgba(0,0,0,0.04)] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
+                        <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                        </svg>
+                        <span x-show="$store.fav && $store.fav.count > 0"
+                              x-cloak
+                              x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
+                              class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
+                    </a>
+
+                    @auth
+                        <div class="relative" x-data="{ accOpen: false }" @click.outside="accOpen = false">
+                            <button type="button"
+                                    @click="accOpen = !accOpen"
+                                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-black/[0.07] hover:border-black/20 text-[13px] font-medium text-[#1d1d1f] transition-colors cursor-pointer">
+                                <span class="w-5 h-5 rounded-full bg-[#1d1d1f] text-white text-[11px] font-bold flex items-center justify-center">
+                                    {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
+                                </span>
+                                <span class="max-w-[96px] truncate">{{ explode(' ', trim((string) auth()->user()->name))[0] }}</span>
+                            </button>
+                            <div x-show="accOpen"
+                                 x-cloak
+                                 class="absolute right-0 mt-2 w-48 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-50">
+                                <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    {{ __('Избранное') }}
+                                </a>
+                                @if($showDormant)
+                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                        {{ __('Личный кабинет') }}
+                                    </a>
+                                @elseif(auth()->user()->hasVerifiedEmail())
+                                    <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                        {{ __('Профиль') }}
+                                    </a>
+                                @endif
+                                <div class="my-1 border-t border-black/[0.06]"></div>
+                                <form method="POST" action="{{ route('logout') }}">
+                                    @csrf
+                                    <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
+                                        {{ __('Выйти') }}
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    @else
+                        <a href="{{ route('login', ['next' => route('favorites.index')]) }}" class="apple-nav-link">
+                            {{ __('Войти') }}
+                        </a>
+                    @endauth
 
                      <div class="flex items-center gap-1 shrink-0">
                         <x-currency-switcher theme="light" />

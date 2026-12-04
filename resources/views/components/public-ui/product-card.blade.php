@@ -33,6 +33,16 @@
     $detailUrl = $card['detail_url'] ?? $card['product_url'] ?? '#';
     $brand = $card['brand'] ?? null;
     $merchant = trim((string) ($card['merchant_name'] ?? ''));
+    $favFeed = (string) ($card['feed'] ?? '');
+    $favSku = (string) ($card['sku'] ?? '');
+    if (($favFeed === '' || $favSku === '') && preg_match('#/product/([a-z0-9\-]+)/([A-Za-z0-9\-_.]+)#', (string) $detailUrl, $mFav)) {
+        $favFeed = $mFav[1];
+        $favSku = $mFav[2];
+    }
+    $favPriceKey = (string) ($card['price_key'] ?? '');
+    if ($favPriceKey === '' && $favFeed !== '' && $favSku !== '') {
+        $favPriceKey = 'p:' . $favFeed . ':' . $favSku;
+    }
 
     $locale = app()->getLocale();
     $multiStoreLabel = match ($locale) {
@@ -62,6 +72,18 @@
             <span class="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-20 bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm">
                 -{{ $discount }}%
             </span>
+        @endif
+
+        @if($favPriceKey !== '')
+            <div class="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-30">
+                <x-public-ui.favorite-button
+                    :price-key="$favPriceKey"
+                    :feed="$favFeed"
+                    :sku="$favSku"
+                    :price="$displayPrice"
+                    size="sm"
+                />
+            </div>
         @endif
 
         @if(!empty($colour))

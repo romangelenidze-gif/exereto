@@ -16,6 +16,7 @@
         'register', '*.register',
         'password.*', '*.password.*',
         'verification.*', '*.verification.*',
+        'favorites.*', '*.favorites.*',
     ]);
     $isSearchRoute = request()->routeIs(['product-search', '*.product-search']);
     $isCategoryRoute = request()->routeIs(['feed-category.show', '*.feed-category.show']);
@@ -192,5 +193,6 @@
     <!-- Footer -->
     <x-layouts.footer />
 
+    <x-public-ui.favorites-store />
 </body>
 </html>

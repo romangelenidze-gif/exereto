@@ -65,8 +65,24 @@
                     $shareUrl = $canonicalUrl ?? url()->current();
                     $shareText = $title . ($recentPriceEur > 0 ? ' — €' . number_format($recentPriceEur, 2, '.', ' ') : '');
                 @endphp
-                <div class="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 flex items-center gap-1.5">
+                @php
+                    $pdpPriceKey = $priceKey ?? $product->priceKey();
+                @endphp
+                <div class="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 flex flex-col items-center gap-2">
                     <x-public-ui.share-button :url="$shareUrl" :title="$title" :text="$shareText" />
+                    <x-public-ui.favorite-button
+                        :price-key="$pdpPriceKey"
+                        :feed="$product->feed"
+                        :sku="$product->sku"
+                        :price="$recentPriceEur"
+                        size="md"
+                    />
+                    <x-public-ui.price-alert-button
+                        :price-key="$pdpPriceKey"
+                        :feed="$product->feed"
+                        :sku="$product->sku"
+                        :price="$recentPriceEur"
+                    />
                 </div>
 
                 {{-- Вертикальная колонка миниатюр слева (на мобильном — снизу), максимум 5 img в DOM --}}
@@ -181,6 +197,17 @@
 
             <p class="apple-pdp-brand">{{ $product->brand }}</p>
             <h1 class="apple-pdp-title">{{ $title }}</h1>
+
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+                <x-public-ui.price-history-modal
+                    :history="$priceHistory ?? []"
+                    :current-price="$recentPriceEur"
+                    :price-key="$priceKey ?? $product->priceKey()"
+                    :feed="$product->feed"
+                    :sku="$product->sku"
+                    :title="$title"
+                />
+            </div>
 
             @if($hasMultiStore)
                 @if($product->colour)
