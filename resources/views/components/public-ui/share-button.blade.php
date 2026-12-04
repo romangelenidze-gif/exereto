@@ -11,12 +11,21 @@
     $whatsappHref = 'https://wa.me/?text=' . rawurlencode($shareText . ' ' . $shareUrl);
     $telegramHref = 'https://t.me/share/url?url=' . rawurlencode($shareUrl) . '&text=' . rawurlencode($shareText);
     $viberHref = 'viber://forward?text=' . rawurlencode($shareText . ' ' . $shareUrl);
+    $fbAppId = trim((string) config('services.facebook.app_id', ''));
+    $messengerHref = $fbAppId !== ''
+        ? 'https://www.facebook.com/dialog/send?' . http_build_query([
+            'app_id' => $fbAppId,
+            'link' => $shareUrl,
+            'redirect_uri' => $shareUrl,
+        ])
+        : null;
 @endphp
 
 <div class="relative"
      x-data="{
          open: false,
          copied: false,
+         messengerCopied: false,
          url: @js($shareUrl),
          title: @js($shareTitle),
          text: @js($shareText),
@@ -32,26 +41,40 @@
              }
              this.open = !this.open;
          },
+         async writeClipboard(value) {
+             if (navigator.clipboard && window.isSecureContext) {
+                 await navigator.clipboard.writeText(value);
+                 return;
+             }
+             const ta = document.createElement('textarea');
+             ta.value = value;
+             ta.style.position = 'fixed';
+             ta.style.opacity = '0';
+             document.body.appendChild(ta);
+             ta.select();
+             document.execCommand('copy');
+             document.body.removeChild(ta);
+         },
          async copyLink() {
              try {
-                 if (navigator.clipboard && window.isSecureContext) {
-                     await navigator.clipboard.writeText(this.url);
-                 } else {
-                     const ta = document.createElement('textarea');
-                     ta.value = this.url;
-                     ta.style.position = 'fixed';
-                     ta.style.opacity = '0';
-                     document.body.appendChild(ta);
-                     ta.select();
-                     document.execCommand('copy');
-                     document.body.removeChild(ta);
-                 }
+                 await this.writeClipboard(this.url);
                  this.copied = true;
                  setTimeout(() => {
                      this.copied = false;
                      this.open = false;
                  }, 1600);
              } catch (e) {}
+         },
+         async openMessengerFallback() {
+             try {
+                 await this.writeClipboard(this.url);
+                 this.messengerCopied = true;
+                 setTimeout(() => {
+                     this.messengerCopied = false;
+                     this.open = false;
+                 }, 2200);
+             } catch (e) {}
+             window.open('https://www.messenger.com/', '_blank', 'noopener,noreferrer');
          }
      }"
      @click.outside="open = false"
@@ -77,7 +100,7 @@
          x-transition:leave-start="opacity-100 scale-100"
          x-transition:leave-end="opacity-0 scale-95"
          @click.stop
-         class="absolute right-0 mt-2 w-52 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-40 text-left">
+         class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-40 text-left">
 
         <button type="button"
                 @click="copyLink()"
@@ -106,6 +129,25 @@
             <span class="w-4 h-4 rounded-full bg-[#25D366] text-white text-[10px] font-bold flex items-center justify-center shrink-0">W</span>
             <span>WhatsApp</span>
         </a>
+
+        @if($messengerHref)
+            <a href="{{ $messengerHref }}"
+               target="_blank"
+               rel="noopener noreferrer"
+               @click="open = false"
+               class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-zinc-800 hover:bg-[#f5f5f7] transition-colors">
+                <span class="w-4 h-4 rounded-full bg-[#0084FF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">M</span>
+                <span>Messenger</span>
+            </a>
+        @else
+            <button type="button"
+                    @click="openMessengerFallback()"
+                    class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-zinc-800 hover:bg-[#f5f5f7] transition-colors cursor-pointer text-left">
+                <span class="w-4 h-4 rounded-full bg-[#0084FF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">M</span>
+                <span x-text="messengerCopied ? @js(__('Вставьте ссылку в Messenger')) : 'Messenger'"
+                      :class="messengerCopied ? 'text-emerald-700 text-[12px]' : ''"></span>
+            </button>
+        @endif
 
         <a href="{{ $telegramHref }}"
            target="_blank"
