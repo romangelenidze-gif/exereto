@@ -422,6 +422,19 @@ class FeedProduct extends Model
         );
     }
 
+    public static function makePriceKey(?string $offerGroupKey, string $feed, string $sku): string
+    {
+        $group = mb_strtolower(trim((string) $offerGroupKey));
+        $raw = $group !== '' ? 'g:' . $group : 'p:' . $feed . ':' . $sku;
+
+        return mb_substr($raw, 0, 191);
+    }
+
+    public function priceKey(): string
+    {
+        return self::makePriceKey($this->offer_group_key, (string) $this->feed, (string) $this->sku);
+    }
+
     public function toCard(): array
     {
         $locale = app()->getLocale();

@@ -78,6 +78,16 @@ class SyncAllFeedsCommand extends Command
             $this->error('Ошибка дедупликации: ' . $e->getMessage());
         }
 
+        if (Schema::hasTable('feed_product_price_history')) {
+            $this->info('=== Снимок истории цен (только изменения) ===');
+            try {
+                $this->call('prices:snapshot');
+            } catch (\Throwable $e) {
+                Log::error('SyncAllFeeds: ошибка prices:snapshot', ['error' => $e->getMessage()]);
+                $this->error('Ошибка истории цен: ' . $e->getMessage());
+            }
+        }
+
         if (Schema::hasTable('autocomplete_entries')) {
             $this->info('=== Пересборка автокомплита ===');
             try {
