@@ -13,16 +13,17 @@ use Illuminate\Support\Facades\Schema;
  * Единый движок витрины главной страницы:
  * 1) "В тренде сейчас" — индексный проход по якорным брендам (idx_fp_active_stock_brand) + пул для /product-search?mode=trending;
  * 2) "Сравни цены" — индексный проход по offer_group_key (feed_products_offer_group_key_index) с квотами по L1;
- * 3) "Лучшие скидки" — индексный отбор по idx_fp_home_feed + контроль размеров и разнообразия.
+ * 3) "Лучшие скидки" — индексный отбор по idx_fp_home_feed + контроль размеров и разнообразия;
+ * 4) Атомарный прогрев индекса брендов (idx_fp_active_stock_brand_disc) без окна холодного кэша.
  */
 class HomeShowcaseService
 {
     public const IDS_CACHE_KEY = 'home.showcase_ids.v1';
     public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v1.';
     public const BRANDS_INDEX_CACHE_KEY = 'home.all_brands_index.v1';
-    private const BRANDS_INDEX_TTL_HOURS = 48;
     private const IDS_TTL_HOURS = 30;
     private const BLOCKS_TTL_HOURS = 24;
+    private const BRANDS_INDEX_TTL_HOURS = 48;
     private const TRENDING_POOL_LIMIT = 240;
 
     private const SCAN_COLUMNS = [
@@ -50,6 +51,98 @@ class HomeShowcaseService
         'in_stock',
         'cascade_hidden',
     ];
+
+    /** @var array<int, string>|null */
+    private ?array $categoryToL1 = null;
+
+    public function __construct(
+        private readonly FeedCategoryTiles $categoryTiles,
+    ) {}
+
+    /**
+     * Полная пересборка ID всех трёх секций витрины, пула трендов и индекса брендов.
+     *
+     * @return array<string, mixed>
+     */
+    public function rebuild(): array
+    {
+        $this->preloadCategoryL1Map();
+
+        $limit = max(6, (int) config('home_showcase.section_limit', 12));
+        $usedIds = [];
+        $usedOfferGroups = [];
+        $usedModelCodes = [];
+
+        $trendingResult = $this->buildTrendingIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+        $compareIds = $this->buildCompareIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+        $dealsIds = $this->buildDealsIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+
+        $payload = [
+            'built_at' => now()->toIso8601String(),
+            'matched_rules' => $trendingResult['matched_rules'],
+            'total_rules' => $trendingResult['total_rules'],
+            'trending_pool' => $trendingResult['pool_ids'],
+            'sections' => [
+                'trending' => $trendingResult['ids'],
+                'compare' => $compareIds,
+                'deals' => $dealsIds,
+            ],
+        ];
+
+        Cache::put(self::IDS_CACHE_KEY, $payload, now()->addHours(self::IDS_TTL_HOURS));
+        $this->warmAllBrandsIndex();
+        $this->forgetLocalizedBlocks();
+
+        return $payload;
+    }
+
+    /**
+     * Возвращает расширенный пул ID трендовых товаров для страницы /product-search?mode=trending.
+     *
+     * @return array<int, int>
+     */
+    public function getTrendingPoolIds(): array
+    {
+        $payload = Cache::get(self::IDS_CACHE_KEY);
+        if (!is_array($payload)) {
+            return [];
+        }
+
+        $pool = (array) ($payload['trending_pool'] ?? $payload['sections']['trending'] ?? []);
+
+        return array_values(array_unique(array_filter(array_map('intval', $pool))));
+    }
+
+    /**
+     * Возвращает кэшированный индекс активных брендов для главной и шторки A–Z.
+     *
+     * @return array<int, array{n: string, c: int, d: int}>
+     */
+    public function getAllBrandsIndex(): array
+    {
+        return Cache::remember(
+            self::BRANDS_INDEX_CACHE_KEY,
+            now()->addHours(self::BRANDS_INDEX_TTL_HOURS),
+            fn () => $this->computeAllBrandsIndex()
+        );
+    }
+
+    /**
+     * Атомарно пересчитывает и перезаписывает индекс брендов в Redis (без окна холодного кэша).
+     *
+     * @return array<int, array{n: string, c: int, d: int}>
+     */
+    public function warmAllBrandsIndex(): array
+    {
+        $data = $this->computeAllBrandsIndex();
+        Cache::put(
+            self::BRANDS_INDEX_CACHE_KEY,
+            $data,
+            now()->addHours(self::BRANDS_INDEX_TTL_HOURS)
+        );
+
+        return $data;
+    }
 
     /**
      * Покрывающий индексный проход по idx_fp_active_stock_brand_disc (0 чтений таблицы, 0 filesort).
@@ -262,7 +355,6 @@ class HomeShowcaseService
         /** @var array<int, int> $ruleMatchCounts */
         $ruleMatchCounts = [];
 
-        // Индексный проход по каждому варианту бренда (idx_fp_active_stock_brand: is_active, in_stock, brand)
         foreach ($allBrandVariants as $bKey => $brandVariant) {
             $ruleIndexes = array_keys($brandKeyToRuleIndexes[$bKey] ?? []);
             if ($ruleIndexes === []) {
@@ -352,7 +444,6 @@ class HomeShowcaseService
                         'rule_key' => mb_strtolower($rule['brand'] . '|' . $rule['model']),
                     ];
 
-                    // Храним топ-6 лучших товаров на каждое правило (2 на витрину + до 6 в пул /product-search?mode=trending)
                     if (!isset($ruleTopCandidates[$ruleIdx])) {
                         $ruleTopCandidates[$ruleIdx] = [$entry];
                     } elseif (count($ruleTopCandidates[$ruleIdx]) < 6) {
@@ -366,7 +457,6 @@ class HomeShowcaseService
             }
         }
 
-        // Сохраняем статистику попаданий по каждому правилу в одной транзакции
         $matchedRules = 0;
         if (Schema::hasTable('showcase_trend_rules')) {
             DB::transaction(function () use ($rules, $ruleMatchCounts, &$matchedRules): void {
@@ -416,7 +506,6 @@ class HomeShowcaseService
             maxPerL1Total: 4
         );
 
-        // Собираем расширенный пул (до 240 уникальных трендовых ID) для /product-search?mode=trending
         $poolIds = $picked;
         $poolSeen = array_fill_keys($picked, true);
         foreach ($poolCandidates as $entry) {
@@ -430,7 +519,6 @@ class HomeShowcaseService
             }
         }
 
-        // Фолбэк, если часть трендов не нашлась в фидах
         if (count($picked) < $limit) {
             $fallbackRows = DB::table('feed_products')
                 ->select(self::SCAN_COLUMNS)
