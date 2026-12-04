@@ -61,6 +61,14 @@
 
             <div class="relative flex flex-col-reverse sm:flex-row items-center gap-3 sm:gap-5 rounded-[24px] bg-white border border-black/[0.07] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-4 sm:p-6 select-none">
 
+                @php
+                    $shareUrl = $canonicalUrl ?? url()->current();
+                    $shareText = $title . ($recentPriceEur > 0 ? ' — €' . number_format($recentPriceEur, 2, '.', ' ') : '');
+                @endphp
+                <div class="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 flex items-center gap-1.5">
+                    <x-public-ui.share-button :url="$shareUrl" :title="$title" :text="$shareText" />
+                </div>
+
                 {{-- Вертикальная колонка миниатюр слева (на мобильном — снизу), максимум 5 img в DOM --}}
                 @if($totalImages > 1)
                     <div class="flex flex-row sm:flex-col items-center justify-center gap-2 sm:gap-2.5 shrink-0 z-10">
