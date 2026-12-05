@@ -248,7 +248,7 @@ class PriceDropAlertService
     /**
      * @param array<int, array<string, mixed>> $drops
      */
-    private function sendTelegramDigest(string $chatId, array $drops, string $favoritesUrl, string $locale): bool
+    public function sendTelegramDigest(string $chatId, array $drops, string $favoritesUrl, string $locale): bool
     {
         $token = (string) config('services.telegram.bot_token');
         if ($token === '') {

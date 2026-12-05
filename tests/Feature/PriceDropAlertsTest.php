@@ -98,6 +98,10 @@ class PriceDropAlertsTest extends TestCase
         $this->assertSame(1, $stats['telegram_sent']);
 
         Mail::assertSent(PriceDropDigestMail::class, function (PriceDropDigestMail $mail): bool {
+            $html = $mail->render();
+            $this->assertStringContainsString('email-wrapper', $html);
+            $this->assertStringContainsString('Adidas Gazelle', $html);
+
             return count($mail->drops) === 1
                 && $mail->drops[0]['new_price'] === 85.0
                 && $mail->drops[0]['selected_size'] === '44';
