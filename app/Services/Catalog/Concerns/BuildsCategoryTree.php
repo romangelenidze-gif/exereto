@@ -1,0 +1,992 @@
+<?php
+
+namespace App\Services\Catalog\Concerns;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\ScriptTransliterator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use Meilisearch\Client;
+
+trait BuildsCategoryTree
+{
+    /**
+     * Плоский список верхних департаментов (для HomeController, CategoryMatcher и обратной совместимости).
+     */
+    public function get(): Collection
+    {
+        $v = $this->catalogVersion();
+        $locale = app()->getLocale();
+
+        $raw = Cache::remember(
+            "home.category_tiles.v{$v}.all",
+            now()->addHours(self::CACHE_HOURS),
+            fn () => $this->build()
+        );
+
+        return collect($raw)->map(fn (array $tile) => [
+            'slug' => $tile['slug'],
+            'label' => $this->pickLocalizedLabel($tile, $locale),
+            'subtitle' => $tile['subtitle'] ?? '',
+            'img' => $tile['img'],
+            'image' => $tile['image'] ?? (!empty($tile['img']) && is_file(public_path('images/categories/' . $tile['img'])) ? '/images/categories/' . $tile['img'] : null),
+            'count' => $tile['count'],
+            'url' => route('feed-category.show', ['slug' => $tile['slug']]),
+        ]);
+    }
+
+    /**
+     * Иерархическое дерево L1 -> L2 для шторки категорий, разбитое по вкладкам пола (all, women, men, kids).
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    public function getTreeByGender(?int $targetVersion = null): array
+    {
+        $v = $targetVersion ?? $this->catalogVersion();
+        $locale = app()->getLocale();
+
+        $raw = Cache::remember(
+            "catalog.tree_by_gender.v{$v}",
+            now()->addHours(self::CACHE_HOURS),
+            fn () => $this->buildTreeByGenderRaw()
+        );
+
+        $out = [];
+        foreach (['all', 'women', 'men', 'kids'] as $tab) {
+            $departments = [];
+            foreach ((array) ($raw[$tab] ?? []) as $dept) {
+                $genderQuery = $tab === 'all' ? [] : ['genders' => [$tab]];
+                $children = [];
+
+                foreach ((array) ($dept['children'] ?? []) as $child) {
+                    $children[] = [
+                        'slug' => $child['slug'],
+                        'label' => $this->pickLocalizedLabel($child, $locale),
+                        'count' => (int) $child['count'],
+                        'url' => route('feed-category.show', array_merge(['slug' => $child['slug']], $genderQuery)),
+                    ];
+                }
+
+                $departments[] = [
+                    'slug' => $dept['slug'],
+                    'label' => $this->pickLocalizedLabel($dept, $locale),
+                    'count' => (int) $dept['count'],
+                    'img' => $dept['img'],
+                    'image' => $dept['image'] ?? (!empty($dept['img']) ? '/images/categories/' . $dept['img'] : null),
+                    'url' => route('feed-category.show', array_merge(['slug' => $dept['slug']], $genderQuery)),
+                    'children' => $children,
+                ];
+            }
+
+            $out[$tab] = $departments;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Категории для бренда с живыми фото товаров этого бренда и точными активными суббрендами в каждой категории.
+     */
+    public function getForBrand(string $brand, array $genders = []): Collection
+    {
+        $normalized = mb_strtolower(trim($brand));
+        if ($normalized === '') {
+            return collect();
+        }
+
+        sort($genders);
+        $v = $this->catalogVersion();
+        $locale = app()->getLocale();
+        $cacheKey = "brand.category_tiles.v2.{$v}." . md5($normalized . ':' . implode(',', $genders));
+
+        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($brand, $genders) {
+            $matchedBrands = $this->resolveMatchingBrands($brand);
+            if ($matchedBrands === [] || !$this->isMeiliReady()) {
+                return [];
+            }
+
+            try {
+                $baseFilters = [
+                    'is_active = true',
+                    'in_stock = true',
+                    $this->meiliIn('brand', $matchedBrands),
+                ];
+                if ($genders !== []) {
+                    $baseFilters[] = $this->meiliIn('gender', $genders);
+                }
+
+                $res = $this->meiliIndex()->search('', [
+                    'filter' => implode(' AND ', $baseFilters),
+                    'facets' => ['category_slugs'],
+                    'limit' => 0,
+                ]);
+
+                $slugCounts = $this->extractFacetDistribution($res)['category_slugs'] ?? [];
+                if ($slugCounts === []) {
+                    return [];
+                }
+
+                $catMap = $this->loadCategoriesMap();
+
+                // Сначала берём все L2-разделы (дети корней)
+                $candidates = [];
+                foreach ($catMap['roots'] as $rid) {
+                    foreach ($catMap['children'][$rid] ?? [] as $cid) {
+                        $node = $catMap['by_id'][$cid] ?? null;
+                        if (!$node) {
+                            continue;
+                        }
+                        $cnt = (int) ($slugCounts[$node['slug']] ?? 0);
+                        if ($cnt > 0) {
+                            $candidates[] = ['node' => $node, 'count' => $cnt];
+                        }
+                    }
+                }
+
+                // Фоллбек на L1-корни, если товары бренда лежат только на верхнем уровне
+                if ($candidates === []) {
+                    foreach ($catMap['roots'] as $rid) {
+                        $node = $catMap['by_id'][$rid] ?? null;
+                        if (!$node) {
+                            continue;
+                        }
+                        $cnt = (int) ($slugCounts[$node['slug']] ?? 0);
+                        if ($cnt > 0) {
+                            $candidates[] = ['node' => $node, 'count' => $cnt];
+                        }
+                    }
+                }
+
+                usort($candidates, fn ($a, $b) => $b['count'] <=> $a['count']);
+                $candidates = array_slice($candidates, 0, 14);
+
+                $tiles = [];
+                foreach ($candidates as $entry) {
+                    $node = $entry['node'];
+                    $slug = (string) $node['slug'];
+                    $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug . '.webp');
+
+                    // Одним запросом забираем реальное фото товара этого бренда в категории + только активные суббренды этой категории
+                    $catFilters = array_merge($baseFilters, ['category_slugs = ' . $this->meiliQuote($slug)]);
+                    $sampleRes = $this->meiliIndex()->search('', [
+                        'filter' => implode(' AND ', $catFilters),
+                        'facets' => ['brand'],
+                        'sort' => ['priority_score:desc'],
+                        'limit' => 4,
+                        'attributesToRetrieve' => ['id', 'image_url'],
+                    ]);
+
+                    $hits = is_object($sampleRes) ? $sampleRes->getHits() : ($sampleRes['hits'] ?? []);
+                    $sampleImage = null;
+                    foreach ($hits as $h) {
+                        if (!empty($h['image_url'])) {
+                            $sampleImage = (string) $h['image_url'];
+                            break;
+                        }
+                    }
+                    if ($sampleImage === null && is_file(public_path('images/categories/' . $imgFile))) {
+                        $sampleImage = '/images/categories/' . $imgFile;
+                    }
+
+                    $brandDist = $this->extractFacetDistribution($sampleRes)['brand'] ?? [];
+                    $activeBrandsInCat = [];
+                    foreach ($matchedBrands as $mb) {
+                        if (($brandDist[$mb] ?? 0) > 0) {
+                            $activeBrandsInCat[] = $mb;
+                        }
+                    }
+                    if ($activeBrandsInCat === []) {
+                        $activeBrandsInCat = $matchedBrands;
+                    }
+
+                    $tiles[] = [
+                        'slug' => $slug,
+                        'name_en' => (string) $node['name_en'],
+                        'name_ru' => (string) $node['name_ru'],
+                        'name_ka' => (string) $node['name_ka'],
+                        'name_el' => (string) $node['name_el'],
+                        'img' => $imgFile,
+                        'image' => $sampleImage,
+                        'count' => (int) $entry['count'],
+                        'brands' => $activeBrandsInCat,
+                    ];
+                }
+
+                return $tiles;
+            } catch (\Throwable) {
+                return [];
+            }
+        });
+
+        return collect($raw)->map(fn (array $tile) => [
+            'slug' => $tile['slug'],
+            'label' => $this->pickLocalizedLabel($tile, $locale),
+            'img' => $tile['img'],
+            'image' => $tile['image'] ?? null,
+            'count' => (int) ($tile['count'] ?? 0),
+            'url' => route('feed-category.show', array_filter([
+                'slug' => $tile['slug'],
+                'brands' => $tile['brands'] ?? [],
+                'genders' => $genders !== [] ? $genders : null,
+            ])),
+        ]);
+    }
+
+    /**
+     * Находит точный бренд или семейство суббрендов по ВСЕМ активным брендам БД (без обрезки лимитом фасетов Meilisearch).
+     *
+     * @return array<int, string>
+     */
+    public function resolveMatchingBrands(string $query): array
+    {
+        $q = trim($query);
+        if ($q === '' || mb_strlen($q) < 2) {
+            return [];
+        }
+
+        $v = $this->catalogVersion();
+        $allBrands = Cache::remember("catalog.distinct_brands.v2.{$v}", now()->addHours(self::CACHE_HOURS), function () {
+            return FeedProduct::query()
+                ->where('is_active', true)
+                ->where('in_stock', true)
+                ->whereNotNull('brand')
+                ->where('brand', '!=', '')
+                ->distinct()
+                ->pluck('brand')
+                ->all();
+        });
+
+        $qLower = mb_strtolower($q);
+        $exact = [];
+        $family = [];
+
+        foreach ($allBrands as $b) {
+            $bStr = (string) $b;
+            $bLower = mb_strtolower($bStr);
+
+            if ($bLower === $qLower) {
+                $exact[] = $bStr;
+            } elseif (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($qLower, '/') . '(?![\p{L}\p{N}])/u', $bLower)) {
+                $family[] = $bStr;
+            }
+        }
+
+        return array_values(array_unique(array_merge($exact, $family)));
+    }
+
+    /**
+     * Резолвит категорию по slug:
+     * 1) Виртуальные хабы (sales-offers, kids, childrens-fashion)
+     * 2) Реальное дерево categories (L1 / L2 / L3)
+     * 3) Legacy-конфиг config('home_categories.tiles') для сохранения старых SEO-ссылок
+     */
+    public function tile(string $slug): ?array
+    {
+        $locale = app()->getLocale();
+
+        if ($slug === 'sales-offers') {
+            return [
+                'mode' => 'virtual',
+                'virtual_type' => 'sales',
+                'slug' => 'sales-offers',
+                'label' => __('Скидки и акции'),
+                'where' => ['discount' => true],
+                'subcategories' => [],
+            ];
+        }
+
+        if ($slug === 'kids' || $slug === 'childrens-fashion') {
+            return [
+                'mode' => 'virtual',
+                'virtual_type' => 'kids',
+                'slug' => $slug,
+                'label' => __('Детские товары'),
+                'where' => ['gender' => 'kids'],
+                'subcategories' => [],
+            ];
+        }
+
+        $catMap = $this->loadCategoriesMap();
+        if (isset($catMap['by_slug'][$slug])) {
+            $row = $catMap['by_slug'][$slug];
+
+            return [
+                'mode' => 'category',
+                'category_id' => (int) $row['id'],
+                'parent_id' => $row['parent_id'] !== null ? (int) $row['parent_id'] : null,
+                'slug' => $slug,
+                'label' => $this->pickLocalizedLabel($row, $locale),
+                'descendant_ids' => $catMap['descendants'][(int) $row['id']] ?? [(int) $row['id']],
+                'subcategories' => [],
+            ];
+        }
+
+        foreach ((array) config('home_categories.tiles', []) as $tile) {
+            if (($tile['slug'] ?? null) === $slug) {
+                $tile['mode'] = 'tile';
+
+                return $tile;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Хлебные крошки для страницы категории (Главная -> L1 -> L2 -> L3).
+     *
+     * @param  string[]  $activeGenders
+     * @return array<int, array{label:string, url:?string}>
+     */
+    public function buildBreadcrumbs(array $tile, array $activeGenders = []): array
+    {
+        $locale = app()->getLocale();
+        $crumbs = [
+            ['label' => __('Главная'), 'url' => route('home')],
+        ];
+
+        if (($tile['mode'] ?? '') !== 'category') {
+            $crumbs[] = ['label' => __((string) ($tile['label'] ?? '')), 'url' => null];
+
+            return $crumbs;
+        }
+
+        $catMap = $this->loadCategoriesMap();
+        $chain = [];
+        $currId = (int) ($tile['category_id'] ?? 0);
+        $guard = 0;
+
+        while ($currId > 0 && isset($catMap['by_id'][$currId]) && $guard < 6) {
+            $node = $catMap['by_id'][$currId];
+            array_unshift($chain, $node);
+            $currId = (int) ($node['parent_id'] ?? 0);
+            $guard++;
+        }
+
+        $genderQuery = count($activeGenders) === 1 ? ['genders' => $activeGenders] : [];
+        $lastIdx = count($chain) - 1;
+
+        foreach ($chain as $i => $node) {
+            $crumbs[] = [
+                'label' => $this->pickLocalizedLabel($node, $locale),
+                'url' => $i === $lastIdx
+                    ? null
+                    : route('feed-category.show', array_merge(['slug' => $node['slug']], $genderQuery)),
+            ];
+        }
+
+        return $crumbs;
+    }
+
+    /**
+     * Автоматические уточняющие плитки подкатегорий для верхней карусели.
+     */
+    public function buildSubcategories(array $tile, ?int $targetVersion = null, array $activeFilters = []): array
+    {
+        $v = $targetVersion ?? $this->catalogVersion();
+        $mode = (string) ($tile['mode'] ?? 'tile');
+        $slug = (string) ($tile['slug'] ?? '');
+        $locale = app()->getLocale();
+
+        if ($mode === 'category' || $mode === 'virtual') {
+            $genders = array_values(array_filter((array) ($activeFilters['genders'] ?? [])));
+            sort($genders);
+            $genderSuffix = $genders !== [] ? implode('_', $genders) : 'all';
+            $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}";
+
+            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders) {
+                $catMap = $this->loadCategoriesMap();
+                $candidateNodes = [];
+                $extraClauses = [];
+
+                if ($mode === 'category') {
+                    $catId = (int) ($tile['category_id'] ?? 0);
+                    $childIds = $catMap['children'][$catId] ?? [];
+                    foreach ($childIds as $cid) {
+                        if (isset($catMap['by_id'][$cid])) {
+                            $candidateNodes[] = $catMap['by_id'][$cid];
+                        }
+                    }
+                    if ($genders !== []) {
+                        $extraClauses[] = $this->meiliIn('gender', $genders);
+                    }
+                } elseif (($tile['virtual_type'] ?? '') === 'sales') {
+                    foreach ($catMap['roots'] as $rid) {
+                        if (isset($catMap['by_id'][$rid])) {
+                            $candidateNodes[] = $catMap['by_id'][$rid];
+                        }
+                    }
+                    $extraClauses[] = 'discount_percent > 0';
+                } elseif (($tile['virtual_type'] ?? '') === 'kids') {
+                    foreach (self::KIDS_SUB_SLUGS as $kSlug) {
+                        if (isset($catMap['by_slug'][$kSlug])) {
+                            $candidateNodes[] = $catMap['by_slug'][$kSlug];
+                        }
+                    }
+                    $extraClauses[] = 'gender = "kids"';
+                }
+
+                if ($candidateNodes === [] || !$this->isMeiliReady()) {
+                    return [];
+                }
+
+                try {
+                    $facetClauses = array_merge(['is_active = true', 'in_stock = true'], $extraClauses);
+                    if ($mode === 'category') {
+                        $facetClauses[] = 'category_slugs = ' . $this->meiliQuote($slug);
+                    }
+
+                    $facetRes = $this->meiliIndex()->search('', [
+                        'filter' => implode(' AND ', $facetClauses),
+                        'facets' => ['category_slugs'],
+                        'limit' => 0,
+                    ]);
+                    $slugCounts = $this->extractFacetDistribution($facetRes)['category_slugs'] ?? [];
+
+                    $menMap = [
+                        'sneakers' => 'mens-sports-shoes.webp',
+                        'boots' => 'mens-boots.webp',
+                        'jackets' => 'mens-jackets.webp',
+                        'jeans' => 'mens-jeans.webp',
+                    ];
+
+                    $result = [];
+                    foreach ($candidateNodes as $idx => $node) {
+                        $nSlug = (string) $node['slug'];
+                        $cnt = (int) ($slugCounts[$nSlug] ?? 0);
+                        if ($cnt <= 0) {
+                            continue;
+                        }
+
+                        $sampleImage = null;
+
+                        if ($genders === ['men'] && isset($menMap[$nSlug]) && is_file(public_path('images/categories/' . $menMap[$nSlug]))) {
+                            $sampleImage = '/images/categories/' . $menMap[$nSlug];
+                        }
+
+                        if ($sampleImage === null) {
+                            $imgFile = self::CATEGORY_IMAGES[$nSlug] ?? ($nSlug . '.webp');
+                            if (is_file(public_path('images/categories/' . $imgFile))) {
+                                $sampleImage = '/images/categories/' . $imgFile;
+                            }
+                        }
+
+                        if ($sampleImage === null) {
+                            $imgClauses = array_merge(
+                                ['is_active = true', 'in_stock = true', 'category_slugs = ' . $this->meiliQuote($nSlug)],
+                                $extraClauses
+                            );
+
+                            $imgRes = $this->meiliIndex()->search('', [
+                                'filter' => implode(' AND ', $imgClauses),
+                                'sort' => ['priority_score:desc'],
+                                'limit' => 4,
+                                'attributesToRetrieve' => ['id', 'image_url'],
+                            ]);
+                            $hits = is_object($imgRes) ? $imgRes->getHits() : ($imgRes['hits'] ?? []);
+                            foreach ($hits as $h) {
+                                if (!empty($h['image_url'])) {
+                                    $sampleImage = (string) $h['image_url'];
+                                    break;
+                                }
+                            }
+                        }
+
+                        $result[] = [
+                            'index' => $idx,
+                            'slug' => $nSlug,
+                            'name_en' => $node['name_en'],
+                            'name_ru' => $node['name_ru'],
+                            'name_ka' => $node['name_ka'],
+                            'name_el' => $node['name_el'],
+                            'count' => $cnt,
+                            'image' => $sampleImage,
+                        ];
+                    }
+
+                    return $result;
+                } catch (\Throwable) {
+                    return [];
+                }
+            });
+
+            $queryParams = [];
+            if (($tile['virtual_type'] ?? '') === 'sales') {
+                $queryParams['discount'] = 1;
+            } elseif (($tile['virtual_type'] ?? '') === 'kids') {
+                $queryParams['genders'] = ['kids'];
+            } elseif ($genders !== []) {
+                $queryParams['genders'] = $genders;
+            }
+
+            return array_map(fn (array $item) => [
+                'index' => $item['index'],
+                'slug' => $item['slug'],
+                'label' => $this->pickLocalizedLabel($item, $locale),
+                'count' => (int) $item['count'],
+                'image' => $item['image'],
+                'url' => route('feed-category.show', array_merge(['slug' => $item['slug']], $queryParams)),
+            ], $raw);
+        }
+
+        // Legacy fallback для старых плиток из config/home_categories.php
+        $subs = (array) ($tile['subcategories'] ?? []);
+        if ($subs === []) {
+            return [];
+        }
+
+        $cacheKey = "category.subs.v{$v}.{$slug}";
+        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($subs, $slug) {
+            $result = [];
+            if (!$this->isMeiliReady()) {
+                return $result;
+            }
+
+            try {
+                foreach ($subs as $idx => $sub) {
+                    $subKey = "{$slug}:{$idx}";
+                    $res = $this->meiliIndex()->search('', [
+                        'filter' => 'is_active = true AND in_stock = true AND sub_keys = ' . $this->meiliQuote($subKey),
+                        'sort' => ['priority_score:desc'],
+                        'limit' => 5,
+                        'attributesToRetrieve' => ['id', 'image_url'],
+                    ]);
+
+                    $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+                    if ($hits === []) {
+                        continue;
+                    }
+
+                    $sampleImage = null;
+                    foreach ($hits as $h) {
+                        if (!empty($h['image_url'])) {
+                            $sampleImage = (string) $h['image_url'];
+                            break;
+                        }
+                    }
+
+                    if (!$sampleImage) {
+                        continue;
+                    }
+
+                    $result[] = [
+                        'index' => $idx,
+                        'label' => (string) ($sub['label'] ?? ''),
+                        'count' => 1,
+                        'image' => $sampleImage,
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+
+            return $result;
+        });
+
+        return array_map(fn (array $item) => [
+            'index' => $item['index'],
+            'label' => __($item['label']),
+            'count' => $item['count'],
+            'image' => $item['image'],
+        ], $raw);
+    }
+
+    /**
+     * Атомарный прогрев новой версии кэша (дерево шторки, департаменты L1, подкатегории, фасеты и 1-я страница).
+     */
+    public function warmAll(): void
+    {
+        $nextVersion = $this->catalogVersion() + 1;
+        $originalLocale = app()->getLocale();
+
+        Cache::forget('catalog.categories_map.v1');
+
+        Cache::put(
+            "home.category_tiles.v{$nextVersion}.all",
+            $this->build(),
+            now()->addHours(self::CACHE_HOURS)
+        );
+
+        Cache::put(
+            "catalog.tree_by_gender.v{$nextVersion}",
+            $this->buildTreeByGenderRaw(),
+            now()->addHours(self::CACHE_HOURS)
+        );
+
+        $perPage = (int) config('feeds.search_limit', 24);
+        $defaultFilterHash = md5(json_encode([]));
+
+        $catMap = $this->loadCategoriesMap();
+        $warmSlugs = ['sales-offers', 'kids'];
+        foreach ($catMap['roots'] as $rid) {
+            if (isset($catMap['by_id'][$rid])) {
+                $warmSlugs[] = (string) $catMap['by_id'][$rid]['slug'];
+            }
+        }
+        foreach (['sneakers', 'sportswear', 'jackets', 'hoodies', 'bags', 'perfume', 'makeup', 'lego-building', 'gaming'] as $popularL2) {
+            if (isset($catMap['by_slug'][$popularL2])) {
+                $warmSlugs[] = $popularL2;
+            }
+        }
+
+        foreach (array_unique($warmSlugs) as $slug) {
+            $tile = $this->tile($slug);
+            if ($tile === null) {
+                continue;
+            }
+
+            $this->buildSubcategories($tile, $nextVersion);
+            $this->buildFacets($tile, [], $nextVersion);
+
+            $base = $this->productsQuery($tile);
+            $filtered = $this->applyUserFilters($base, []);
+
+            foreach (['en', 'ru', 'ka'] as $loc) {
+                app()->setLocale($loc);
+                $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$slug}:{$defaultFilterHash}", $nextVersion);
+            }
+        }
+
+        app()->setLocale($originalLocale);
+        Cache::forever('catalog:version', $nextVersion);
+    }
+
+    /**
+     * Строит верхние департаменты L1 + виртуальные хабы (kids, sales-offers) для быстрого доступа.
+     */
+    private function build(): array
+    {
+        $catMap = $this->loadCategoriesMap();
+        $slugCounts = [];
+        $kidsCount = 0;
+        $salesCount = 0;
+
+        if ($this->isMeiliReady()) {
+            try {
+                $res = $this->meiliIndex()->search('', [
+                    'filter' => 'is_active = true AND in_stock = true',
+                    'facets' => ['category_slugs', 'gender'],
+                    'limit' => 0,
+                ]);
+                $dist = $this->extractFacetDistribution($res);
+                $slugCounts = $dist['category_slugs'] ?? [];
+                $kidsCount = (int) ($dist['gender']['kids'] ?? 0);
+
+                $salesRes = $this->meiliIndex()->search('', [
+                    'filter' => 'is_active = true AND in_stock = true AND discount_percent > 0',
+                    'limit' => 0,
+                ]);
+                $salesCount = is_object($salesRes)
+                    ? (int) ($salesRes->getEstimatedTotalHits() ?? 0)
+                    : (int) ($salesRes['estimatedTotalHits'] ?? 0);
+            } catch (\Throwable) {
+            }
+        }
+
+        $tiles = [];
+
+        foreach ($catMap['roots'] as $rid) {
+            $node = $catMap['by_id'][$rid] ?? null;
+            if (!$node) {
+                continue;
+            }
+            $slug = (string) $node['slug'];
+            $count = (int) ($slugCounts[$slug] ?? 0);
+            if ($count === 0) {
+                continue;
+            }
+
+            $topBrands = $this->fetchTopBrandsForClause('category_slugs = ' . $this->meiliQuote($slug));
+            $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug . '.webp');
+
+            $tiles[] = [
+                'slug' => $slug,
+                'name_en' => $node['name_en'],
+                'name_ru' => $node['name_ru'],
+                'name_ka' => $node['name_ka'],
+                'name_el' => $node['name_el'],
+                'subtitle' => implode(', ', $topBrands),
+                'img' => $imgFile,
+                'image' => $this->resolveDepartmentImage($slug, $imgFile),
+                'count' => $count,
+            ];
+        }
+
+        if ($kidsCount > 0) {
+            $imgFile = self::CATEGORY_IMAGES['kids'];
+            $tiles[] = [
+                'slug' => 'kids',
+                'name_en' => 'Kids & Teens',
+                'name_ru' => 'Детские товары',
+                'name_ka' => 'საბავშვო',
+                'name_el' => 'Παιδικά',
+                'subtitle' => implode(', ', $this->fetchTopBrandsForClause('gender = "kids"')),
+                'img' => $imgFile,
+                'image' => $this->resolveDepartmentImage('clothing', $imgFile, 'gender = "kids"'),
+                'count' => $kidsCount,
+            ];
+        }
+
+        if ($salesCount > 0) {
+            $imgFile = self::CATEGORY_IMAGES['sales-offers'];
+            $tiles[] = [
+                'slug' => 'sales-offers',
+                'name_en' => 'Sales & Offers',
+                'name_ru' => 'Скидки и акции',
+                'name_ka' => 'ფასდაკლებები',
+                'name_el' => 'Προσφορές',
+                'subtitle' => '',
+                'img' => $imgFile,
+                'image' => is_file(public_path('images/categories/' . $imgFile)) ? '/images/categories/' . $imgFile : null,
+                'count' => $salesCount,
+            ];
+        }
+
+        return $tiles;
+    }
+
+    /**
+     * Строит сырое мультиязычное дерево L1 -> L2 для всех 4 вкладок пола за 4 фасетных запроса Meilisearch (~12 мс).
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function buildTreeByGenderRaw(): array
+    {
+        $catMap = $this->loadCategoriesMap();
+        $tabs = [
+            'all' => null,
+            'women' => 'gender = "women"',
+            'men' => 'gender = "men"',
+            'kids' => 'gender = "kids"',
+        ];
+
+        $result = [];
+
+        foreach ($tabs as $tab => $genderClause) {
+            $slugCounts = [];
+            if ($this->isMeiliReady()) {
+                try {
+                    $clauses = ['is_active = true', 'in_stock = true'];
+                    if ($genderClause !== null) {
+                        $clauses[] = $genderClause;
+                    }
+                    $res = $this->meiliIndex()->search('', [
+                        'filter' => implode(' AND ', $clauses),
+                        'facets' => ['category_slugs'],
+                        'limit' => 0,
+                    ]);
+                    $slugCounts = $this->extractFacetDistribution($res)['category_slugs'] ?? [];
+                } catch (\Throwable) {
+                }
+            }
+
+            $depts = [];
+            foreach ($catMap['roots'] as $rid) {
+                $root = $catMap['by_id'][$rid] ?? null;
+                if (!$root) {
+                    continue;
+                }
+                $rSlug = (string) $root['slug'];
+                $rCount = (int) ($slugCounts[$rSlug] ?? 0);
+                if ($rCount <= 0) {
+                    continue;
+                }
+
+                $children = [];
+                foreach ($catMap['children'][$rid] ?? [] as $cid) {
+                    $child = $catMap['by_id'][$cid] ?? null;
+                    if (!$child) {
+                        continue;
+                    }
+                    $cSlug = (string) $child['slug'];
+                    $cCount = (int) ($slugCounts[$cSlug] ?? 0);
+                    if ($cCount <= 0) {
+                        continue;
+                    }
+
+                    $children[] = [
+                        'slug' => $cSlug,
+                        'name_en' => $child['name_en'],
+                        'name_ru' => $child['name_ru'],
+                        'name_ka' => $child['name_ka'],
+                        'name_el' => $child['name_el'],
+                        'count' => $cCount,
+                    ];
+                }
+
+                $imgFile = self::CATEGORY_IMAGES[$rSlug] ?? ($rSlug . '.webp');
+
+                $depts[] = [
+                    'slug' => $rSlug,
+                    'name_en' => $root['name_en'],
+                    'name_ru' => $root['name_ru'],
+                    'name_ka' => $root['name_ka'],
+                    'name_el' => $root['name_el'],
+                    'img' => $imgFile,
+                    'image' => $this->resolveDepartmentImage($rSlug, $imgFile, $genderClause),
+                    'count' => $rCount,
+                    'children' => $children,
+                ];
+            }
+
+            $result[$tab] = $depts;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Возвращает локальную иконку из public/images/categories/, а если файла нет —
+     * подтягивает реальное фото топового товара из Meilisearch (с учётом пола).
+     */
+    private function resolveDepartmentImage(string $slug, string $imgFile, ?string $genderClause = null): ?string
+    {
+        if ($imgFile !== '' && is_file(public_path('images/categories/' . $imgFile))) {
+            return '/images/categories/' . $imgFile;
+        }
+
+        if ($this->isMeiliReady()) {
+            try {
+                $clauses = [
+                    'is_active = true',
+                    'in_stock = true',
+                    'category_slugs = ' . $this->meiliQuote($slug),
+                ];
+                if ($genderClause !== null) {
+                    $clauses[] = $genderClause;
+                }
+
+                $res = $this->meiliIndex()->search('', [
+                    'filter' => implode(' AND ', $clauses),
+                    'sort' => ['priority_score:desc'],
+                    'limit' => 5,
+                    'attributesToRetrieve' => ['id', 'image_url'],
+                ]);
+
+                $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+                foreach ($hits as $h) {
+                    if (!empty($h['image_url'])) {
+                        return (string) $h['image_url'];
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Загружает всю таблицу categories в компактную карту (строго чистые массивы).
+     *
+     * @return array{by_id:array<int,array<string,mixed>>, by_slug:array<string,array<string,mixed>>, roots:int[], children:array<int,int[]>, descendants:array<int,int[]>}
+     */
+    private function loadCategoriesMap(): array
+    {
+        return Cache::remember('catalog.categories_map.v1', now()->addHours(self::CACHE_HOURS), function () {
+            $rows = DB::table('categories')
+                ->where('is_active', 1)
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get(['id', 'parent_id', 'slug', 'name_en', 'name_ru', 'name_ka', 'name_el', 'sort_order']);
+
+            $byId = [];
+            $bySlug = [];
+            $roots = [];
+            $children = [];
+
+            foreach ($rows as $r) {
+                $item = [
+                    'id' => (int) $r->id,
+                    'parent_id' => $r->parent_id !== null ? (int) $r->parent_id : null,
+                    'slug' => (string) $r->slug,
+                    'name_en' => (string) $r->name_en,
+                    'name_ru' => (string) $r->name_ru,
+                    'name_ka' => (string) $r->name_ka,
+                    'name_el' => (string) $r->name_el,
+                    'sort_order' => (int) $r->sort_order,
+                ];
+                $byId[$item['id']] = $item;
+                $bySlug[$item['slug']] = $item;
+
+                if ($item['parent_id'] === null) {
+                    $roots[] = $item['id'];
+                } else {
+                    $children[$item['parent_id']][] = $item['id'];
+                }
+            }
+
+            $collectDescendants = function (int $id) use (&$collectDescendants, $children): array {
+                $ids = [$id];
+                foreach ($children[$id] ?? [] as $cid) {
+                    $ids = array_merge($ids, $collectDescendants($cid));
+                }
+
+                return $ids;
+            };
+
+            $descendants = [];
+            foreach (array_keys($byId) as $id) {
+                $descendants[$id] = $collectDescendants($id);
+            }
+
+            return [
+                'by_id' => $byId,
+                'by_slug' => $bySlug,
+                'roots' => $roots,
+                'children' => $children,
+                'descendants' => $descendants,
+            ];
+        });
+    }
+
+    /**
+     * @return string[]
+     */
+    private function fetchTopBrandsForClause(string $clause): array
+    {
+        if (!$this->isMeiliReady()) {
+            return [];
+        }
+
+        try {
+            $bRes = $this->meiliIndex()->search('', [
+                'filter' => 'is_active = true AND in_stock = true AND ' . $clause,
+                'facets' => ['brand'],
+                'limit' => 0,
+            ]);
+            $bDist = $this->extractFacetDistribution($bRes)['brand'] ?? [];
+            arsort($bDist);
+
+            return array_slice(
+                array_keys(array_filter($bDist, fn ($c, $k) => trim((string) $k) !== '' && $c > 0, ARRAY_FILTER_USE_BOTH)),
+                0,
+                3
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private function pickLocalizedLabel(array $item, string $locale): string
+    {
+        $key = match ($locale) {
+            'ru' => 'name_ru',
+            'ka' => 'name_ka',
+            'el' => 'name_el',
+            default => 'name_en',
+        };
+
+        if (!empty($item[$key])) {
+            return (string) $item[$key];
+        }
+        if (!empty($item['name_en'])) {
+            return (string) $item['name_en'];
+        }
+
+        return __((string) ($item['label'] ?? $item['slug'] ?? ''));
+    }
+}

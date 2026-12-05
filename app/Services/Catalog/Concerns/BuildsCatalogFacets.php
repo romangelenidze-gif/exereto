@@ -1,0 +1,492 @@
+<?php
+
+namespace App\Services\Catalog\Concerns;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\ScriptTransliterator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use Meilisearch\Client;
+
+trait BuildsCatalogFacets
+{
+    /**
+     * Считает адаптивные фасеты категории через Meilisearch с учётом специфики раздела.
+     */
+    public function buildFacets(array $tile, array $activeFilters = [], ?int $targetVersion = null): array
+    {
+        $v = $targetVersion ?? $this->catalogVersion();
+        $slug = (string) ($tile['slug'] ?? '');
+        $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
+        $cacheKey = "category.facets.v2.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+
+        return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
+            $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
+            $profile = $this->resolveCategoryFilterProfile($tile);
+
+            return $this->computeMeiliFacets(
+                searchQuery: '',
+                baseClauses: $baseClauses,
+                filters: $normalizedFilters,
+                profile: $profile
+            );
+        });
+    }
+
+    /**
+     * Фасетные фильтры для страницы поиска / бренда через Meilisearch.
+     */
+    public function buildFacetsForSearch(string $query, array $activeFilters = []): array
+    {
+        $q = trim($query);
+        $v = $this->catalogVersion();
+        $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
+        $cacheKey = "search.facets.v3.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+
+        return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
+            $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+
+            if ($q === '') {
+                return $this->computeMeiliFacets(
+                    searchQuery: '',
+                    baseClauses: ['is_active = true', 'in_stock = true'],
+                    filters: $normalizedFilters,
+                    profile: $profile
+                );
+            }
+
+            $matchedBrands = $this->resolveMatchingBrands($q);
+
+            if ($matchedBrands !== []) {
+                return $this->computeMeiliFacets(
+                    searchQuery: '',
+                    baseClauses: [
+                        'is_active = true',
+                        'in_stock = true',
+                        $this->meiliIn('brand', $matchedBrands),
+                    ],
+                    filters: $normalizedFilters,
+                    profile: $profile
+                );
+            }
+
+            $prepared = class_exists(ScriptTransliterator::class)
+                ? ScriptTransliterator::prepareForMeilisearch($q)
+                : $q;
+
+            return $this->computeMeiliFacets(
+                searchQuery: $prepared,
+                baseClauses: ['is_active = true', 'in_stock = true'],
+                filters: $normalizedFilters,
+                profile: $profile
+            );
+        });
+    }
+
+    /**
+     * Определяет набор релевантных фильтров исходя из особенностей категории (L1 / L2 / L3).
+     *
+     * @return array{show_size: bool, show_gender: bool, size_mode: string}
+     */
+    private function resolveCategoryFilterProfile(?array $tile): array
+    {
+        $default = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+        if (!$tile) {
+            return $default;
+        }
+
+        $mode = (string) ($tile['mode'] ?? '');
+        $slug = (string) ($tile['slug'] ?? '');
+
+        if ($mode === 'virtual') {
+            if (($tile['virtual_type'] ?? '') === 'kids') {
+                return ['show_size' => true, 'show_gender' => false, 'size_mode' => 'all'];
+            }
+
+            return $default;
+        }
+
+        if ($mode !== 'category') {
+            return $default;
+        }
+
+        $catMap = $this->loadCategoriesMap();
+        $chainSlugs = [];
+        $currId = (int) ($tile['category_id'] ?? 0);
+        $guard = 0;
+
+        while ($currId > 0 && isset($catMap['by_id'][$currId]) && $guard < 6) {
+            $node = $catMap['by_id'][$currId];
+            array_unshift($chainSlugs, (string) $node['slug']);
+            $currId = (int) ($node['parent_id'] ?? 0);
+            $guard++;
+        }
+
+        $rootSlug = $chainSlugs[0] ?? $slug;
+
+        if (in_array($rootSlug, ['tech', 'toys'], true)) {
+            return ['show_size' => false, 'show_gender' => false, 'size_mode' => 'none'];
+        }
+
+        if ($rootSlug === 'beauty') {
+            $isPerfume = false;
+            foreach ($chainSlugs as $s) {
+                if (str_contains($s, 'perfume') || str_contains($s, 'fragrance')) {
+                    $isPerfume = true;
+                    break;
+                }
+            }
+
+            return ['show_size' => false, 'show_gender' => $isPerfume, 'size_mode' => 'none'];
+        }
+
+        if ($rootSlug === 'baby-mom') {
+            return ['show_size' => true, 'show_gender' => false, 'size_mode' => 'all'];
+        }
+
+        if ($rootSlug === 'shoes') {
+            return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'shoes'];
+        }
+
+        if ($rootSlug === 'clothing') {
+            return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'clothing'];
+        }
+
+        if ($rootSlug === 'accessories') {
+            foreach ($chainSlugs as $s) {
+                if (str_contains($s, 'belt') || str_contains($s, 'hat') || str_contains($s, 'cap') || str_contains($s, 'glove')) {
+                    return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+                }
+                if (
+                    str_contains($s, 'bag')
+                    || str_contains($s, 'backpack')
+                    || str_contains($s, 'luggage')
+                    || str_contains($s, 'sunglass')
+                    || str_contains($s, 'eyewear')
+                    || str_contains($s, 'watch')
+                    || str_contains($s, 'jewel')
+                    || str_contains($s, 'tote')
+                    || str_contains($s, 'clutch')
+                    || str_contains($s, 'wallet')
+                ) {
+                    return ['show_size' => false, 'show_gender' => true, 'size_mode' => 'none'];
+                }
+            }
+        }
+
+        return $default;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function buildTileBaseClauses(array $tile, array $normalizedFilters = []): array
+    {
+        $clauses = ['is_active = true', 'in_stock = true'];
+        $mode = (string) ($tile['mode'] ?? 'tile');
+        $slug = (string) ($tile['slug'] ?? '');
+
+        if ($mode === 'category') {
+            if ($slug !== '') {
+                $clauses[] = 'category_slugs = ' . $this->meiliQuote($slug);
+            }
+        } elseif ($mode === 'virtual') {
+            if (($tile['virtual_type'] ?? '') === 'sales') {
+                $clauses[] = 'discount_percent > 0';
+            } elseif (($tile['virtual_type'] ?? '') === 'kids') {
+                $clauses[] = 'gender = "kids"';
+            }
+        } else {
+            if ($slug !== '') {
+                $clauses[] = 'tile_slugs = ' . $this->meiliQuote($slug);
+            }
+            if (isset($normalizedFilters['sub']) && isset($tile['subcategories'][$normalizedFilters['sub']])) {
+                $clauses[] = 'sub_keys = ' . $this->meiliQuote("{$slug}:" . (int) $normalizedFilters['sub']);
+            }
+        }
+
+        return $clauses;
+    }
+
+    /**
+     * @param  array{show_size: bool, show_gender: bool, size_mode: string}  $profile
+     */
+    private function computeMeiliFacets(string $searchQuery, array $baseClauses, array $filters, array $profile): array
+    {
+        if (!$this->isMeiliReady()) {
+            return ['brands' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+        }
+
+        try {
+            $hasFacetFilters = !empty($filters['brands'])
+                || !empty($filters['genders'])
+                || !empty($filters['color'])
+                || !empty($filters['size']);
+
+            $needGender = $profile['show_gender'] || !empty($filters['genders']);
+            $needSize = $profile['show_size'] || !empty($filters['size']);
+
+            if (!$hasFacetFilters) {
+                $facetsToRequest = ['brand', 'colour_main'];
+                if ($needGender) {
+                    $facetsToRequest[] = 'gender';
+                }
+                if ($needSize) {
+                    $facetsToRequest[] = 'sizes_list';
+                }
+
+                $clauses = array_merge($baseClauses, $this->buildUserFilterClauses($filters, null));
+                $res = $this->meiliIndex()->search($searchQuery, [
+                    'filter' => implode(' AND ', $clauses),
+                    'facets' => $facetsToRequest,
+                    'matchingStrategy' => 'all',
+                    'limit' => 0,
+                ]);
+
+                $dist = $this->extractFacetDistribution($res);
+
+                return $this->formatFacetDistribution(
+                    $dist['brand'] ?? [],
+                    $needGender ? ($dist['gender'] ?? []) : [],
+                    $dist['colour_main'] ?? [],
+                    $needSize ? ($dist['sizes_list'] ?? []) : [],
+                    $filters,
+                    $profile
+                );
+            }
+
+            $brandDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'brands', 'brand');
+            $genderDist = $needGender ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'genders', 'gender') : [];
+            $colorDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'color', 'colour_main');
+            $sizeDist = $needSize ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'size', 'sizes_list') : [];
+
+            return $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile);
+        } catch (\Throwable) {
+            return ['brands' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+        }
+    }
+
+    private function fetchSingleFacet(string $searchQuery, array $baseClauses, array $filters, string $exceptKey, string $meiliFacet): array
+    {
+        $clauses = array_merge($baseClauses, $this->buildUserFilterClauses($filters, $exceptKey));
+        $res = $this->meiliIndex()->search($searchQuery, [
+            'filter' => implode(' AND ', $clauses),
+            'facets' => [$meiliFacet],
+            'matchingStrategy' => 'all',
+            'limit' => 0,
+        ]);
+
+        $dist = $this->extractFacetDistribution($res);
+
+        return $dist[$meiliFacet] ?? [];
+    }
+
+    /**
+     * @param  array{show_size: bool, show_gender: bool, size_mode: string}  $profile
+     */
+    private function formatFacetDistribution(
+        array $brandDist,
+        array $genderDist,
+        array $colorDist,
+        array $sizeDist,
+        array $filters = [],
+        array $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all']
+    ): array {
+        // Выбранные бренды всегда поднимаем наверх списка, чтобы чекбоксы сразу были видны и снимались
+        $selectedBrands = array_values(array_filter((array) ($filters['brands'] ?? [])));
+        $selectedSet = array_fill_keys($selectedBrands, true);
+
+        arsort($brandDist);
+        $brands = [];
+        $addedBrands = [];
+
+        foreach ($selectedBrands as $sb) {
+            $brands[] = ['name' => (string) $sb, 'count' => (int) ($brandDist[$sb] ?? 0)];
+            $addedBrands[$sb] = true;
+        }
+        foreach ($brandDist as $name => $cnt) {
+            $nameStr = trim((string) $name);
+            if ($nameStr === '' || $cnt <= 0 || isset($addedBrands[$nameStr])) {
+                continue;
+            }
+            $brands[] = ['name' => $nameStr, 'count' => (int) $cnt];
+            $addedBrands[$nameStr] = true;
+            if (count($brands) >= 30) {
+                break;
+            }
+        }
+
+        arsort($genderDist);
+        $genders = [];
+        foreach ($genderDist as $code => $cnt) {
+            if (trim((string) $code) !== '' && $cnt > 0) {
+                $genders[] = ['code' => (string) $code, 'count' => (int) $cnt];
+            }
+        }
+
+        arsort($colorDist);
+        $colors = [];
+        foreach (array_slice($colorDist, 0, 15, true) as $col => $cnt) {
+            if (trim((string) $col) !== '' && $cnt > 0) {
+                $colors[(string) $col] = (int) $cnt;
+            }
+        }
+
+        $sizes = $profile['show_size'] || !empty($filters['size'])
+            ? $this->filterAndSortSizes($sizeDist, (string) ($profile['size_mode'] ?? 'all'), $filters['size'] ?? null)
+            : [];
+
+        return [
+            'brands' => $brands,
+            'genders' => $genders,
+            'sizes' => $sizes,
+            'colors' => $colors,
+        ];
+    }
+
+    /**
+     * Убирает мусорные размеры (NO SIZE, ONE SIZE и т.п.), фильтрует под тип категории и сортирует по возрастанию.
+     *
+     * @param  array<string, int>  $sizeDist
+     * @return string[]
+     */
+    private function filterAndSortSizes(array $sizeDist, string $mode, ?string $activeSize = null): array
+    {
+        arsort($sizeDist);
+        $picked = [];
+        $activeTrim = $activeSize !== null ? trim($activeSize) : '';
+
+        foreach ($sizeDist as $raw => $cnt) {
+            $sz = trim((string) $raw);
+            if ($sz === '' || $cnt <= 0) {
+                continue;
+            }
+            if ($sz !== $activeTrim && ($this->isJunkSize($sz) || !$this->sizeMatchesMode($sz, $mode))) {
+                continue;
+            }
+
+            $picked[$sz] = true;
+            if (count($picked) >= 24) {
+                break;
+            }
+        }
+
+        if ($activeTrim !== '' && !isset($picked[$activeTrim])) {
+            $picked[$activeTrim] = true;
+        }
+
+        $list = array_keys($picked);
+
+        usort($list, function (string $a, string $b): int {
+            $ka = $this->sizeSortKey($a);
+            $kb = $this->sizeSortKey($b);
+
+            if ($ka[0] !== $kb[0]) {
+                return $ka[0] <=> $kb[0];
+            }
+            if ($ka[1] !== $kb[1]) {
+                return $ka[1] <=> $kb[1];
+            }
+
+            return strnatcasecmp($a, $b);
+        });
+
+        return $list;
+    }
+
+    private function isJunkSize(string $size): bool
+    {
+        if (mb_strlen($size) > 12) {
+            return true;
+        }
+
+        $low = mb_strtolower(trim($size));
+        if (isset(self::JUNK_SIZES[$low])) {
+            return true;
+        }
+
+        foreach (['no ', 'no_', 'no-', 'one ', 'one_', 'one-'] as $prefix) {
+            if (str_starts_with($low, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function sizeMatchesMode(string $size, string $mode): bool
+    {
+        if ($mode === 'none') {
+            return false;
+        }
+
+        $clean = trim($size);
+
+        if ($mode === 'shoes') {
+            if (preg_match('/^(\d{2})(?:[.,]5|\s+[123]\/[234])?(?:\s*(?:EU|UK|US))?$/i', $clean, $m)) {
+                $num = (int) $m[1];
+
+                return $num >= 15 && $num <= 52;
+            }
+            if (preg_match('/^(\d{2})\s*[-–\/]\s*(\d{2})$/', $clean, $m)) {
+                $a = (int) $m[1];
+                $b = (int) $m[2];
+
+                return $a >= 15 && $b <= 52 && $b > $a && ($b - $a) <= 4;
+            }
+
+            return false;
+        }
+
+        if ($mode === 'clothing') {
+            // Отсекаем обувные дробные размеры вроде "40 2/3", "42 1/3", "38.5"
+            if (preg_match('/^\d{2}\s+[123]\/[234]$/', $clean)) {
+                return false;
+            }
+            if (preg_match('/^(\d{2})[.,]5$/', $clean, $m) && (int) $m[1] >= 16 && (int) $m[1] <= 50) {
+                return false;
+            }
+
+            return true;
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array{0: int, 1: float}
+     */
+    private function sizeSortKey(string $size): array
+    {
+        $low = mb_strtolower(trim($size));
+
+        // 1. Буквенные размеры (XXXS .. 5XL)
+        if (isset(self::LETTER_SIZE_ORDER[$low])) {
+            return [1, (float) self::LETTER_SIZE_ORDER[$low]];
+        }
+
+        // 2. Числовые размеры (36, 36.5, 40 2/3, 42)
+        if (preg_match('/^(\d{1,3})(?:[.,](\d+)|\s+([123])\/([234]))?$/', $low, $m)) {
+            $base = (float) $m[1];
+            if (!empty($m[2])) {
+                $base += (float) ('0.' . $m[2]);
+            } elseif (!empty($m[3]) && !empty($m[4])) {
+                $base += ((float) $m[3]) / ((float) $m[4]);
+            }
+
+            return [2, $base];
+        }
+
+        // 3. Джинсовые W_L / W/L (28_30, 30_32, 32/32)
+        if (preg_match('/^(\d{2})[\/_](\d{2})$/', $low, $m)) {
+            return [3, (float) $m[1] * 100.0 + (float) $m[2]];
+        }
+
+        // 4. Остальные (детские 2Y, 92-98, бра 75B и т.д.)
+        return [4, 0.0];
+    }
+}
