@@ -19,7 +19,7 @@
 <button type="button"
         @click="localeSheetOpen = true"
         aria-label="{{ __('Язык и валюта') }}"
-        class="inline-flex items-center gap-1 h-11 px-2.5 rounded-full bg-white border border-black/[0.06] shadow-[0_4px_16px_rgba(0,0,0,0.05)] text-[12px] font-bold tracking-tight text-[#1d1d1f] active:scale-95 transition-transform shrink-0 cursor-pointer">
+        class="inline-flex items-center gap-1 h-8 px-2 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] text-[12px] font-semibold tracking-tight text-[#1d1d1f] transition-colors shrink-0 cursor-pointer">
     <span class="uppercase">{{ $currentLocale }}</span>
     <span class="text-[#86868b]" aria-hidden="true">&middot;</span>
     <span class="text-[#0066cc]">{{ $currentSymbol }}</span>

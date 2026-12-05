@@ -8,7 +8,7 @@
             hidden: false,
             scrolled: false,
             lastY: 0,
-onScroll() {
+            onScroll() {
                 if (window.innerWidth >= 1024) {
                     this.hidden = false;
                     this.scrolled = false;
@@ -22,8 +22,7 @@ onScroll() {
                     && document.activeElement.tagName === 'INPUT'
                     && this.$el.contains(document.activeElement);
 
-                // ← ЗАМЕНИТЕ СТАРУЮ СТРОКУ НА ЭТУ:
-                if (y <= 80 || categoriesDrawerOpen || searchOpen || localeSheetOpen || inputFocused) {
+                if (y <= 96 || categoriesDrawerOpen || searchOpen || localeSheetOpen || inputFocused) {
                     this.hidden = false;
                     this.lastY = y;
                     return;
@@ -45,110 +44,125 @@ onScroll() {
 
     <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 w-full">
 
-        <!-- МОБИЛЬНАЯ ШАПКА (< lg) -->
-     <div class="relative flex lg:hidden items-center gap-2 sm:gap-3 pt-4 pb-2.5">
-         <a href="{{ route('home') }}" class="text-[24px] sm:text-[28px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
-             exereto
-         </a>
+        <!-- МОБИЛЬНАЯ ШАПКА (< lg): 2 строки -->
+        <div class="flex lg:hidden flex-col gap-2.5 pt-3.5 pb-2.5">
+            <!-- Строка 1: логотип слева, чистые пункты меню без плашек справа -->
+            <div class="flex items-center justify-between gap-2">
+                <a href="{{ route('home') }}" class="text-[24px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
+                    exereto
+                </a>
 
-         <div data-search-trigger="mobile"
-              class="flex-1 min-w-0 rounded-full bg-white shadow-[0_4px_20px_rgba(0,0,0,0.06)] border border-black/[0.06]">
-             <div class="flex items-center gap-1.5 pl-3.5 pr-1 h-11">
-                 <button type="button"
-                         @click="$dispatch('open-search', { rect: $el.closest('[data-search-trigger]').getBoundingClientRect() })"
-                         aria-label="{{ __('Поиск') }}"
-                         class="flex-1 min-w-0 flex items-center gap-2 h-full text-left cursor-pointer focus:outline-none">
-                     <svg class="w-4 h-4 sm:w-5 sm:h-5 text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                         <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                     </svg>
-                     @if(filled(request('q')))
-                         <span class="home-header-search-text home-header-search-text--filled truncate">{{ request('q') }}</span>
-                     @else
-                         <span class="home-header-search-text truncate">{{ __('Найти товар или бренд') }}</span>
-                     @endif
-                 </button>
+                <div class="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+                    <a href="{{ route('favorites.index') }}"
+                       x-data
+                       aria-label="{{ __('Избранное') }}"
+                       class="relative w-8 h-8 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
+                        <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                        </svg>
+                        <span x-show="$store.fav && $store.fav.count > 0"
+                              x-cloak
+                              x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
+                              class="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center leading-none"></span>
+                    </a>
 
-                 <button type="button"
-                         @click.stop="$dispatch('open-categories')"
-                         aria-label="{{ __('Категории') }}"
-                         class="p-2 rounded-full text-[#1d1d1f] hover:bg-[#f5f5f7] transition-colors shrink-0 cursor-pointer">
-                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                         <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                     </svg>
-                 </button>
-             </div>
-         </div>
+                    <a href="{{ route('help') }}"
+                       class="px-2 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0 {{ request()->routeIs(['help', '*.help']) ? 'text-[#0066cc]' : '' }}">
+                        {{ __('Помощь') }}
+                    </a>
 
-         <a href="{{ route('favorites.index') }}"
-            x-data
-            aria-label="{{ __('Избранное') }}"
-            class="relative w-9 h-9 rounded-full bg-white border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.05)] flex items-center justify-center text-[#1d1d1f] shrink-0">
-             <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
-             </svg>
-             <span x-show="$store.fav && $store.fav.count > 0"
-                   x-cloak
-                   x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
-                   class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
-         </a>
+                    @auth
+                        <div class="relative shrink-0" x-data="{ mobAccOpen: false }" @click.outside="mobAccOpen = false">
+                            <button type="button"
+                                    @click="mobAccOpen = !mobAccOpen"
+                                    :aria-expanded="mobAccOpen.toString()"
+                                    aria-label="{{ __('Аккаунт') }}"
+                                    class="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors cursor-pointer">
+                                <span class="w-6 h-6 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold">
+                                    {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
+                                </span>
+                                <span class="hidden sm:inline max-w-[76px] truncate text-[13px] font-medium text-[#1d1d1f]">
+                                    {{ explode(' ', trim((string) auth()->user()->name))[0] }}
+                                </span>
+                            </button>
+                            <div x-show="mobAccOpen"
+                                 x-cloak
+                                 x-transition:enter="transition ease-out duration-150"
+                                 x-transition:enter-start="opacity-0 scale-95"
+                                 x-transition:enter-end="opacity-100 scale-100"
+                                 x-transition:leave="transition ease-in duration-100"
+                                 x-transition:leave-start="opacity-100 scale-100"
+                                 x-transition:leave-end="opacity-0 scale-95"
+                                 class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 z-50">
+                                <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
+                                    <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
+                                    <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
+                                </div>
+                                <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    {{ __('Избранное') }}
+                                </a>
+                                <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    {{ __('Настройки профиля') }}
+                                </a>
+                                @if($showDormant)
+                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                        {{ __('Личный кабинет') }}
+                                    </a>
+                                @endif
+                                <div class="my-1 border-t border-black/[0.06]"></div>
+                                <form method="POST" action="{{ route('logout') }}">
+                                    @csrf
+                                    <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
+                                        {{ __('Выйти') }}
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    @else
+                        <a href="{{ route('login', ['next' => route('favorites.index')]) }}"
+                           class="px-2 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0">
+                            {{ __('Войти') }}
+                        </a>
+                    @endauth
 
-         @auth
-             <div class="relative shrink-0" x-data="{ mobAccOpen: false }" @click.outside="mobAccOpen = false">
-                 <button type="button"
-                         @click="mobAccOpen = !mobAccOpen"
-                         :aria-expanded="mobAccOpen.toString()"
-                         aria-label="{{ __('Аккаунт') }}"
-                         class="w-9 h-9 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-xs font-bold cursor-pointer">
-                     {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
-                 </button>
-                 <div x-show="mobAccOpen"
-                      x-cloak
-                      x-transition:enter="transition ease-out duration-150"
-                      x-transition:enter-start="opacity-0 scale-95"
-                      x-transition:enter-end="opacity-100 scale-100"
-                      x-transition:leave="transition ease-in duration-100"
-                      x-transition:leave-start="opacity-100 scale-100"
-                      x-transition:leave-end="opacity-0 scale-95"
-                      class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 z-50">
-                     <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
-                         <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
-                         <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
-                     </div>
-                     <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                         {{ __('Избранное') }}
-                     </a>
-                     <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                         {{ __('Настройки профиля') }}
-                     </a>
-                     @if($showDormant)
-                         <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                             {{ __('Личный кабинет') }}
-                         </a>
-                     @endif
-                     <div class="my-1 border-t border-black/[0.06]"></div>
-                     <form method="POST" action="{{ route('logout') }}">
-                         @csrf
-                         <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
-                             {{ __('Выйти') }}
-                         </button>
-                     </form>
-                 </div>
-             </div>
-         @else
-             <a href="{{ route('login', ['next' => route('favorites.index')]) }}"
-                aria-label="{{ __('Войти') }}"
-                class="w-9 h-9 rounded-full bg-white border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.05)] flex items-center justify-center text-[#1d1d1f] shrink-0">
-                 <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                     <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
-                 </svg>
-             </a>
-         @endauth
+                    <x-mobile-locale-currency />
+                </div>
+            </div>
 
-         <x-mobile-locale-currency />
-     </div>
+            <!-- Строка 2: отдельная полноширинная строка поиска + кнопка категорий -->
+            <div data-search-trigger="mobile"
+                 class="w-full rounded-full bg-white shadow-[0_2px_14px_rgba(0,0,0,0.05)] border border-black/[0.06]">
+                <div class="flex items-center gap-1.5 pl-4 pr-1.5 h-11">
+                    <button type="button"
+                            @click="$dispatch('open-search', { rect: $el.closest('[data-search-trigger]').getBoundingClientRect() })"
+                            aria-label="{{ __('Поиск') }}"
+                            class="flex-1 min-w-0 flex items-center gap-2 h-full text-left cursor-pointer focus:outline-none">
+                        <svg class="w-4 h-4 text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                        @if(filled(request('q')))
+                            <span class="home-header-search-text home-header-search-text--filled truncate">{{ request('q') }}</span>
+                        @else
+                            <span class="home-header-search-text truncate">{{ __('Что вы ищете?') }}</span>
+                        @endif
+                    </button>
+
+                    <span class="h-5 w-px bg-black/[0.08] shrink-0"></span>
+
+                    <button type="button"
+                            @click.stop="$dispatch('open-categories')"
+                            aria-label="{{ __('Категории') }}"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors shrink-0 cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                        <span>{{ __('Категории') }}</span>
+                    </button>
+                </div>
+            </div>
+        </div>
 
         <!-- ДЕСКТОПНАЯ ШАПКА (>= lg) -->
-
         <div class="hidden lg:flex items-center {{ $showDormant ? 'justify-between' : 'justify-center' }} gap-6 h-20">
             <div class="flex items-center gap-6 {{ $showDormant ? 'flex-1 min-w-0 max-w-3xl' : 'w-full max-w-[720px] min-w-0' }}">
                 <a href="{{ route('home') }}" class="text-[28px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0 hover:opacity-85 transition-opacity">
@@ -187,8 +201,23 @@ onScroll() {
                 </div>
             </div>
 
-            <div class="flex items-center gap-5 shrink-0">
-                <nav class="flex items-center space-x-1 shrink-0">
+            <!-- Единый порядок: Избранное → Помощь → Аккаунт/Войти → Валюта и Язык (без белых плашек) -->
+            <div class="flex items-center gap-1.5 shrink-0">
+                <a href="{{ route('favorites.index') }}"
+                   x-data
+                   aria-label="{{ __('Избранное') }}"
+                   title="{{ __('Избранное') }}"
+                   class="relative w-9 h-9 rounded-full bg-transparent hover:bg-black/[0.05] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
+                    <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                    </svg>
+                    <span x-show="$store.fav && $store.fav.count > 0"
+                          x-cloak
+                          x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
+                          class="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
+                </a>
+
+                <nav class="flex items-center gap-0.5 shrink-0">
                     @if($showDormant)
                         <a href="{{ route('how-it-works') }}" class="apple-nav-link {{ request()->routeIs(['how-it-works', '*.how-it-works']) ? 'active' : '' }}">
                             {{ __('Как это работает') }}
@@ -205,68 +234,52 @@ onScroll() {
                     </a>
                 </nav>
 
-                <div class="flex items-center gap-3 shrink-0">
-                    <a href="{{ route('favorites.index') }}"
-                       x-data
-                       aria-label="{{ __('Избранное') }}"
-                       title="{{ __('Избранное') }}"
-                       class="relative w-9 h-9 rounded-full bg-white border border-black/[0.06] hover:border-black/20 shadow-[0_2px_8px_rgba(0,0,0,0.04)] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
-                        <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
-                        </svg>
-                        <span x-show="$store.fav && $store.fav.count > 0"
-                              x-cloak
-                              x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
-                              class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
-                    </a>
-
-                    @auth
-                        <div class="relative" x-data="{ accOpen: false }" @click.outside="accOpen = false">
-                            <button type="button"
-                                    @click="accOpen = !accOpen"
-                                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-black/[0.07] hover:border-black/20 text-[13px] font-medium text-[#1d1d1f] transition-colors cursor-pointer">
-                                <span class="w-5 h-5 rounded-full bg-[#1d1d1f] text-white text-[11px] font-bold flex items-center justify-center">
-                                    {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
-                                </span>
-                                <span class="max-w-[96px] truncate">{{ explode(' ', trim((string) auth()->user()->name))[0] }}</span>
-                            </button>
-                            <div x-show="accOpen"
-                                 x-cloak
-                                 class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-50">
-                                <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
-                                    <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
-                                    <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
-                                </div>
-                                <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                    {{ __('Избранное') }}
-                                </a>
-                                <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                    {{ __('Настройки профиля') }}
-                                </a>
-                                @if($showDormant)
-                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                        {{ __('Личный кабинет') }}
-                                    </a>
-                                @endif
-                                <div class="my-1 border-t border-black/[0.06]"></div>
-                                <form method="POST" action="{{ route('logout') }}">
-                                    @csrf
-                                    <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
-                                        {{ __('Выйти') }}
-                                    </button>
-                                </form>
+                @auth
+                    <div class="relative shrink-0" x-data="{ accOpen: false }" @click.outside="accOpen = false">
+                        <button type="button"
+                                @click="accOpen = !accOpen"
+                                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-transparent hover:bg-black/[0.05] text-[13px] font-medium text-[#1d1d1f] transition-colors cursor-pointer">
+                            <span class="w-5 h-5 rounded-full bg-[#1d1d1f] text-white text-[11px] font-bold flex items-center justify-center">
+                                {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
+                            </span>
+                            <span class="max-w-[96px] truncate">{{ explode(' ', trim((string) auth()->user()->name))[0] }}</span>
+                        </button>
+                        <div x-show="accOpen"
+                             x-cloak
+                             class="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 z-50">
+                            <div class="px-3 py-2 border-b border-black/[0.06] mb-1">
+                                <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
+                                <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
                             </div>
+                            <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                {{ __('Избранное') }}
+                            </a>
+                            <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                {{ __('Настройки профиля') }}
+                            </a>
+                            @if($showDormant)
+                                <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    {{ __('Личный кабинет') }}
+                                </a>
+                            @endif
+                            <div class="my-1 border-t border-black/[0.06]"></div>
+                            <form method="POST" action="{{ route('logout') }}">
+                                @csrf
+                                <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
+                                    {{ __('Выйти') }}
+                                </button>
+                            </form>
                         </div>
-                    @else
-                        <a href="{{ route('login', ['next' => route('favorites.index')]) }}" class="apple-nav-link">
-                            {{ __('Войти') }}
-                        </a>
-                    @endauth
+                    </div>
+                @else
+                    <a href="{{ route('login', ['next' => route('favorites.index')]) }}" class="apple-nav-link">
+                        {{ __('Войти') }}
+                    </a>
+                @endauth
 
-                     <div class="flex items-center gap-1 shrink-0">
-                        <x-currency-switcher theme="light" />
-                        <x-language-switcher theme="light" />
-                 </div>
+                <div class="flex items-center gap-1 shrink-0 ml-1">
+                    <x-currency-switcher theme="light" />
+                    <x-language-switcher theme="light" />
                 </div>
             </div>
         </div>
