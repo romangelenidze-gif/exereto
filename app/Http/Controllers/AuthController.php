@@ -78,6 +78,8 @@ class AuthController extends Controller
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:50'],
             'password' => ['required', 'string', Password::defaults()],
+            'accept_privacy' => ['accepted'],
+            'price_alerts_opt_in' => ['nullable', 'boolean'],
         ]);
 
         // Разделяем имя пользователя на имя и фамилию для модели Customer
@@ -104,7 +106,14 @@ class AuthController extends Controller
             'status' => 'active',
         ]);
 
-        // 3. Генерируем событие регистрации (отправляет письмо верификации через Brevo)
+        // 3. Фиксируем явный opt-in по каналам уведомлений (GDPR)
+        if (\Illuminate\Support\Facades\Schema::hasTable('user_alert_preferences')) {
+            $pref = \App\Models\UserAlertPreference::forUser($user);
+            $pref->email_enabled = $request->boolean('price_alerts_opt_in');
+            $pref->save();
+        }
+
+        // 4. Генерируем событие регистрации (отправляет письмо верификации через Brevo)
         event(new Registered($user));
 
         // (Опционально) Если вы создали Mailable для приветственного письма, можно отправить его здесь:
@@ -112,6 +121,8 @@ class AuthController extends Controller
 
         Auth::login($user);
 
-        return redirect()->intended(route('dashboard'))->with('success', 'Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.');
+        $fallbackUrl = config('services.exereto.show_dormant', false) ? route('dashboard') : route('favorites.index');
+
+        return redirect()->intended($fallbackUrl)->with('success', __('Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.'));
     }
 }

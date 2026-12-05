@@ -71,7 +71,10 @@ class ProfileController extends Controller
     }
 
     /**
-     * Удаление аккаунта пользователя и всех его данных (ст. 17 GDPR).
+     * Удаление аккаунта пользователя и всех персональных данных (ст. 17 GDPR).
+     * Учитывает FK restrict на users.customer_id: сначала удаляется User
+     * (каскадно чистятся user_favorites, user_alert_preferences, user_push_subscriptions),
+     * затем удаляется Customer (или анонимизируется при наличии финансовых записей).
      */
     public function destroy(Request $request): RedirectResponse
     {
@@ -80,9 +83,39 @@ class ProfileController extends Controller
         ]);
 
         $user = $request->user();
+        $customer = $user->customer;
+
         Auth::logout();
 
-        $user->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $customer): void {
+            $user->delete();
+
+            if ($customer) {
+                $hasProtectedRecords = false;
+                foreach (['orders', 'payments', 'shipments', 'incoming_packages'] as $table) {
+                    if (\Illuminate\Support\Facades\Schema::hasTable($table)
+                        && \Illuminate\Support\Facades\DB::table($table)->where('customer_id', $customer->id)->exists()) {
+                        $hasProtectedRecords = true;
+                        break;
+                    }
+                }
+
+                if ($hasProtectedRecords) {
+                    $customer->update([
+                        'first_name' => 'Deleted',
+                        'last_name' => 'User',
+                        'email' => 'deleted-' . $customer->id . '@anonymized.local',
+                        'phone' => '',
+                        'camex_personal_number' => null,
+                        'city' => null,
+                        'address' => null,
+                        'status' => 'inactive',
+                    ]);
+                } else {
+                    $customer->delete();
+                }
+            }
+        });
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

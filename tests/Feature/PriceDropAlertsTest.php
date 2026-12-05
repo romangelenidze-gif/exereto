@@ -157,4 +157,45 @@ class PriceDropAlertsTest extends TestCase
         $pref->refresh();
         $this->assertFalse($pref->email_enabled);
     }
+
+    public function test_gdpr_registration_opt_in_privacy_pages_and_customer_erasure(): void
+    {
+        \Illuminate\Support\Facades\Event::fake([\Illuminate\Auth\Events\Registered::class]);
+
+        // 1. Privacy policy updated across all 3 locales (mentions Brevo + erasure)
+        $this->get('/privacy')->assertOk()->assertSee('Brevo');
+        $this->get('/ru/privacy')->assertOk()->assertSee('Brevo');
+        $this->get('/ka/privacy')->assertOk()->assertSee('brevo');
+
+        // 2. Registration requires accept_privacy checkbox
+        $this->post(route('register'), [
+            'name' => 'No Consent',
+            'email' => 'noconsent@example.com',
+            'password' => 'SecretPass123!',
+        ])->assertSessionHasErrors('accept_privacy');
+
+        // 3. Registration with unchecked price_alerts_opt_in creates email_enabled = false
+        $this->post(route('register'), [
+            'name' => 'Opt Out User',
+            'email' => 'optout@example.com',
+            'password' => 'SecretPass123!',
+            'accept_privacy' => '1',
+        ])->assertRedirect();
+
+        $user = User::where('email', 'optout@example.com')->firstOrFail();
+        $customerId = $user->customer_id;
+        $this->assertNotNull($customerId);
+
+        $pref = UserAlertPreference::where('user_id', $user->id)->firstOrFail();
+        $this->assertFalse($pref->email_enabled);
+
+        // 4. GDPR Art. 17 erasure deletes BOTH User and Customer (plus preferences)
+        $this->actingAs($user)
+            ->delete(route('profile.destroy'), ['password' => 'SecretPass123!'])
+            ->assertRedirect(route('home'));
+
+        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+        $this->assertDatabaseMissing('customers', ['id' => $customerId]);
+        $this->assertDatabaseMissing('user_alert_preferences', ['user_id' => $user->id]);
+    }
 }

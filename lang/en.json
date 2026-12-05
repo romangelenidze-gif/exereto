@@ -785,5 +785,12 @@
     "Вы отписались от email-уведомлений": "You have unsubscribed from email alerts",
     "Ссылка недействительна": "Invalid unsubscribe link",
     "Вы всегда можете управлять каналами уведомлений на странице «Избранное».": "You can manage your notification channels anytime on your Favorites page.",
-    "Перейти в избранное": "Go to Favorites"
+    "Перейти в избранное": "Go to Favorites",
+    "Сохраняйте избранное на всех устройствах и следите за снижением цен": "Sync your favorites across devices and track price drops",
+    "Я принимаю условия": "I accept the",
+    "Получать уведомления о снижении цены по email (только при реальной скидке на отслеживаемые товары; отписка в 1 клик)": "Receive price drop alerts by email (only when tracked items actually drop in price; 1-click unsubscribe)",
+    "Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.": "Welcome! Your account has been created. Please verify your email address.",
+    "Удаление аккаунта": "Delete account",
+    "Аккаунт, профиль клиента, избранное и настройки уведомлений будут удалены без возможности восстановления.": "Your account, customer profile, favorites, and alert settings will be permanently deleted.",
+    "Подтвердить удаление": "Confirm deletion"
 }
