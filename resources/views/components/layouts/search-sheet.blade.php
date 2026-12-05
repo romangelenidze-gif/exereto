@@ -391,7 +391,7 @@
 
                             <div class="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
                                 <template x-for="item in recentItems" :key="item.feed + ':' + item.sku">
-                                    <a :href="item.url"
+                                    <a :href="(item.feed && item.sku) ? '{{ in_array(app()->getLocale(), ['ru', 'ka'], true) ? '/' . app()->getLocale() : '' }}/product/' + encodeURIComponent(item.feed) + '/' + encodeURIComponent(item.sku) : item.url"
                                        @click="loading = true"
                                        class="w-[144px] shrink-0 bg-white rounded-2xl border border-black/[0.06] p-2.5 flex flex-col gap-2 hover:border-[#0071e3]/35 transition-colors">
                                         <div class="relative w-full aspect-square rounded-xl bg-[#f5f5f7] p-2 flex items-center justify-center overflow-hidden">

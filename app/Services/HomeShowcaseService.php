@@ -242,8 +242,15 @@ class HomeShowcaseService
                 $catalogUrl = route($searchRoute);
                 $trendingUrl = route($searchRoute, ['mode' => 'trending']);
                 $compareUrl = route($searchRoute, ['compare' => 1]);
+                $categoryRoute = match ($locale) {
+                    'ru' => Route::has('ru.feed-category.show') ? 'ru.feed-category.show' : 'feed-category.show',
+                    'ka' => Route::has('ka.feed-category.show') ? 'ka.feed-category.show' : 'feed-category.show',
+                    default => 'feed-category.show',
+                };
                 $salesTile = collect($tiles)->firstWhere('slug', 'sales-offers');
-                $salesUrl = (string) (data_get($salesTile, 'url') ?: $catalogUrl);
+                $salesUrl = $salesTile
+                    ? route($categoryRoute, ['slug' => 'sales-offers'])
+                    : $catalogUrl;
 
                 $meta = [
                     'trending' => [

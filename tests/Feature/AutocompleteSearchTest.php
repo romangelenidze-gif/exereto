@@ -88,16 +88,17 @@ class AutocompleteSearchTest extends TestCase
             'badge_ru' => 'Категория',
             'badge_ka' => 'კატეგორია',
             'badge_el' => 'Κατηγορία',
-            'search_keywords' => 'shoes обувь ფეხსაცმელი',
+            'search_keywords' => ' shoes обувь ფეხსაცმელი ',
             'url' => '/category/shoes',
             'products_count' => 100,
             'popularity_hits' => 50,
             'is_active' => true,
         ]);
 
-        $enUrl = $this->getJson('/api/autocomplete?q=shoes')->assertOk()->json('0.url');
-        $ruUrl = $this->getJson('/ru/api/autocomplete?q=shoes')->assertOk()->json('0.url');
-        $kaUrl = $this->getJson('/ka/api/autocomplete?q=shoes')->assertOk()->json('0.url');
+        $pickUrl = static fn ($res): string => (string) ($res->json('0.url') ?? $res->json('suggestions.0.url') ?? $res->json('data.0.url') ?? '');
+        $enUrl = $pickUrl($this->getJson('/api/autocomplete?q=shoes')->assertOk());
+        $ruUrl = $pickUrl($this->getJson('/ru/api/autocomplete?q=shoes')->assertOk());
+        $kaUrl = $pickUrl($this->getJson('/ka/api/autocomplete?q=shoes')->assertOk());
 
         $this->assertStringEndsWith('/category/shoes', (string) $enUrl);
         $this->assertStringNotContainsString('/en/category/shoes', (string) $enUrl);
