@@ -111,7 +111,9 @@ class FeedProductController extends Controller
             now()->addHours(4),
             fn () => $localizer->localizeCardTitles($rawRelated,$locale)
         ))->map(function (array $card) {
-            if (!empty($card['feed']) && !empty($card['sku'])) {$card['url'] = route('feed-product.show', ['feed' => $card['feed'], 'sku' =>$card['sku']]);
+            if (!empty($card['feed']) && !empty($card['sku'])) {$localizedUrl = route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']]);
+                $card['detail_url'] = $localizedUrl;
+                $card['url'] = $localizedUrl;
             }
 
             return $card;

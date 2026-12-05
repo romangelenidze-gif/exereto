@@ -153,4 +153,47 @@ class CatalogSmokeTest extends TestCase
         $this->artisan('autocomplete:sync-hits')
             ->assertExitCode(0);
     }
+
+    public function test_pdp_related_products_preserve_locale_when_raw_cache_warmed_in_english(): void
+    {
+        $base = [
+            'feed' => 'adidas',
+            'brand' => 'Adidas',
+            'category_top' => 'Shoes',
+            'gender' => 'men',
+            'price' => 100.00,
+            'currency' => 'EUR',
+            'in_stock' => true,
+            'is_active' => true,
+            'cascade_hidden' => false,
+            'priority_score' => 100,
+            'search_text' => 'adidas shoes',
+        ];
+
+        $main = \App\Models\FeedProduct::create(array_merge($base, [
+            'sku' => 'LOC-MAIN-1',
+            'model_code' => 'M-MAIN-1',
+            'name' => 'Adidas Main Shoe',
+        ]));
+
+        $related = \App\Models\FeedProduct::create(array_merge($base, [
+            'sku' => 'LOC-REL-2',
+            'model_code' => 'M-REL-2',
+            'name' => 'Adidas Related Shoe',
+        ]));
+
+        // Warm shared product:related_raw:v4:* cache via EN first
+        $this->get("/product/{$main->feed}/{$main->sku}")
+            ->assertOk()
+            ->assertSee("/product/{$related->feed}/{$related->sku}");
+
+        // RU and KA must render localized URLs, never reset to EN
+        $this->get("/ru/product/{$main->feed}/{$main->sku}")
+            ->assertOk()
+            ->assertSee("/ru/product/{$related->feed}/{$related->sku}");
+
+        $this->get("/ka/product/{$main->feed}/{$main->sku}")
+            ->assertOk()
+            ->assertSee("/ka/product/{$related->feed}/{$related->sku}");
+    }
 }
