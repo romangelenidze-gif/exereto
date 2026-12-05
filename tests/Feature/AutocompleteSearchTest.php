@@ -74,4 +74,34 @@ class AutocompleteSearchTest extends TestCase
             'hits' => 15,
         ]);
     }
+
+    public function test_autocomplete_urls_preserve_active_locale(): void
+    {
+        \App\Models\AutocompleteEntry::create([
+            'entry_key' => 'cat:shoes-locale-test',
+            'type' => 'category',
+            'title_en' => 'Shoes',
+            'title_ru' => 'Обувь',
+            'title_ka' => 'ფეხსაცმელი',
+            'title_el' => 'Παπούτσια',
+            'badge_en' => 'Category',
+            'badge_ru' => 'Категория',
+            'badge_ka' => 'კატეგორია',
+            'badge_el' => 'Κατηγορία',
+            'search_keywords' => 'shoes обувь ფეხსაცმელი',
+            'url' => '/category/shoes',
+            'products_count' => 100,
+            'popularity_hits' => 50,
+            'is_active' => true,
+        ]);
+
+        $enUrl = $this->getJson('/api/autocomplete?q=shoes')->assertOk()->json('0.url');
+        $ruUrl = $this->getJson('/ru/api/autocomplete?q=shoes')->assertOk()->json('0.url');
+        $kaUrl = $this->getJson('/ka/api/autocomplete?q=shoes')->assertOk()->json('0.url');
+
+        $this->assertStringEndsWith('/category/shoes', (string) $enUrl);
+        $this->assertStringNotContainsString('/en/category/shoes', (string) $enUrl);
+        $this->assertStringEndsWith('/ru/category/shoes', (string) $ruUrl);
+        $this->assertStringEndsWith('/ka/category/shoes', (string) $kaUrl);
+    }
 }

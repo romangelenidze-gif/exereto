@@ -102,8 +102,8 @@ class ProductAutocompleteService
                 : $label;
 
             $url = $entry->type === 'facet'
-                ? route('product-search', ['q' => $value])
-                : url($entry->url);
+                ? $this->localizeEntryUrl(route('product-search', ['q' => $value], false), $locale)
+                : $this->localizeEntryUrl((string) $entry->url, $locale);
 
             $out[] = [
                 'label' => $label,
@@ -185,7 +185,7 @@ class ProductAutocompleteService
                     'label' => $label,
                     'value' => $label,
                     'badge' => (string) ($product->brand ?: 'Model'),
-                    'url' => route('feed-product.show', ['feed' => $product->feed, 'sku' => $product->sku]),
+                    'url' => $this->localizeEntryUrl(route('feed-product.show', ['feed' => $product->feed, 'sku' => $product->sku], false), $locale),
                     'image' => $product->image_url,
                     'price' => '€' . number_format((float) $product->price, 2, '.', ' '),
                 ];
@@ -193,5 +193,37 @@ class ProductAutocompleteService
         } catch (\Throwable $e) {
             Log::warning('Meilisearch autocomplete fallback failed: ' . $e->getMessage(), ['query' => $typed]);
         }
+    }
+
+    private function localizeEntryUrl(string $rawUrl, string $locale): string
+    {
+        $rawUrl = trim($rawUrl);
+        if ($rawUrl === '') {
+            return url(in_array($locale, ['ru', 'ka'], true) ? '/' . $locale : '/');
+        }
+
+        if (preg_match('#^https?://#i', $rawUrl)) {
+            $parsed = parse_url($rawUrl);
+            $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+            if (!empty($parsed['host']) && !empty($appHost) && strcasecmp($parsed['host'], $appHost) !== 0) {
+                return $rawUrl;
+            }
+            $path = (string) ($parsed['path'] ?? '/');
+            $query = isset($parsed['query']) ? '?' . $parsed['query'] : '';
+            $rel = $path . $query;
+        } else {
+            $rel = '/' . ltrim($rawUrl, '/');
+        }
+
+        $rel = (string) preg_replace('#^/(?:en|ru|ka)(?=/|\?|$)#i', '', $rel);
+        if ($rel === '' || $rel[0] !== '/') {
+            $rel = '/' . ltrim($rel, '/');
+        }
+
+        if (in_array($locale, ['ru', 'ka'], true)) {
+            return url('/' . $locale . ($rel === '/' ? '' : $rel));
+        }
+
+        return url($rel);
     }
 }
