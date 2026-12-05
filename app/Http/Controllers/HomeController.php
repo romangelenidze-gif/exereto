@@ -306,4 +306,11 @@ class HomeController extends Controller
 
         return $balanced;
     }
+
+    public function brandsIndex(\App\Services\HomeShowcaseService $showcase): \Illuminate\Http\JsonResponse
+    {
+        return response()
+            ->json($showcase->getAllBrandsIndex())
+            ->header('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+    }
 }
