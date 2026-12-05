@@ -792,5 +792,18 @@
     "Добро пожаловать! Аккаунт успешно создан. Пожалуйста, подтвердите вашу почту.": "Welcome! Your account has been created. Please verify your email address.",
     "Удаление аккаунта": "Delete account",
     "Аккаунт, профиль клиента, избранное и настройки уведомлений будут удалены без возможности восстановления.": "Your account, customer profile, favorites, and alert settings will be permanently deleted.",
-    "Подтвердить удаление": "Confirm deletion"
+    "Подтвердить удаление": "Confirm deletion",
+    "Управляйте личными данными, паролем и каналами уведомлений.": "Manage your personal details, password, and alert channels.",
+    "Вернуться в избранное": "Back to favorites",
+    "Личные данные": "Personal details",
+    "Email подтверждён": "Email verified",
+    "Email не подтверждён": "Email not verified",
+    "Необязательно": "Optional",
+    "Безопасность и пароль": "Security & password",
+    "Текущий пароль": "Current password",
+    "Повторите новый пароль": "Confirm new password",
+    "Обновить пароль": "Update password",
+    "Профиль успешно обновлён.": "Profile updated successfully.",
+    "Пароль успешно обновлён.": "Password updated successfully.",
+    "Опасная зона": "Danger zone"
 }

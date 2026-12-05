@@ -117,13 +117,12 @@ onScroll() {
                      <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                          {{ __('Избранное') }}
                      </a>
+                     <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                         {{ __('Настройки профиля') }}
+                     </a>
                      @if($showDormant)
                          <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                              {{ __('Личный кабинет') }}
-                         </a>
-                     @elseif(auth()->user()->hasVerifiedEmail())
-                         <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                             {{ __('Профиль') }}
                          </a>
                      @endif
                      <div class="my-1 border-t border-black/[0.06]"></div>
@@ -241,13 +240,12 @@ onScroll() {
                                 <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                     {{ __('Избранное') }}
                                 </a>
+                                <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    {{ __('Настройки профиля') }}
+                                </a>
                                 @if($showDormant)
                                     <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                         {{ __('Личный кабинет') }}
-                                    </a>
-                                @elseif(auth()->user()->hasVerifiedEmail())
-                                    <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                        {{ __('Профиль') }}
                                     </a>
                                 @endif
                                 <div class="my-1 border-t border-black/[0.06]"></div>

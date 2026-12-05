@@ -198,4 +198,48 @@ class PriceDropAlertsTest extends TestCase
         $this->assertDatabaseMissing('customers', ['id' => $customerId]);
         $this->assertDatabaseMissing('user_alert_preferences', ['user_id' => $user->id]);
     }
+
+    public function test_profile_settings_update_and_password_change(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Old Name',
+            'password' => \Illuminate\Support\Facades\Hash::make('OldPass123!'),
+            'email_verified_at' => null,
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('profile.show'))
+            ->assertOk()
+            ->assertSee('Old Name');
+
+        $this->actingAs($user)
+            ->post(route('profile.update'), [
+                'name' => 'Roman Gelenidze',
+                'phone' => '+995 555 00 11 22',
+            ])
+            ->assertRedirect();
+
+        $user->refresh();
+        $this->assertSame('Roman Gelenidze', $user->name);
+        $this->assertNotNull($user->customer_id);
+        $this->assertSame('+995 555 00 11 22', $user->customer->phone);
+
+        $this->actingAs($user)
+            ->put(route('profile.password'), [
+                'current_password' => 'WrongPass!',
+                'new_password' => 'NewSecret123!',
+                'new_password_confirmation' => 'NewSecret123!',
+            ])
+            ->assertSessionHasErrors('current_password');
+
+        $this->actingAs($user)
+            ->put(route('profile.password'), [
+                'current_password' => 'OldPass123!',
+                'new_password' => 'NewSecret123!',
+                'new_password_confirmation' => 'NewSecret123!',
+            ])
+            ->assertRedirect();
+
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewSecret123!', $user->fresh()->password));
+    }
 }
