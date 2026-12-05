@@ -104,6 +104,9 @@ Route::middleware('auth')->group(function () {
     Route::delete('/api/alerts/push/subscribe', [PriceAlertChannelController::class, 'unsubscribePush'])
         ->middleware('throttle:30,1')
         ->name('api.alerts.push.unsubscribe');
+    Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
+    Route::post('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     Route::post('/logout', function () {
@@ -123,8 +126,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
     Route::post('/orders/{order}/quotes/{quote}/accept', [OrderController::class, 'acceptQuote'])->name('orders.quotes.accept');
     Route::post('/orders/{order}/quotes/{quote}/reject', [OrderController::class, 'rejectQuote'])->name('orders.quotes.reject');
-    Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
-    Route::post('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::post('/orders/{order}/payments', [PaymentController::class, 'store'])->name('orders.payments.store');
     Route::get('/packages', [PackageController::class, 'index'])->name('packages.index');
     Route::get('/shipments', [ShipmentController::class, 'index'])->name('shipments.index');
