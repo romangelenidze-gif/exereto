@@ -2,10 +2,13 @@
 
 namespace App\View\Composers;
 
+use App\Models\ShowcaseProduct;
 use App\Models\UserAlertPreference;
 use App\Models\UserFavorite;
 use App\Models\UserPushSubscription;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
@@ -79,5 +82,51 @@ class PublicUiComposer
             'alertVapidPublicKey' => trim((string) config('services.webpush.public_key', '')),
             'alertTgConfigured' => trim((string) config('services.telegram.bot_username', '')) !== '',
         ]);
+    }
+
+    public function composeSearchSheet(View $view): void
+    {
+        $quickQueries = Cache::remember(
+            'search.quick_queries.v1',
+            now()->addMinutes(30),
+            static function (): array {
+                try {
+                    $rows = DB::table('learned_autocomplete')
+                        ->orderByDesc('hits')
+                        ->limit(8)
+                        ->pluck('query')
+                        ->filter(static fn ($q): bool => is_string($q) && trim($q) !== '')
+                        ->values()
+                        ->all();
+
+                    if ($rows !== []) {
+                        return $rows;
+                    }
+                } catch (\Throwable) {
+                }
+
+                return ['adidas', 'New Balance', 'Guess', 'Ray-Ban', 'Samsonite', 'LEGO'];
+            }
+        );
+
+        $view->with('quickQueries', $quickQueries);
+    }
+
+    public function composeShowcaseSlider(View $view): void
+    {
+        $existing = $view->getData()['products'] ?? null;
+        if ($existing !== null) {
+            return;
+        }
+
+        try {
+            $products = ShowcaseProduct::where('is_published', true)
+                ->orderBy('sort_order')
+                ->get();
+        } catch (\Throwable) {
+            $products = collect();
+        }
+
+        $view->with('products', $products);
     }
 }

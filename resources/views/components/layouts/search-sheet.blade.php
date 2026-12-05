@@ -1,26 +1,5 @@
 @php
-    $quickQueries = \Illuminate\Support\Facades\Cache::remember(
-        'search.quick_queries.v1',
-        now()->addMinutes(30),
-        function (): array {
-            try {
-                $rows = \Illuminate\Support\Facades\DB::table('learned_autocomplete')
-                    ->orderByDesc('hits')
-                    ->limit(8)
-                    ->pluck('query')
-                    ->filter(fn ($q) => is_string($q) && trim($q) !== '')
-                    ->values()
-                    ->all();
-
-                if ($rows !== []) {
-                    return $rows;
-                }
-            } catch (\Throwable) {
-            }
-
-            return ['adidas', 'New Balance', 'Guess', 'Ray-Ban', 'Samsonite', 'LEGO'];
-        }
-    );
+    $quickQueries = $quickQueries ?? ['adidas', 'New Balance', 'Guess', 'Ray-Ban', 'Samsonite', 'LEGO'];
 @endphp
 
 <template x-teleport="body">

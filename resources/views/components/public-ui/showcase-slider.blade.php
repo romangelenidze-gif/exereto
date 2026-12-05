@@ -3,7 +3,7 @@
 ])
 
 @php
-    $products = $products ?? \App\Models\ShowcaseProduct::where('is_published', true)->orderBy('sort_order')->get();
+    $products = $products ?? collect();
 @endphp
 
 @if($products->isNotEmpty())

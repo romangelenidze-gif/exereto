@@ -19,5 +19,15 @@ class ViewServiceProvider extends ServiceProvider
             'components.public-ui.alert-channels-card',
             [PublicUiComposer::class, 'composeAlertChannelsCard']
         );
+
+        View::composer(
+            'components.layouts.search-sheet',
+            [PublicUiComposer::class, 'composeSearchSheet']
+        );
+
+        View::composer(
+            'components.public-ui.showcase-slider',
+            [PublicUiComposer::class, 'composeShowcaseSlider']
+        );
     }
 }
