@@ -302,7 +302,5 @@
             </div>
         </template>
     </div>
-
-    <x-public-ui.delete-account-card variant="compact" />
 </div>
 </x-layouts.public>

@@ -52,7 +52,7 @@ export function registerFavoritesStore(Alpine) {
         ? (cfg.initialFavorites || [])
         : guestItems.map((x) => x && x.k).filter(Boolean);
 
-    const hasPendingSync = Boolean(cfg.isAuth && (readGuestItems().length > 0 || readPendingAlert()));
+    const hasPendingSync = Boolean(cfg.isAuth && cfg.syncUrl && (readGuestItems().length > 0 || readPendingAlert()));
 
     Alpine.store('fav', {
         isAuth: Boolean(cfg.isAuth),
@@ -80,7 +80,11 @@ export function registerFavoritesStore(Alpine) {
         },
 
         async init() {
-            if (!this.isAuth || !cfg.syncUrl) return;
+            if (!this.isAuth || !cfg.syncUrl) {
+                this.syncing = false;
+                window.dispatchEvent(new CustomEvent('favorites-sync-done'));
+                return;
+            }
             const stored = readGuestItems();
             const pending = readPendingAlert();
             if (stored.length === 0 && !pending) {

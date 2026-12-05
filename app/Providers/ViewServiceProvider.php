@@ -12,22 +12,22 @@ class ViewServiceProvider extends ServiceProvider
     {
         View::composer(
             'components.public-ui.favorites-store',
-            [PublicUiComposer::class, 'composeFavoritesStore']
+            PublicUiComposer::class . '@composeFavoritesStore'
         );
 
         View::composer(
             'components.public-ui.alert-channels-card',
-            [PublicUiComposer::class, 'composeAlertChannelsCard']
+            PublicUiComposer::class . '@composeAlertChannelsCard'
         );
 
         View::composer(
             'components.layouts.search-sheet',
-            [PublicUiComposer::class, 'composeSearchSheet']
+            PublicUiComposer::class . '@composeSearchSheet'
         );
 
         View::composer(
             'components.public-ui.showcase-slider',
-            [PublicUiComposer::class, 'composeShowcaseSlider']
+            PublicUiComposer::class . '@composeShowcaseSlider'
         );
     }
 }
