@@ -11,21 +11,7 @@
     $currency = app(\App\Services\CurrencyService::class);
     $isGel = $currency->isGel();
     $symbol = $isGel ? '₾' : '€';
-    $multiplier = 1.0;
-
-    if ($isGel) {
-        if (method_exists($currency, 'getRate')) {
-            $multiplier = (float) $currency->getRate();
-        } elseif (method_exists($currency, 'rate')) {
-            $multiplier = (float) $currency->rate();
-        } else {
-            $raw = preg_replace('/[^\d.,]/', '', $currency->format(100.0));
-            $val = (float) str_replace(',', '.', (string) $raw);
-            if ($val > 10) {
-                $multiplier = $val / 100.0;
-            }
-        }
-    }
+    $multiplier = $isGel ? (float) $currency->eurToGelRate() : 1.0;
 
     $todayStr = now()->toDateString();
     $points = [];
@@ -43,180 +29,46 @@
 
     $currEur = round((float) $currentPrice, 2);
     if ($currEur > 0) {
-        if ($points === []) {
+        if ($points === [] || $points[count($points) - 1]['date'] !== $todayStr) {
             $points[] = [
                 'date' => $todayStr,
                 'eur' => $currEur,
                 'val' => round($currEur * $multiplier, 2),
             ];
-        } else {
-            $last = $points[count($points) - 1];
-            if ($last['date'] !== $todayStr) {
-                $points[] = [
-                    'date' => $todayStr,
-                    'eur' => $currEur,
-                    'val' => round($currEur * $multiplier, 2),
-                ];
-            }
         }
     }
 
     $currentFormatted = $currency->format($currEur);
-    $locale = app()->getLocale();
-    $jsLocale = match ($locale) {
+    $jsLocale = match (app()->getLocale()) {
         'ka' => 'ka-GE',
         'ru' => 'ru-RU',
         default => 'en-GB',
     };
+
+    $modalCfg = [
+        'points' => $points,
+        'symbol' => $symbol,
+        'jsLocale' => $jsLocale,
+        'pk' => (string) $priceKey,
+        'feed' => (string) $feed,
+        'sku' => (string) $sku,
+        'currEur' => $currEur,
+        'periodTabs' => [
+            ['id' => '1m', 'label' => __('1 мес')],
+            ['id' => '3m', 'label' => __('3 мес')],
+            ['id' => '6m', 'label' => __('6 мес')],
+            ['id' => 'all', 'label' => __('Всё')],
+        ],
+        'labels' => [
+            'alertOn' => __('Уведомление о цене включено'),
+            'alertOff' => __('Включить уведомление о снижении цены'),
+        ],
+    ];
 @endphp
 
-<div x-data="{
-        open: false,
-        period: 'all',
-        hoveredIdx: null,
-        points: @js($points),
-        symbol: @js($symbol),
-        jsLocale: @js($jsLocale),
-        pk: @js((string) $priceKey),
-        feed: @js((string) $feed),
-        sku: @js((string) $sku),
-        currEur: @js($currEur),
-        W: 640,
-        H: 230,
-        padL: 58,
-        padR: 18,
-        padT: 22,
-        padB: 32,
-
-        get filtered() {
-            if (!this.points.length) return [];
-            if (this.period === 'all') return this.points;
-            const days = this.period === '1m' ? 30 : (this.period === '3m' ? 90 : 180);
-            const cutoff = new Date();
-            cutoff.setDate(cutoff.getDate() - days);
-            const cutStr = cutoff.toISOString().slice(0, 10);
-            const sub = this.points.filter((p) => p.date >= cutStr);
-            if (sub.length >= 2) return sub;
-            return this.points.slice(-Math.min(this.points.length, 2));
-        },
-
-        get hasChart() {
-            return this.filtered.length >= 2;
-        },
-
-        get minVal() {
-            if (!this.filtered.length) return 0;
-            return Math.min(...this.filtered.map((p) => p.val));
-        },
-
-        get maxVal() {
-            if (!this.filtered.length) return 0;
-            return Math.max(...this.filtered.map((p) => p.val));
-        },
-
-        get bounds() {
-            const mn = this.minVal;
-            const mx = this.maxVal;
-            const span = mx - mn;
-            const pad = span > 0 ? span * 0.22 : Math.max(2, mn * 0.12);
-            const yMin = Math.max(0, Math.floor((mn - pad) * 10) / 10);
-            const yMax = Math.ceil((mx + pad) * 10) / 10;
-            return { yMin, yMax: yMax <= yMin ? yMin + 10 : yMax };
-        },
-
-        get coords() {
-            const list = this.filtered;
-            const n = list.length;
-            if (n < 2) return [];
-            const { yMin, yMax } = this.bounds;
-            const plotW = this.W - this.padL - this.padR;
-            const plotH = this.H - this.padT - this.padB;
-
-            const times = list.map((p) => new Date(p.date + 'T00:00:00Z').getTime());
-            const tMin = times[0];
-            const tMax = times[n - 1];
-            const tSpan = Math.max(1, tMax - tMin);
-
-            return list.map((p, idx) => {
-                const ratioX = tMax > tMin ? (times[idx] - tMin) / tSpan : idx / (n - 1);
-                const ratioY = (p.val - yMin) / (yMax - yMin);
-                return {
-                    ...p,
-                    x: +(this.padL + ratioX * plotW).toFixed(1),
-                    y: +(this.padT + (1 - ratioY) * plotH).toFixed(1),
-                };
-            });
-        },
-
-        get linePath() {
-            const pts = this.coords;
-            if (pts.length < 2) return '';
-            return pts.map((p, i) => (i === 0 ? 'M' : 'L') + p.x + ' ' + p.y).join(' ');
-        },
-
-        get areaPath() {
-            const pts = this.coords;
-            if (pts.length < 2) return '';
-            const baseY = this.H - this.padB;
-            return this.linePath + ' L' + pts[pts.length - 1].x + ' ' + baseY + ' L' + pts[0].x + ' ' + baseY + ' Z';
-        },
-
-        get yTicks() {
-            const { yMin, yMax } = this.bounds;
-            const plotH = this.H - this.padT - this.padB;
-            const steps = 4;
-            const out = [];
-            for (let i = 0; i <= steps; i++) {
-                const ratio = i / steps;
-                const val = yMin + (yMax - yMin) * (1 - ratio);
-                out.push({
-                    y: +(this.padT + ratio * plotH).toFixed(1),
-                    label: this.fmt(val, true),
-                });
-            }
-            return out;
-        },
-
-        get xTicks() {
-            const pts = this.coords;
-            if (pts.length < 2) return [];
-            const maxLabels = 5;
-            if (pts.length <= maxLabels) {
-                return pts.map((p) => ({ x: p.x, label: this.fmtDate(p.date) }));
-            }
-            const out = [];
-            for (let i = 0; i < maxLabels; i++) {
-                const idx = Math.round((i / (maxLabels - 1)) * (pts.length - 1));
-                out.push({ x: pts[idx].x, label: this.fmtDate(pts[idx].date) });
-            }
-            return out;
-        },
-
-        get activePoint() {
-            const pts = this.coords;
-            if (!pts.length) return null;
-            if (this.hoveredIdx !== null && pts[this.hoveredIdx]) return pts[this.hoveredIdx];
-            return pts[pts.length - 1];
-        },
-
-        fmt(val, compact = false) {
-            const num = Number(val || 0);
-            const str = compact ? Math.round(num).toString() : num.toFixed(2);
-            return this.symbol === '€' ? (str + ' €') : (str + ' ₾');
-        },
-
-        fmtDate(dateStr) {
-            try {
-                const d = new Date(dateStr + 'T00:00:00');
-                return d.toLocaleDateString(this.jsLocale, { day: 'numeric', month: 'short' });
-            } catch (e) {
-                return dateStr;
-            }
-        }
-     }"
+<div x-data="priceHistoryModal(@js($modalCfg))"
      @keydown.escape.window="open = false">
 
-    {{-- Пилюля "История цены" под названием товара (как у Skroutz) --}}
     <button type="button"
             @click="open = true"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.06] text-[12.5px] font-semibold text-[#1d1d1f] transition-colors cursor-pointer">
@@ -228,7 +80,6 @@
         <span>{{ __('История цены') }}</span>
     </button>
 
-    {{-- Модальное окно графика --}}
     <template x-teleport="body">
         <div x-show="open"
              x-cloak
@@ -244,9 +95,7 @@
 
                 <div class="flex items-start justify-between gap-4">
                     <div class="min-w-0">
-                        <h3 class="text-lg sm:text-xl font-bold text-[#1d1d1f] tracking-tight">
-                            {{ __('История цены') }}
-                        </h3>
+                        <h3 class="text-lg sm:text-xl font-bold text-[#1d1d1f] tracking-tight">{{ __('История цены') }}</h3>
                         <p class="mt-0.5 text-xs sm:text-sm text-[#6e6e73] truncate">{{ $title }}</p>
                     </div>
                     <button type="button"
@@ -259,7 +108,6 @@
                     </button>
                 </div>
 
-                {{-- Сводка: текущая / мин / макс --}}
                 <div class="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
                     <div class="rounded-2xl bg-[#f5f5f7] px-3 py-2.5">
                         <div class="text-[11px] font-medium text-[#6e6e73]">{{ __('Текущая цена') }}</div>
@@ -275,7 +123,6 @@
                     </div>
                 </div>
 
-                {{-- График (если >= 2 точек) --}}
                 <template x-if="hasChart">
                     <div class="mt-5">
                         <div class="relative w-full">
@@ -322,12 +169,7 @@
 
                         <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
                             <div class="inline-flex items-center gap-1.5">
-                                <template x-for="tab in [
-                                    { id: '1m', label: @js(__('1 мес')) },
-                                    { id: '3m', label: @js(__('3 мес')) },
-                                    { id: '6m', label: @js(__('6 мес')) },
-                                    { id: 'all', label: @js(__('Всё')) }
-                                ]" :key="tab.id">
+                                <template x-for="tab in periodTabs" :key="tab.id">
                                     <button type="button"
                                             @click="period = tab.id; hoveredIdx = null"
                                             :class="period === tab.id
@@ -347,7 +189,6 @@
                     </div>
                 </template>
 
-                {{-- Состояние до первого изменения цены (1 точка) --}}
                 <template x-if="!hasChart">
                     <div class="mt-5 rounded-2xl bg-[#f5f5f7] p-5 text-center space-y-2">
                         <div class="text-xs font-semibold text-[#6e6e73]">
@@ -360,8 +201,7 @@
                     </div>
                 </template>
 
-                {{-- Кнопка подписки на падение цены прямо из модалки --}}
-                <div class="mt-5 pt-4 border-t border-black/[0.06] flex items-center justify-between gap-3">
+                <div class="mt-5 pt-4 border-t border-black/[0.06]">
                     <button type="button"
                             @click="open = false; $store.fav && $store.fav.toggleAlert(pk, feed, sku, currEur)"
                             :class="($store.fav && $store.fav.hasAlert(pk))
@@ -371,7 +211,7 @@
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
                         </svg>
-                        <span x-text="($store.fav && $store.fav.hasAlert(pk)) ? @js(__('Уведомление о цене включено')) : @js(__('Включить уведомление о снижении цены'))"></span>
+                        <span x-text="($store.fav && $store.fav.hasAlert(pk)) ? labels.alertOn : labels.alertOff"></span>
                     </button>
                 </div>
             </div>
