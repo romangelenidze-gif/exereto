@@ -167,6 +167,8 @@ class CatalogSmokeTest extends TestCase
             'is_active' => true,
             'cascade_hidden' => false,
             'priority_score' => 100,
+            'deep_link' => 'https://example.com/adidas-shoe',
+            'merchant_url' => 'https://example.com/adidas-shoe',
             'search_text' => 'adidas shoes',
         ];
 
