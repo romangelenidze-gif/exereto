@@ -303,36 +303,6 @@
         </template>
     </div>
 
-    {{-- GDPR: Удаление аккаунта (деликатно внизу страницы) --}}
-    @auth
-        <div class="mt-12 pt-6 border-t border-black/[0.07]">
-            <button type="button"
-                    @click="deleteOpen = !deleteOpen"
-                    class="text-xs font-medium text-[#6e6e73] hover:text-rose-600 transition-colors cursor-pointer">
-                {{ __('Удалить аккаунт') }}
-            </button>
-            <div x-show="deleteOpen" x-cloak class="mt-3 max-w-md rounded-2xl bg-white border border-rose-200 p-4 space-y-3">
-                <p class="text-xs text-[#515154]">
-                    {{ __('Аккаунт, избранное и настройки уведомлений будут удалены без возможности восстановления.') }}
-                </p>
-                <form method="POST" action="{{ route('profile.destroy') }}" class="flex flex-col sm:flex-row gap-2">
-                    @csrf
-                    @method('DELETE')
-                    <input type="password"
-                           name="password"
-                           required
-                           placeholder="{{ __('Пароль для подтверждения') }}"
-                           class="flex-1 rounded-xl border border-black/15 px-3 py-2 text-sm focus:border-rose-500 focus:outline-none">
-                    <button type="submit"
-                            class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0">
-                        {{ __('Удалить аккаунт') }}
-                    </button>
-                </form>
-                @error('password')
-                    <p class="text-xs text-rose-600">{{ $message }}</p>
-                @enderror
-            </div>
-        </div>
-    @endauth
+    <x-public-ui.delete-account-card variant="compact" />
 </div>
 </x-layouts.public>

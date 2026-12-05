@@ -83,7 +83,7 @@
                     <div style="margin-top: 8px; line-height: 1.3;">
                         <span style="font-size: 16px; font-weight: 700; color: #1d1d1f;">€{{ number_format((float) $item['new_price'], 2, '.', '') }}</span>
                         <span style="margin-left: 6px; font-size: 12px; color: #86868b; text-decoration: line-through;">€{{ number_format((float) $item['old_price'], 2, '.', '') }}</span>
-                        <span style="margin-left: 6px; display: inline-block; padding: 2px 7px; border-radius: 999px; background-color: #10b981; color: #ffffff; font-size: 11px; font-weight: 700;">-{{ $item['drop_percent'] }}%</span>
+                        <span style="margin-left: 6px; display: inline-block; padding: 2px 7px; border-radius: 999px; background-color: #dc2626; color: #ffffff; font-size: 11px; font-weight: 700;">-{{ $item['drop_percent'] }}%</span>
                     </div>
                     <div style="margin-top: 4px; font-size: 12px; color: #6e6e73;">
                         {{ $item['store_name'] }}

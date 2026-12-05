@@ -197,52 +197,12 @@ class PriceDropAlertService
 
     private function resolveCurrentBestOffer(UserFavorite $fav): ?FeedProduct
     {
-        $pk = (string) $fav->price_key;
-        $candidates = collect();
-
-        if (str_starts_with($pk, 'g:')) {
-            $groupKey = substr($pk, 2);
-            if ($groupKey !== '') {
-                $candidates = FeedProduct::query()
-                    ->where('offer_group_key', $groupKey)
-                    ->where('is_active', true)
-                    ->where('in_stock', true)
-                    ->orderBy('price')
-                    ->get(['id', 'feed', 'sku', 'brand', 'name', 'price', 'in_stock', 'sizes', 'image_url']);
-            }
-        }
-
-        if ($candidates->isEmpty() && $fav->feed !== '' && $fav->sku !== '') {
-            $single = FeedProduct::query()
-                ->where('feed', $fav->feed)
-                ->where('sku', $fav->sku)
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->first(['id', 'feed', 'sku', 'brand', 'name', 'price', 'in_stock', 'sizes', 'image_url']);
-            if ($single) {
-                $candidates = collect([$single]);
-            }
-        }
-
-        if ($candidates->isEmpty()) {
-            return null;
-        }
-
-        if (!empty($fav->selected_size)) {
-            $wanted = mb_strtolower(trim((string) $fav->selected_size));
-            foreach ($candidates as $offer) {
-                foreach ($offer->extractInStockSizeLabels() as $lbl) {
-                    if (mb_strtolower(trim($lbl)) === $wanted) {
-                        return $offer;
-                    }
-                }
-            }
-
-            // Выбранного размера сейчас нет в наличии — ложный алерт не шлём
-            return null;
-        }
-
-        return $candidates->first();
+        return app(OfferSizeResolver::class)->resolveBestInStockOffer(
+            priceKey: (string) $fav->price_key,
+            feed: (string) $fav->feed,
+            sku: (string) $fav->sku,
+            selectedSize: $fav->selected_size,
+        );
     }
 
     /**

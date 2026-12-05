@@ -8,24 +8,11 @@
     $locale = app()->getLocale();
     $offersCount = count($offers);
 
-    // Отсекаем косметические объёмы/веса (2x4 γρ, 50 ml, 100g), которые Notino кладёт в sizes (не трогая размеры L, S, M, XL, 42)
-    $isVolumeOrWeight = static fn (string $s): bool => (bool) preg_match(
-        '/(?<![\p{L}\p{N}])(?:ml|gr|kg|oz|fl\.?\s*oz|pcs|γρ|μλ|τμχ)(?![\p{L}\p{N}])|\d+\s*(?:ml|gr|g|l|γρ|μλ)(?![\p{L}\p{N}])/iu',
-        trim($s)
-    );
-
-    $allSizes = array_values(array_filter(
-        $allSizes,
-        static fn ($s): bool => !$isVolumeOrWeight((string) $s)
-    ));
-
+    $allSizes = \App\Services\OfferSizeResolver::cleanSizeLabels($allSizes);
     $hasSizes = count($allSizes) >= 2;
 
-    $offers = array_map(static function (array $o) use ($isVolumeOrWeight, $hasSizes): array {
-        $o['sizes'] = array_values(array_filter(
-            (array) ($o['sizes'] ?? []),
-            static fn ($s): bool => !$isVolumeOrWeight((string) $s)
-        ));
+    $offers = array_map(static function (array $o) use ($hasSizes): array {
+        $o['sizes'] = \App\Services\OfferSizeResolver::cleanSizeLabels((array) ($o['sizes'] ?? []));
         $o['sizes_unknown'] = $hasSizes && !empty($o['in_stock']) && $o['sizes'] === [];
 
         return $o;

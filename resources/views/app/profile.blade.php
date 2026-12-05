@@ -145,14 +145,7 @@
         <x-public-ui.alert-channels-card />
 
         <!-- SECTION 4: GDPR ACCOUNT DELETION (ART. 17) -->
-        <div class="apple-card border border-rose-200/70 space-y-3" x-data="{ confirmDelete: false }">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                    <h2 class="text-base font-bold text-[#1d1d1f]">{{ __('Удаление аккаунта') }}</h2>
-                    <p class="mt-0.5 text-xs sm:text-sm text-[#6e6e73]">
-                        {{ __('Аккаунт, профиль клиента, избранное и настройки уведомлений будут удалены без возможности восстановления.') }}
-                    </p>
-                </div>
+        <x-public-ui.delete-account-card variant="card" />
                 <button type="button"
                         @click="confirmDelete = !confirmDelete"
                         class="px-4 py-2 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer shrink-0">
