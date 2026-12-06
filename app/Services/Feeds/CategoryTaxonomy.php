@@ -548,6 +548,10 @@ class CategoryTaxonomy
 
     private function classifyPublic(string $t): string
     {
+        // Убираем «зонтичные» названия корневых веток Public, чтобы слова Wearables/Αξεσουάρ
+        // из родительской категории не перехватывали реальные смартфоны и планшеты.
+        $t = preg_replace('/τηλεφωνια[\s,&\-\/]+tablets[\s,&\-\/]+wearables/u', ' ', $t) ?? $t;
+        $t = preg_replace('/tablets[\s,&\-\/]+αξεσουαρ/u', ' ', $t) ?? $t;
         if (self::hasAny($t, ['playstation games', 'nintendo games', 'xbox games', 'pc games', 'ps5', 'ps4', 'nintendo switch', 'games'])) {
             if (self::hasAny($t, ['gaming', 'playstation', 'nintendo', 'xbox', 'switch', 'ps5', 'ps4'])) {
                 if (self::hasAny($t, ['headset', 'ακουστικ', 'mouse', 'ποντικ', 'keyboard', 'πληκτρολογ', 'chair', 'καρεκλ', 'αξεσουαρ'])) {
