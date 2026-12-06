@@ -22,7 +22,7 @@
                     && document.activeElement.tagName === 'INPUT'
                     && this.$el.contains(document.activeElement);
 
-                if (y <= 96 || categoriesDrawerOpen || searchOpen || localeSheetOpen || inputFocused) {
+                if (y <= 112 || categoriesDrawerOpen || searchOpen || localeSheetOpen || inputFocused) {
                     this.hidden = false;
                     this.lastY = y;
                     return;
@@ -45,29 +45,29 @@
     <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 w-full">
 
         <!-- МОБИЛЬНАЯ ШАПКА (< lg): 2 строки -->
-        <div class="flex lg:hidden flex-col gap-2.5 pt-3.5 pb-2.5">
-            <!-- Строка 1: логотип слева, чистые пункты меню без плашек справа -->
+        <div class="flex lg:hidden flex-col gap-3 pt-3.5 pb-3">
+            <!-- Строка 1: логотип слева, удобные touch-таргеты (40px) с увеличенным шагом справа -->
             <div class="flex items-center justify-between gap-2">
-                <a href="{{ route('home') }}" class="text-[24px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
+                <a href="{{ route('home') }}" class="text-[22px] min-[390px]:text-[25px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
                     exereto
                 </a>
 
-                <div class="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+                <div class="flex items-center gap-1 min-[390px]:gap-2 sm:gap-2.5 shrink-0">
                     <a href="{{ route('favorites.index') }}"
                        x-data
                        aria-label="{{ __('Избранное') }}"
-                       class="relative w-8 h-8 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
-                        <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                       class="relative w-9 min-[390px]:w-10 h-10 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] hover:text-rose-500 transition-colors shrink-0">
+                        <svg class="w-[21px] h-[21px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
                         </svg>
                         <span x-show="$store.fav && $store.fav.count > 0"
                               x-cloak
                               x-text="$store.fav.count > 99 ? '99+' : $store.fav.count"
-                              class="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center leading-none"></span>
+                              class="absolute top-1 right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
                     </a>
 
                     <a href="{{ route('help') }}"
-                       class="px-2 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0 {{ request()->routeIs(['help', '*.help']) ? 'text-[#0066cc]' : '' }}">
+                       class="inline-flex items-center h-10 px-2 min-[390px]:px-2.5 rounded-full text-[13px] min-[390px]:text-[14px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0 {{ request()->routeIs(['help', '*.help']) ? 'text-[#0066cc]' : '' }}">
                         {{ __('Помощь') }}
                     </a>
 
@@ -77,11 +77,11 @@
                                     @click="mobAccOpen = !mobAccOpen"
                                     :aria-expanded="mobAccOpen.toString()"
                                     aria-label="{{ __('Аккаунт') }}"
-                                    class="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors cursor-pointer">
-                                <span class="w-6 h-6 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold">
+                                    class="inline-flex items-center justify-center gap-1.5 min-w-[40px] h-10 px-1.5 min-[390px]:px-2 rounded-full bg-transparent hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors cursor-pointer">
+                                <span class="w-7 h-7 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[12px] font-bold">
                                     {{ mb_strtoupper(mb_substr((string) auth()->user()->name, 0, 1)) }}
                                 </span>
-                                <span class="hidden sm:inline max-w-[76px] truncate text-[13px] font-medium text-[#1d1d1f]">
+                                <span class="hidden sm:inline max-w-[84px] truncate text-[14px] font-medium text-[#1d1d1f]">
                                     {{ explode(' ', trim((string) auth()->user()->name))[0] }}
                                 </span>
                             </button>
@@ -98,21 +98,21 @@
                                     <div class="text-[13px] font-semibold text-[#1d1d1f] truncate">{{ auth()->user()->name }}</div>
                                     <div class="text-[11px] text-[#6e6e73] truncate">{{ auth()->user()->email }}</div>
                                 </div>
-                                <a href="{{ route('favorites.index') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                <a href="{{ route('favorites.index') }}" class="block px-3 py-2.5 rounded-xl text-[14px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                     {{ __('Избранное') }}
                                 </a>
-                                <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                <a href="{{ route('profile.show') }}" class="block px-3 py-2.5 rounded-xl text-[14px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                     {{ __('Настройки профиля') }}
                                 </a>
                                 @if($showDormant)
-                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
+                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2.5 rounded-xl text-[14px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                         {{ __('Личный кабинет') }}
                                     </a>
                                 @endif
                                 <div class="my-1 border-t border-black/[0.06]"></div>
                                 <form method="POST" action="{{ route('logout') }}">
                                     @csrf
-                                    <button type="submit" class="w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
+                                    <button type="submit" class="w-full text-left px-3 py-2.5 rounded-xl text-[14px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">
                                         {{ __('Выйти') }}
                                     </button>
                                 </form>
@@ -120,7 +120,7 @@
                         </div>
                     @else
                         <a href="{{ route('login', ['next' => route('favorites.index')]) }}"
-                           class="px-2 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0">
+                           class="inline-flex items-center h-10 px-2 min-[390px]:px-2.5 rounded-full text-[13px] min-[390px]:text-[14px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0">
                             {{ __('Войти') }}
                         </a>
                     @endauth
@@ -129,31 +129,31 @@
                 </div>
             </div>
 
-            <!-- Строка 2: отдельная полноширинная строка поиска + кнопка категорий -->
+            <!-- Строка 2: полноширинная форма поиска повышенной высоты (52px) + Категории -->
             <div data-search-trigger="mobile"
-                 class="w-full rounded-full bg-white shadow-[0_2px_14px_rgba(0,0,0,0.05)] border border-black/[0.06]">
-                <div class="flex items-center gap-1.5 pl-4 pr-1.5 h-11">
+                 class="w-full rounded-full bg-white shadow-[0_2px_14px_rgba(0,0,0,0.06)] border border-black/[0.07]">
+                <div class="flex items-center gap-2 pl-4 pr-2 h-[52px]">
                     <button type="button"
                             @click="$dispatch('open-search', { rect: $el.closest('[data-search-trigger]').getBoundingClientRect() })"
                             aria-label="{{ __('Поиск') }}"
-                            class="flex-1 min-w-0 flex items-center gap-2 h-full text-left cursor-pointer focus:outline-none">
-                        <svg class="w-4 h-4 text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            class="flex-1 min-w-0 flex items-center gap-2.5 h-full text-left cursor-pointer focus:outline-none">
+                        <svg class="w-[19px] h-[19px] text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
                         @if(filled(request('q')))
-                            <span class="home-header-search-text home-header-search-text--filled truncate">{{ request('q') }}</span>
+                            <span class="home-header-search-text home-header-search-text--filled !text-[15px] truncate">{{ request('q') }}</span>
                         @else
-                            <span class="home-header-search-text truncate">{{ __('Что вы ищете?') }}</span>
+                            <span class="home-header-search-text !text-[15px] truncate">{{ __('Что вы ищете?') }}</span>
                         @endif
                     </button>
 
-                    <span class="h-5 w-px bg-black/[0.08] shrink-0"></span>
+                    <span class="h-6 w-px bg-black/[0.08] shrink-0"></span>
 
                     <button type="button"
                             @click.stop="$dispatch('open-categories')"
                             aria-label="{{ __('Категории') }}"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors shrink-0 cursor-pointer">
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            class="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-[14px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors shrink-0 cursor-pointer">
+                        <svg class="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                         </svg>
                         <span>{{ __('Категории') }}</span>
@@ -161,7 +161,6 @@
                 </div>
             </div>
         </div>
-
         <!-- ДЕСКТОПНАЯ ШАПКА (>= lg) -->
         <div class="hidden lg:flex items-center {{ $showDormant ? 'justify-between' : 'justify-center' }} gap-6 h-20">
             <div class="flex items-center gap-6 {{ $showDormant ? 'flex-1 min-w-0 max-w-3xl' : 'w-full max-w-[720px] min-w-0' }}">
