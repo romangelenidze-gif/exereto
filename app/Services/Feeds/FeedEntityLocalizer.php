@@ -710,6 +710,27 @@ if ($leftoverSpans !== []) {
     /**
      * Пакетная локализация заголовков и цветов для карточек каталога/поиска.
      */
+    private static function normalizeGreekHomoglyphs(string $text): string
+    {
+        if ($text === '' || !preg_match('/\p{Greek}/u', $text)) {
+            return $text;
+        }
+
+        $map = [
+            'A' => 'Α', 'B' => 'Β', 'E' => 'Ε', 'Z' => 'Ζ', 'H' => 'Η',
+            'I' => 'Ι', 'K' => 'Κ', 'M' => 'Μ', 'N' => 'Ν', 'O' => 'Ο',
+            'P' => 'Ρ', 'T' => 'Τ', 'Y' => 'Υ', 'X' => 'Χ',
+            'a' => 'α', 'e' => 'ε', 'i' => 'ι', 'k' => 'κ', 'o' => 'ο',
+            'p' => 'ρ', 'x' => 'χ', 'y' => 'υ',
+        ];
+
+        return (string) preg_replace_callback(
+            '/(?<=\p{Greek})[ABEZHIKMNOPTYXaeikopxy]|[ABEZHIKMNOPTYXaeikopxy](?=\p{Greek})/u',
+            static fn (array $m): string => $map[$m[0]] ?? $m[0],
+            $text
+        );
+    }
+
     public function localizeCardTitles(array $cards, string $locale): array
     {
         if ($cards === [] || $locale === 'el') {
@@ -719,7 +740,7 @@ if ($leftoverSpans !== []) {
         $allHashes = [];
 
         foreach ($cards as $card) {
-            $rawTitle = (string) ($card['title'] ?? '');
+            $rawTitle = self::normalizeGreekHomoglyphs((string) ($card['title'] ?? ''));
             if ($rawTitle !== '') {
                 $allHashes[] = EntityTranslation::hash($rawTitle);
                 foreach (self::extractGreekSpans($rawTitle) as $span) {
@@ -748,7 +769,7 @@ if ($leftoverSpans !== []) {
         ];
 
         foreach ($cards as $i => $card) {
-            $rawTitle = (string) ($card['title'] ?? '');
+            $rawTitle = self::normalizeGreekHomoglyphs((string) ($card['title'] ?? ''));
             if ($rawTitle !== '' && self::containsGreek($rawTitle)) {
                 $cards[$i]['title'] = self::translateTextWithDictionary($rawTitle, $locale, $dict);
             }
