@@ -48,7 +48,7 @@
         <div class="flex lg:hidden flex-col gap-3 pt-3.5 pb-3">
             <!-- Строка 1: логотип слева, удобные touch-таргеты (40px) с увеличенным шагом справа -->
             <div class="flex items-center justify-between gap-2">
-                <a href="{{ route('home') }}" class="text-[22px] min-[390px]:text-[25px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
+                <a href="{{ route('home') }}" class="text-[22px] min-[390px]:text-[28px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
                     exereto
                 </a>
 
