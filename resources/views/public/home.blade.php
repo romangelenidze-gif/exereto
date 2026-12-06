@@ -314,6 +314,7 @@
                              x-data="{
                                 dragging: false,
                                 dragged: false,
+                                lastDragAt: 0,
                                 startX: 0,
                                 startScroll: 0,
                                 canLeft: false,
@@ -332,8 +333,10 @@
                                 },
                                 startDrag(e) {
                                     if (e.button !== 0) return;
+                                    if (e.target && e.target.closest('button, input, select, textarea')) return;
                                     const el = this.$refs.track;
                                     if (!el) return;
+                                    e.preventDefault();
                                     this.dragging = true;
                                     this.dragged = false;
                                     this.startX = e.clientX;
@@ -341,20 +344,30 @@
                                 },
                                 moveDrag(e) {
                                     if (!this.dragging) return;
+                                    if (e.buttons === 0) {
+                                        this.endDrag();
+                                        return;
+                                    }
                                     const el = this.$refs.track;
                                     if (!el) return;
                                     const dx = e.clientX - this.startX;
-                                    if (Math.abs(dx) > 5) this.dragged = true;
-                                    el.scrollLeft = this.startScroll - dx;
+                                    if (Math.abs(dx) > 6) this.dragged = true;
+                                    if (this.dragged) {
+                                        el.scrollLeft = this.startScroll - dx;
+                                    }
                                 },
                                 endDrag() {
                                     if (!this.dragging) return;
                                     this.dragging = false;
-                                    if (this.dragged) setTimeout(() => { this.dragged = false; }, 0);
+                                    if (this.dragged) {
+                                        this.lastDragAt = Date.now();
+                                        setTimeout(() => { this.dragged = false; }, 120);
+                                    }
                                 }
                              }"
                              @mousemove.window="moveDrag($event)"
                              @mouseup.window="endDrag()"
+                             @blur.window="endDrag()"
                              @resize.window.debounce.150ms="updateArrows()"
                         >
                             <button type="button"
@@ -370,9 +383,10 @@
 
                             <div x-ref="track"
                                  @mousedown="startDrag($event)"
-                                 @click.capture="if (dragged) { $event.preventDefault(); $event.stopPropagation(); }"
+                                 @dragstart.prevent
+                                 @click.capture="if (dragged || (Date.now() - lastDragAt < 180)) { $event.preventDefault(); $event.stopPropagation(); }"
                                  @scroll.passive="updateArrows()"
-                                 :class="{ 'is-dragging': dragging }"
+                                 :class="{ 'is-dragging': dragging && dragged }"
                                  class="home-showcase-track">
                                 @foreach($block['products'] as $index => $product)
                                     <div class="home-showcase-card-slot">
