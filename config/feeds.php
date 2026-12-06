@@ -204,6 +204,30 @@ return [
             'strip_words' => [],
         ],
 
+        'eshop' => [
+            'enabled' => (bool) env('FEEDS_ESHOP_ENABLED', true),
+            'network' => env('FEEDS_ESHOP_NETWORK', 'linkwise'),
+            'label' => 'E-Shop.gr',
+            'brand' => null,
+            'store_name' => 'e-shop.gr',
+            'url' => env('FEED_ESHOP_URL'),
+            'brand_aliases' => ['eshop', 'e-shop'],
+            'model_keywords' => [],
+            'strip_words' => ['e-shop', 'e-shop.gr'],
+        ],
+
+        'hionidis' => [
+            'enabled' => (bool) env('FEEDS_HIONIDIS_ENABLED', true),
+            'network' => env('FEEDS_HIONIDIS_NETWORK', 'linkwise'),
+            'label' => 'Hionidis',
+            'brand' => null,
+            'store_name' => 'hionidis.com',
+            'url' => env('FEED_HIONIDIS_URL'),
+            'brand_aliases' => ['hionidis'],
+            'model_keywords' => [],
+            'strip_words' => ['hionidis'],
+        ],
+
         'public' => [
             'enabled' => (bool) env('FEEDS_PUBLIC_ENABLED', true),
             'network' => env('FEEDS_PUBLIC_NETWORK', 'linkwise'),

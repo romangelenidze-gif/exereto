@@ -473,8 +473,11 @@ class CategoryTaxonomy
         if (in_array($feed, ['moustakas', 'toysgr'], true)) {
             return $this->classifyToys($text);
         }
-        if ($feed === 'public') {
+        if (in_array($feed, ['public', 'eshop'], true)) {
             return $this->classifyPublic($text);
+        }
+        if ($feed === 'hionidis' && self::hasAny($text, ['αρωματ', 'perfume', 'eau de'])) {
+            return $this->classifyBeauty($text, false);
         }
         if (in_array($feed, ['notino', 'galeriedebeaute'], true)) {
             return $this->classifyBeauty($text, false);
@@ -571,7 +574,16 @@ class CategoryTaxonomy
 
             return 'gaming-peripherals';
         }
-        if (self::hasAny($t, ['wearable', 'smartwatch', 'λουρακι', 'activity tracker', 'fitness tracker'])) {
+        if (self::hasAny($t, ['lego', 'playmobil', 'τουβλακι'])) {
+            return 'lego-building';
+        }
+        if (self::hasAny($t, ['εκπαιδευτικ', 'stem'])) {
+            return 'educational-wooden';
+        }
+        if (self::hasAny($t, ['ηρωεσ', 'φιγουρ'])) {
+            return 'action-figures';
+        }
+        if (self::hasAny($t, ['wearable', 'smartwatch', 'smart watch', 'sportwatch', 'λουρακι', 'activity tracker', 'fitness tracker'])) {
             return 'wearables';
         }
         if (self::hasAny($t, ['smartphone', 'κινητ'])) {
@@ -591,16 +603,16 @@ class CategoryTaxonomy
         if (self::hasAny($t, ['αξεσουαρ laptop', 'τσαντεσ laptop', 'βασεισ laptop', 'laptop bag'])) {
             return 'laptop-bags';
         }
-        if (self::hasAny($t, ['laptop', 'macbook', 'ultrabook'])) {
+        if (self::hasAny($t, ['laptop', 'macbook', 'ultrabook', 'φορητοι υπολογιστ'])) {
             return 'laptops';
         }
         if (self::hasAny($t, ['desktop', 'σταθεροι υπολογιστ', 'οθον', 'monitor', 'all in one'])) {
             return 'desktops-monitors';
         }
-        if (self::hasAny($t, ['πληκτρολογ', 'keyboard', 'ποντικ', 'mouse', 'mousepad', 'περιφερειακ', 'webcam', 'εκτυπωτ', 'printer', 'router', 'δισκ', 'ssd', 'usb'])) {
+        if (self::hasAny($t, ['πληκτρολογ', 'keyboard', 'ποντικ', 'mouse', 'mousepad', 'περιφερειακ', 'webcam', 'web camera', 'εκτυπωτ', 'printer', 'router', 'δισκ', 'ssd', 'usb', 'μνημεσ ram', 'επεξεργαστ', 'μητρικ', 'καρτεσ γραφικ', 'καρτεσ μνημησ', 'powerbank', 'μικροφων'])) {
             return 'pc-peripherals';
         }
-        if (self::hasAny($t, ['ακουστικ', 'headphone', 'earbud', 'earphone', 'airpod'])) {
+        if (self::hasAny($t, ['ακουστικ', 'headphone', 'headset', 'earbud', 'earphone', 'airpod'])) {
             return 'headphones';
         }
         if (self::hasAny($t, ['ηχει', 'speaker', 'soundbar', 'ηχοσ', 'audio'])) {
