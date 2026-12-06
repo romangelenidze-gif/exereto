@@ -42,6 +42,9 @@ return [
         'notino',
         'markakis',
         'cosselie',
+        'hionidis',
+        'public',
+        'eshop',
     ],
 
     // Резервный справочник трендов (используется только до первого успешного showcase:sync-trends)

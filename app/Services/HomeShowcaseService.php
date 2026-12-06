@@ -55,6 +55,9 @@ class HomeShowcaseService
     /** @var array<int, string>|null */
     private ?array $categoryToL1 = null;
 
+    /** @var array<int, string>|null */
+    private ?array $categoryToSlug = null;
+
     public function __construct(
         private readonly FeedCategoryTiles $categoryTiles,
     ) {}
@@ -76,6 +79,9 @@ class HomeShowcaseService
         $trendingResult = $this->buildTrendingIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
         $compareIds = $this->buildCompareIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
         $dealsIds = $this->buildDealsIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+        $kidsFashionIds = $this->buildKidsFashionIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+        $toysIds = $this->buildToysIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
+        $techIds = $this->buildTechIds($limit, $usedIds, $usedOfferGroups, $usedModelCodes);
 
         $payload = [
             'built_at' => now()->toIso8601String(),
@@ -86,6 +92,9 @@ class HomeShowcaseService
                 'trending' => $trendingResult['ids'],
                 'compare' => $compareIds,
                 'deals' => $dealsIds,
+                'kids_fashion' => $kidsFashionIds,
+                'toys' => $toysIds,
+                'tech' => $techIds,
             ],
         ];
 
@@ -215,7 +224,7 @@ class HomeShowcaseService
 
                 $sections = (array) ($payload['sections'] ?? []);
                 $allIds = [];
-                foreach (['trending', 'compare', 'deals'] as $key) {
+                foreach (['trending', 'compare', 'deals', 'kids_fashion', 'toys', 'tech'] as $key) {
                     foreach ((array) ($sections[$key] ?? []) as $id) {
                         $allIds[] = (int) $id;
                     }
@@ -247,15 +256,24 @@ class HomeShowcaseService
                     'ka' => Route::has('ka.feed-category.show') ? 'ka.feed-category.show' : 'feed-category.show',
                     default => 'feed-category.show',
                 };
-                $salesTile = collect($tiles)->firstWhere('slug', 'sales-offers');
-                $salesUrl = $salesTile
+                $tilesCol = collect($tiles);
+                $salesUrl = $tilesCol->firstWhere('slug', 'sales-offers')
                     ? route($categoryRoute, ['slug' => 'sales-offers'])
+                    : $catalogUrl;
+                $kidsUrl = $tilesCol->firstWhere('slug', 'kids')
+                    ? route($categoryRoute, ['slug' => 'kids'])
+                    : route($searchRoute, ['genders' => ['kids']]);
+                $toysUrl = $tilesCol->firstWhere('slug', 'toys')
+                    ? route($categoryRoute, ['slug' => 'toys'])
+                    : $catalogUrl;
+                $techUrl = $tilesCol->firstWhere('slug', 'tech')
+                    ? route($categoryRoute, ['slug' => 'tech'])
                     : $catalogUrl;
 
                 $meta = [
                     'trending' => [
                         'key' => 'trending',
-                        'layout' => 'grid_mobile_strip',
+                        'layout' => 'strip',
                         'title' => __('В тренде сейчас'),
                         'subtitle' => __('Популярные и сезонные модели ведущих мировых брендов'),
                         'cta' => __('Смотреть каталог'),
@@ -271,11 +289,35 @@ class HomeShowcaseService
                     ],
                     'deals' => [
                         'key' => 'deals',
-                        'layout' => 'grid',
+                        'layout' => 'strip',
                         'title' => __('Лучшие скидки'),
                         'subtitle' => __('Проверенные предложения с максимальной выгодой и выбором размеров'),
                         'cta' => __('Все скидки'),
                         'url' => $salesUrl,
+                    ],
+                    'kids_fashion' => [
+                        'key' => 'kids_fashion',
+                        'layout' => 'strip',
+                        'title' => __('Детская мода'),
+                        'subtitle' => __('Популярная детская одежда и обувь от проверенных брендов'),
+                        'cta' => __('Всё детское'),
+                        'url' => $kidsUrl,
+                    ],
+                    'toys' => [
+                        'key' => 'toys',
+                        'layout' => 'strip',
+                        'title' => __('Игрушки'),
+                        'subtitle' => __('Популярные конструкторы, куклы, фигурки и развивающие наборы'),
+                        'cta' => __('Все игрушки'),
+                        'url' => $toysUrl,
+                    ],
+                    'tech' => [
+                        'key' => 'tech',
+                        'layout' => 'strip',
+                        'title' => __('Техника'),
+                        'subtitle' => __('Смартфоны, гаджеты, аудио и гейминг от ведущих брендов'),
+                        'cta' => __('Вся техника'),
+                        'url' => $techUrl,
                     ],
                 ];
 
@@ -762,6 +804,318 @@ class HomeShowcaseService
     }
 
     /**
+     * Секция 4: Детская мода (одежда и обувь для детей с проверкой размеров и разнообразием брендов).
+     *
+     * @param  array<int, bool>  $usedIds
+     * @param  array<string, bool>  $usedOfferGroups
+     * @param  array<string, bool>  $usedModelCodes
+     * @return array<int, int>
+     */
+    private function buildKidsFashionIds(
+        int $limit,
+        array &$usedIds,
+        array &$usedOfferGroups,
+        array &$usedModelCodes
+    ): array {
+        $minPrice = 18.0;
+        $feeds = ['adidas', 'modivo', 'epapoutsia', 'notos', 'answear', 'spartoo', 'energiers'];
+        $anchorBrands = array_flip([
+            'nike', 'jordan', 'adidas', 'adidas originals', 'adidas performance',
+            'new balance', 'polo ralph lauren', 'ralph lauren', 'tommy hilfiger',
+            'boss', 'guess', 'calvin klein', 'converse', 'puma', 'vans', 'geox',
+            'crocs', 'birkenstock', 'ugg', 'united colors of benetton', 'energiers',
+            'asics', 'lacoste',
+        ]);
+
+        $candidates = [];
+        foreach ($feeds as $feed) {
+            $rows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('feed', $feed)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
+                ->where('gender', 'kids')
+                ->where('price', '>=', $minPrice)
+                ->orderByDesc('priority_score')
+                ->orderByDesc('discount_percent')
+                ->limit(80)
+                ->get();
+
+            foreach ($rows as $product) {
+                $l1 = $this->resolveL1Slug($product->category_id !== null ? (int) $product->category_id : null);
+                if (!in_array($l1, ['clothing', 'shoes'], true)) {
+                    continue;
+                }
+                if (!$this->passesQualityGate($product, $l1, $minPrice)) {
+                    continue;
+                }
+
+                $brandLow = mb_strtolower(trim((string) $product->brand));
+                $score = (isset($anchorBrands[$brandLow]) ? 32.0 : 0.0)
+                    + min(40.0, ((int) $product->priority_score) / 5.0)
+                    + min(18.0, ((int) $product->discount_percent) * 0.35)
+                    + ((int) $product->offers_count >= 2 ? 12.0 : 0.0)
+                    + min(10.0, max(0, (int) $product->variants_count - 1) * 3.0);
+
+                $candidates[] = [
+                    'product' => $product,
+                    'l1' => $l1,
+                    'score' => $score,
+                    'rule_key' => null,
+                ];
+            }
+        }
+
+        usort($candidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        return $this->selectDiverse(
+            $candidates,
+            $limit,
+            $usedIds,
+            $usedOfferGroups,
+            $usedModelCodes,
+            maxPerBrandFirstHalf: 1,
+            maxPerBrandTotal: 2,
+            maxPerL1FirstHalf: 4,
+            maxPerL1Total: 7,
+            maxPerFeedTotal: 3
+        );
+    }
+
+    /**
+     * Секция 5: Игрушки (популярные бренды, разнообразие подкатегорий: LEGO, куклы, STEM, фигурки, RC).
+     *
+     * @param  array<int, bool>  $usedIds
+     * @param  array<string, bool>  $usedOfferGroups
+     * @param  array<string, bool>  $usedModelCodes
+     * @return array<int, int>
+     */
+    private function buildToysIds(
+        int $limit,
+        array &$usedIds,
+        array &$usedOfferGroups,
+        array &$usedModelCodes
+    ): array {
+        $this->preloadCategoryL1Map();
+        $toyCatIds = array_keys(array_filter(
+            $this->categoryToL1 ?? [],
+            static fn (string $l1): bool => $l1 === 'toys'
+        ));
+        if ($toyCatIds === []) {
+            return [];
+        }
+
+        $minPrice = 15.0;
+        $feeds = ['toysgr', 'moustakas', 'eshop', 'public'];
+        $anchorBrands = array_flip([
+            'lego', 'playmobil', 'barbie', 'hot wheels', 'fisher-price', 'fisher price',
+            'funko', 'hasbro', 'mattel', 'nerf', 'disney', 'pokemon', 'marvel', 'star wars',
+            'ravensburger', 'clementoni', 'melissa & doug', 'vtech', 'sylvanian families',
+            'paw patrol', 'bruder', 'schleich', 'lol surprise', 'crayola', 'spin master',
+        ]);
+
+        $candidates = [];
+        foreach ($feeds as $feed) {
+            $rows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('feed', $feed)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
+                ->whereIn('category_id', $toyCatIds)
+                ->where('price', '>=', $minPrice)
+                ->orderByDesc('priority_score')
+                ->orderByDesc('discount_percent')
+                ->limit(90)
+                ->get();
+
+            foreach ($rows as $product) {
+                if (!$this->passesQualityGate($product, 'toys', $minPrice)) {
+                    continue;
+                }
+
+                $brandLow = mb_strtolower(trim((string) $product->brand));
+                $price = (float) $product->price;
+                $priceSweetSpot = ($price >= 20.0 && $price <= 130.0) ? 8.0 : ($price > 130.0 ? 4.0 : 0.0);
+                $subSlug = $this->resolveCategorySlug($product->category_id !== null ? (int) $product->category_id : null) ?? 'toys';
+
+                $score = (isset($anchorBrands[$brandLow]) ? 34.0 : 0.0)
+                    + min(36.0, ((int) $product->priority_score) / 5.0)
+                    + $priceSweetSpot
+                    + min(15.0, ((int) $product->discount_percent) * 0.3)
+                    + ((int) $product->offers_count >= 2 ? 15.0 : 0.0)
+                    + min(8.0, max(0, (int) $product->variants_count - 1) * 2.5);
+
+                $candidates[] = [
+                    'product' => $product,
+                    'l1' => $subSlug,
+                    'score' => $score,
+                    'rule_key' => null,
+                ];
+            }
+        }
+
+        usort($candidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        return $this->selectDiverse(
+            $candidates,
+            $limit,
+            $usedIds,
+            $usedOfferGroups,
+            $usedModelCodes,
+            maxPerBrandFirstHalf: 1,
+            maxPerBrandTotal: 2,
+            maxPerL1FirstHalf: 2,
+            maxPerL1Total: 3,
+            maxPerFeedTotal: 5
+        );
+    }
+
+    /**
+     * Секция 6: Техника (флагманские бренды и гаджеты из Public и E-Shop.gr без мелочёвки).
+     *
+     * @param  array<int, bool>  $usedIds
+     * @param  array<string, bool>  $usedOfferGroups
+     * @param  array<string, bool>  $usedModelCodes
+     * @return array<int, int>
+     */
+    private function buildTechIds(
+        int $limit,
+        array &$usedIds,
+        array &$usedOfferGroups,
+        array &$usedModelCodes
+    ): array {
+        $this->preloadCategoryL1Map();
+        $excludedSlugs = ['phone-accessories', 'laptop-bags'];
+        $techCatIds = [];
+        foreach ($this->categoryToL1 ?? [] as $catId => $l1) {
+            if ($l1 !== 'tech') {
+                continue;
+            }
+            $slug = $this->categoryToSlug[$catId] ?? '';
+            if (!in_array($slug, $excludedSlugs, true)) {
+                $techCatIds[] = (int) $catId;
+            }
+        }
+        if ($techCatIds === []) {
+            return [];
+        }
+
+        $minPrice = 39.0;
+        $techFeeds = ['public', 'eshop'];
+        $anchorBrands = [
+            'Apple', 'Samsung', 'Sony', 'Nintendo', 'DJI', 'Garmin', 'GoPro',
+            'JBL', 'Marshall', 'Bose', 'Lenovo', 'Logitech', 'Razer', 'Xiaomi',
+            'Bambu Lab', 'Insta360', 'Asus', 'PlayStation',
+        ];
+        $anchorSet = array_flip(array_map('mb_strtolower', $anchorBrands));
+        $heroSlugs = array_flip([
+            'smartphones', 'tablets', 'laptops', 'wearables',
+            'headphones', 'speakers', 'consoles-controllers', 'photo-drones-gadgets',
+        ]);
+        $skipTechRegex = '/\b(lens\s*cap|filament|resin|mousepad|usb\s*(stick|flash|hub)|memory\s*card|microsd|sd\s*card|toner|cartridge|sleeve|powerbank)\b|νήμα|ρητίν|κάρτα\s*μνήμης|καλώδι|θήκη/iu';
+
+        $seenIds = [];
+        $rawProducts = [];
+
+        // 1) Индексный проход по топ-приоритету в каждом tech-фиде
+        foreach ($techFeeds as $feed) {
+            $rows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('feed', $feed)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('cascade_hidden', 0)
+                ->whereIn('category_id', $techCatIds)
+                ->where('price', '>=', $minPrice)
+                ->orderByDesc('priority_score')
+                ->orderByDesc('discount_percent')
+                ->limit(150)
+                ->get();
+
+            foreach ($rows as $row) {
+                $id = (int) $row->id;
+                if (!isset($seenIds[$id])) {
+                    $seenIds[$id] = true;
+                    $rawProducts[] = $row;
+                }
+            }
+        }
+
+        // 2) Точечный индексный проход по якорным tech-брендам (idx_fp_active_stock_brand)
+        foreach ($anchorBrands as $brandName) {
+            $rows = DB::table('feed_products')
+                ->select(self::SCAN_COLUMNS)
+                ->where('is_active', 1)
+                ->where('in_stock', 1)
+                ->where('brand', $brandName)
+                ->where('cascade_hidden', 0)
+                ->whereIn('feed', $techFeeds)
+                ->whereIn('category_id', $techCatIds)
+                ->where('price', '>=', $minPrice)
+                ->orderByDesc('priority_score')
+                ->orderByDesc('discount_percent')
+                ->limit(25)
+                ->get();
+
+            foreach ($rows as $row) {
+                $id = (int) $row->id;
+                if (!isset($seenIds[$id])) {
+                    $seenIds[$id] = true;
+                    $rawProducts[] = $row;
+                }
+            }
+        }
+
+        $candidates = [];
+        foreach ($rawProducts as $product) {
+            if (!$this->passesQualityGate($product, 'tech', $minPrice)) {
+                continue;
+            }
+            if (preg_match($skipTechRegex, (string) $product->name) === 1) {
+                continue;
+            }
+
+            $brandLow = mb_strtolower(trim((string) $product->brand));
+            $subSlug = $this->resolveCategorySlug($product->category_id !== null ? (int) $product->category_id : null) ?? 'tech';
+            $catBoost = isset($heroSlugs[$subSlug]) ? 14.0 : 5.0;
+            $price = (float) $product->price;
+            $priceSignal = ($price >= 79.0 && $price <= 1500.0) ? 8.0 : 3.0;
+
+            $score = (isset($anchorSet[$brandLow]) ? 34.0 : 0.0)
+                + min(34.0, ((int) $product->priority_score) / 5.0)
+                + $catBoost
+                + $priceSignal
+                + min(15.0, ((int) $product->discount_percent) * 0.35)
+                + ((int) $product->offers_count >= 2 ? 15.0 : 0.0)
+                + min(8.0, max(0, (int) $product->variants_count - 1) * 2.5);
+
+            $candidates[] = [
+                'product' => $product,
+                'l1' => $subSlug,
+                'score' => $score,
+                'rule_key' => null,
+            ];
+        }
+
+        usort($candidates, static fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        return $this->selectDiverse(
+            $candidates,
+            $limit,
+            $usedIds,
+            $usedOfferGroups,
+            $usedModelCodes,
+            maxPerBrandFirstHalf: 1,
+            maxPerBrandTotal: 2,
+            maxPerL1FirstHalf: 2,
+            maxPerL1Total: 3,
+            maxPerFeedTotal: 7
+        );
+    }
+
+    /**
      * Алгоритм разнообразия (Diversity Re-ranking).
      *
      * @param array<int, array{product: object, l1: string, score: float, rule_key: ?string}> $candidates
@@ -1079,8 +1433,10 @@ class HomeShowcaseService
             return;
         }
         $this->categoryToL1 = [];
+        $this->categoryToSlug = [];
         $rows = DB::table('categories')->get(['id', 'parent_id', 'slug'])->keyBy('id');
         foreach ($rows as $id => $cat) {
+            $this->categoryToSlug[(int) $id] = (string) $cat->slug;
             $cur = $cat;
             $guard = 0;
             while ($cur && $cur->parent_id !== null && isset($rows[$cur->parent_id]) && $guard < 6) {
@@ -1101,5 +1457,15 @@ class HomeShowcaseService
         $this->preloadCategoryL1Map();
 
         return $this->categoryToL1[$categoryId] ?? null;
+    }
+
+    private function resolveCategorySlug(?int $categoryId): ?string
+    {
+        if ($categoryId === null) {
+            return null;
+        }
+        $this->preloadCategoryL1Map();
+
+        return $this->categoryToSlug[$categoryId] ?? null;
     }
 }

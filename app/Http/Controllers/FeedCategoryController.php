@@ -25,6 +25,7 @@ class FeedCategoryController extends Controller
             'min_price' => $request->filled('min_price') ? (float)$request->input('min_price') : null,
             'max_price' => $request->filled('max_price') ? (float)$request->input('max_price') : null,
             'brands' => array_values(array_filter((array) $request->input('brands', []))),
+            'stores' => array_values(array_filter((array) $request->input('stores', []))),
             'genders' => array_values(array_filter((array) $request->input('genders', []))),
             'size' => trim((string) $request->input('size', '')),
             'color' => trim((string) $request->input('color', '')),

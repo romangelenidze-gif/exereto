@@ -22,7 +22,7 @@ trait BuildsCatalogFacets
         $v = $targetVersion ?? $this->catalogVersion();
         $slug = (string) ($tile['slug'] ?? '');
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "category.facets.v2.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+        $cacheKey = "category.facets.v3.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
             $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
@@ -45,7 +45,7 @@ trait BuildsCatalogFacets
         $q = trim($query);
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v3.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v4.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
             $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
@@ -218,11 +218,12 @@ trait BuildsCatalogFacets
     private function computeMeiliFacets(string $searchQuery, array $baseClauses, array $filters, array $profile): array
     {
         if (!$this->isMeiliReady()) {
-            return ['brands' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
         }
 
         try {
             $hasFacetFilters = !empty($filters['brands'])
+                || !empty($filters['stores'])
                 || !empty($filters['genders'])
                 || !empty($filters['color'])
                 || !empty($filters['size']);
@@ -231,7 +232,7 @@ trait BuildsCatalogFacets
             $needSize = $profile['show_size'] || !empty($filters['size']);
 
             if (!$hasFacetFilters) {
-                $facetsToRequest = ['brand', 'colour_main'];
+                $facetsToRequest = ['brand', 'feed', 'colour_main'];
                 if ($needGender) {
                     $facetsToRequest[] = 'gender';
                 }
@@ -255,18 +256,20 @@ trait BuildsCatalogFacets
                     $dist['colour_main'] ?? [],
                     $needSize ? ($dist['sizes_list'] ?? []) : [],
                     $filters,
-                    $profile
+                    $profile,
+                    $dist['feed'] ?? []
                 );
             }
 
             $brandDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'brands', 'brand');
+            $storeDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'stores', 'feed');
             $genderDist = $needGender ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'genders', 'gender') : [];
             $colorDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'color', 'colour_main');
             $sizeDist = $needSize ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'size', 'sizes_list') : [];
 
-            return $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile);
+            return $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile, $storeDist);
         } catch (\Throwable) {
-            return ['brands' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
         }
     }
 
@@ -294,7 +297,8 @@ trait BuildsCatalogFacets
         array $colorDist,
         array $sizeDist,
         array $filters = [],
-        array $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all']
+        array $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'],
+        array $storeDist = []
     ): array {
         // Выбранные бренды всегда поднимаем наверх списка, чтобы чекбоксы сразу были видны и снимались
         $selectedBrands = array_values(array_filter((array) ($filters['brands'] ?? [])));
@@ -340,8 +344,33 @@ trait BuildsCatalogFacets
             ? $this->filterAndSortSizes($sizeDist, (string) ($profile['size_mode'] ?? 'all'), $filters['size'] ?? null)
             : [];
 
+        $selectedStores = array_values(array_filter((array) ($filters['stores'] ?? [])));
+        $feedsCfg = (array) config('feeds.feeds', []);
+        $rulesCfg = (array) config('feed_rules.stores', []);
+        $resolveStoreLabel = static function (string $code) use ($feedsCfg, $rulesCfg): string {
+            $lbl = (string) ($feedsCfg[$code]['label'] ?? $rulesCfg[$code]['store_name'] ?? '');
+            return $lbl !== '' ? $lbl : ucfirst($code);
+        };
+
+        arsort($storeDist);
+        $stores = [];
+        $addedStores = [];
+        foreach ($selectedStores as $ss) {
+            $sCode = trim((string) $ss);
+            if ($sCode === '' || isset($addedStores[$sCode])) continue;
+            $stores[] = ['code' => $sCode, 'label' => $resolveStoreLabel($sCode), 'count' => (int) ($storeDist[$sCode] ?? 0)];
+            $addedStores[$sCode] = true;
+        }
+        foreach ($storeDist as $code => $cnt) {
+            $sCode = trim((string) $code);
+            if ($sCode === '' || $cnt <= 0 || isset($addedStores[$sCode])) continue;
+            $stores[] = ['code' => $sCode, 'label' => $resolveStoreLabel($sCode), 'count' => (int) $cnt];
+            $addedStores[$sCode] = true;
+        }
+
         return [
             'brands' => $brands,
+            'stores' => $stores,
             'genders' => $genders,
             'sizes' => $sizes,
             'colors' => $colors,

@@ -19,16 +19,18 @@ class AuditFeedsCommand extends Command
         $critical = [];
 
         $rows = DB::table('feed_products')
-            ->selectRaw('feed, COUNT(*) as total, SUM(is_active = 1) as active, SUM(is_active = 0) as inactive, SUM(is_active = 1 AND in_stock = 0) as active_oos, SUM(is_active = 1 AND ean IS NOT NULL) as with_ean, SUM(cascade_hidden = 1) as cascade_cnt, MAX(last_seen_at) as last_seen')
+            ->selectRaw('feed, COUNT(*) as total, SUM(is_active = 1) as active, SUM(is_active = 1 AND cascade_hidden = 0) as visible, SUM(is_active = 0) as inactive, SUM(is_active = 1 AND in_stock = 0) as active_oos, SUM(is_active = 1 AND ean IS NOT NULL) as with_ean, SUM(cascade_hidden = 1) as cascade_cnt, MAX(last_seen_at) as last_seen')
             ->groupBy('feed')
             ->orderByDesc('active')
             ->get();
 
         $table = [];
         $activeTotal = 0;
+        $visibleTotal = 0;
 
         foreach ($rows as $r) {
             $activeTotal += (int) $r->active;
+            $visibleTotal += (int) $r->visible;
             $table[] = [
                 $r->feed,
                 $r->total,
@@ -56,11 +58,11 @@ class AuditFeedsCommand extends Command
                 $indexName = (new FeedProduct())->searchableAs();
                 $stats = $client->index($indexName)->stats();
                 $meiliDocs = (int) ($stats['numberOfDocuments'] ?? 0);
-                $drift = abs($meiliDocs - $activeTotal);
+                $drift = abs($meiliDocs - $visibleTotal);
 
-                $this->info("MySQL active: {$activeTotal} | Meilisearch docs: {$meiliDocs} | Расхождение: {$drift}");
+                $this->info("MySQL active: {$activeTotal} (visible: {$visibleTotal}) | Meilisearch docs: {$meiliDocs} | Расхождение: {$drift}");
                 if ($drift > 500) {
-                    $critical[] = "Критический рассинхрон MySQL ({$activeTotal}) vs Meilisearch ({$meiliDocs}) — риск 404!";
+                    $critical[] = "Критический рассинхрон MySQL visible ({$visibleTotal}) vs Meilisearch ({$meiliDocs}) — риск 404!";
                 }
             } catch (\Throwable $e) {
                 $critical[] = 'Meilisearch недоступен: ' . $e->getMessage();

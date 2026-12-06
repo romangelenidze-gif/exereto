@@ -90,6 +90,7 @@
         default => '',
     };
     $activeFiltersCount = count($filters['brands'] ?? [])
+        + count($filters['stores'] ?? [])
         + count($filters['genders'] ?? [])
         + (!empty($filters['size']) ? 1 : 0)
         + (!empty($filters['color']) ? 1 : 0)
@@ -102,6 +103,7 @@
         loading: false,
         mobileFiltersOpen: false,
         showAllBrands: false,
+        showAllStores: false,
         loadingMore: false,
         initialQuery: @js($searchQuery ?? ''),
         query: @js($searchQuery ?? ''),
@@ -205,6 +207,28 @@
             const url = new URL(window.location.href);
             for (const [k, v] of Array.from(url.searchParams.entries())) {
                 if ((k === 'brands[]' || /^brands\[\d+\]$/.test(k)) && v === brand) {
+                    url.searchParams.delete(k);
+                }
+            }
+            url.searchParams.delete('page');
+            window.location.href = url.toString();
+        },
+        removeStore(store) {
+            let matched = false;
+            this.$refs.filterForm.querySelectorAll('input[name=&quot;stores[]&quot;]').forEach(el => {
+                if (el.value === store) {
+                    el.checked = false;
+                    matched = true;
+                }
+            });
+            this.loading = true;
+            if (matched) {
+                this.$refs.filterForm.submit();
+                return;
+            }
+            const url = new URL(window.location.href);
+            for (const [k, v] of Array.from(url.searchParams.entries())) {
+                if ((k === 'stores[]' || /^stores\[\d+\]$/.test(k)) && v === store) {
                     url.searchParams.delete(k);
                 }
             }

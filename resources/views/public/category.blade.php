@@ -22,6 +22,7 @@
      x-data="{
         mobileFiltersOpen: false,
         showAllBrands: false,
+        showAllStores: false,
         loadingMore: false,
         currentPage: {{ (int) $pagination['current_page'] }},
         lastPage: {{ (int) $pagination['last_page'] }},
@@ -158,6 +159,33 @@
                     </div>
                     @endif
 
+                    <!-- Магазины -->
+                    @if(!empty($facets['stores']) && (count($facets['stores']) > 1 || !empty($filters['stores'])))
+                    <div class="space-y-2.5 border-t border-black/[0.05] pt-4">
+                        <div class="text-xs font-bold uppercase tracking-wider text-[#1d1d1f]">{{ __('Магазины') }}</div>
+                        <div class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                            @foreach($facets['stores'] as $sIdx => $st)
+                                @php $isStoreChecked = in_array($st['code'], $filters['stores'] ?? [], true); @endphp
+                                <label x-show="showAllStores || {{ $sIdx }} < 7 || {{ $isStoreChecked ? 'true' : 'false' }}" class="flex items-center justify-between gap-2 text-xs text-[#424245] hover:text-[#1d1d1f] cursor-pointer py-0.5">
+                                    <span class="flex items-center gap-2 truncate">
+                                        <input type="checkbox" name="stores[]" value="{{ $st['code'] }}"
+                                               @checked($isStoreChecked)
+                                               onchange="this.form.submit()"
+                                               class="rounded border-zinc-300 text-[#0066cc] focus:ring-[#0066cc]">
+                                        <span class="truncate">{{ $st['label'] }}</span>
+                                    </span>
+                                    <span class="text-[11px] text-[#6e6e73] shrink-0">{{ number_format($st['count']) }}</span>
+                                </label>
+                            @endforeach
+                        </div>
+                        @if(count($facets['stores']) > 7)
+                            <button type="button" @click="showAllStores = !showAllStores" class="text-xs font-medium text-[#0066cc] hover:underline cursor-pointer">
+                                <span x-text="showAllStores ? '{{ __('Свернуть') }}' : '{{ __('Показать ещё') }}'"></span>
+                            </button>
+                        @endif
+                    </div>
+                    @endif
+
                     <!-- Пол -->
                     @if(count($facets['genders'] ?? []) > 1)
                     <div class="space-y-2 border-t border-black/[0.05] pt-4">
@@ -266,6 +294,14 @@
                             @foreach($filters['brands'] as $activeBrand)
                                 <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1d1d1f] text-white">
                                     {{ $activeBrand }}
+                                </span>
+                            @endforeach
+                        @endif
+
+                        @if(!empty($filters['stores']))
+                            @foreach($filters['stores'] as $activeStore)
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1d1d1f] text-white">
+                                    {{ config("feeds.feeds.{$activeStore}.label") ?: config("feed_rules.stores.{$activeStore}.store_name") ?: ucfirst((string) $activeStore) }}
                                 </span>
                             @endforeach
                         @endif

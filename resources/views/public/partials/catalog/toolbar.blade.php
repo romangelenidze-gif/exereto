@@ -33,6 +33,23 @@
                             </button>
                         @endforeach
 
+                        @foreach($filters['stores'] ?? [] as $activeStore)
+                            @php
+                                $activeStoreLabel = config("feeds.feeds.{$activeStore}.label")
+                                    ?: config("feed_rules.stores.{$activeStore}.store_name")
+                                    ?: ucfirst((string) $activeStore);
+                            @endphp
+                            <button type="button"
+                                    @click="removeStore(@js($activeStore))"
+                                    title="{{ __('Убрать фильтр') }}"
+                                    class="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-full text-xs font-medium bg-[#1d1d1f] hover:bg-[#3a3a3c] text-white transition-colors shrink-0 cursor-pointer">
+                                <span>{{ $activeStoreLabel }}</span>
+                                <svg class="w-3.5 h-3.5 text-white/75" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        @endforeach
+
                         @foreach($filters['genders'] ?? [] as $activeGender)
                             <button type="button"
                                     @click="removeGender(@js($activeGender))"

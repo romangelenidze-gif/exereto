@@ -19,13 +19,16 @@ class RebuildHomeShowcaseCommand extends Command
         $sections = (array) ($result['sections'] ?? []);
 
         $this->info(sprintf(
-            'Витрина пересобрана за %.2f сек | Трендов сматчено: %d/%d | Секции: trending=%d, compare=%d, deals=%d',
+            'Витрина пересобрана за %.2f сек | Трендов сматчено: %d/%d | Секции: trending=%d, compare=%d, deals=%d, kids=%d, toys=%d, tech=%d',
             microtime(true) - $started,
             (int) ($result['matched_rules'] ?? 0),
             (int) ($result['total_rules'] ?? 0),
             count($sections['trending'] ?? []),
             count($sections['compare'] ?? []),
-            count($sections['deals'] ?? [])
+            count($sections['deals'] ?? []),
+            count($sections['kids_fashion'] ?? []),
+            count($sections['toys'] ?? []),
+            count($sections['tech'] ?? [])
         ));
 
         if (!$this->option('no-warm')) {

@@ -132,6 +132,10 @@ trait BuildsCatalogQueries
             $q->whereIn('brand', (array) $filters['brands']);
         }
 
+        if ($except !== 'stores' && !empty($filters['stores'])) {
+            $q->whereIn('feed', (array) $filters['stores']);
+        }
+
         if ($except !== 'genders' && !empty($filters['genders'])) {
             $q->whereIn('gender', (array) $filters['genders']);
         }
@@ -174,6 +178,13 @@ trait BuildsCatalogQueries
             sort($b);
             if ($b !== []) {
                 $out['brands'] = $b;
+            }
+        }
+        if (!empty($filters['stores'])) {
+            $st = array_values(array_filter((array) $filters['stores']));
+            sort($st);
+            if ($st !== []) {
+                $out['stores'] = $st;
             }
         }
         if (!empty($filters['genders'])) {
@@ -240,6 +251,10 @@ trait BuildsCatalogQueries
 
         if ($except !== 'brands' && !empty($filters['brands'])) {
             $clauses[] = $this->meiliIn('brand', (array) $filters['brands']);
+        }
+
+        if ($except !== 'stores' && !empty($filters['stores'])) {
+            $clauses[] = $this->meiliIn('feed', (array) $filters['stores']);
         }
 
         if ($except !== 'genders' && !empty($filters['genders'])) {
