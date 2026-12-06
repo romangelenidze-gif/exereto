@@ -126,7 +126,11 @@
                 <template x-if="hasChart">
                     <div class="mt-5">
                         <div class="relative w-full">
-                            <svg :viewBox="'0 0 ' + W + ' ' + H" class="w-full h-auto overflow-visible select-none">
+                            <svg viewBox="0 0 640 230"
+                                 class="block w-full h-auto select-none cursor-crosshair"
+                                 @mousemove="onChartPointer($event)"
+                                 @click="onChartPointer($event)"
+                                 @mouseleave="hoveredIdx = null">
                                 <defs>
                                     <linearGradient id="exeretoPriceAreaGrad" x1="0" y1="0" x2="0" y2="1">
                                         <stop offset="0%" stop-color="#f97316" stop-opacity="0.38" />
@@ -134,40 +138,36 @@
                                     </linearGradient>
                                 </defs>
 
-                                <template x-for="(tick, ti) in yTicks" :key="ti">
-                                    <g>
-                                        <line :x1="padL" :y1="tick.y" :x2="W - padR" :y2="tick.y" stroke="#e5e7eb" stroke-width="1" />
-                                        <text :x="padL - 8" :y="tick.y + 4" text-anchor="end" fill="#6e6e73" font-size="11" x-text="tick.label"></text>
-                                    </g>
-                                </template>
+                                <g x-html="axesSvg"></g>
 
                                 <path :d="areaPath" fill="url(#exeretoPriceAreaGrad)" />
                                 <path :d="linePath" fill="none" stroke="#f97316" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
 
-                                <template x-for="(xt, xi) in xTicks" :key="xi">
-                                    <text :x="xt.x" :y="H - 8" text-anchor="middle" fill="#6e6e73" font-size="11" x-text="xt.label"></text>
-                                </template>
-
-                                <template x-if="activePoint">
-                                    <g>
-                                        <line :x1="activePoint.x" :y1="padT" :x2="activePoint.x" :y2="H - padB" stroke="#f97316" stroke-width="1" stroke-dasharray="3 3" opacity="0.65" />
-                                        <circle :cx="activePoint.x" :cy="activePoint.y" r="5" fill="#ffffff" stroke="#f97316" stroke-width="2.5" />
-                                        <g :transform="'translate(' + Math.min(Math.max(activePoint.x - 42, padL), W - padR - 86) + ',' + Math.max(4, activePoint.y - 32) + ')'">
-                                            <rect width="84" height="22" rx="6" fill="#f97316" />
-                                            <text x="42" y="14.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700" x-text="fmt(activePoint.val)"></text>
-                                        </g>
+                                <g x-show="Boolean(activePoint)">
+                                    <line :x1="activePoint ? activePoint.x : 0"
+                                          :y1="padT"
+                                          :x2="activePoint ? activePoint.x : 0"
+                                          :y2="H - padB"
+                                          stroke="#f97316"
+                                          stroke-width="1"
+                                          stroke-dasharray="3 3"
+                                          opacity="0.65" />
+                                    <circle :cx="activePoint ? activePoint.x : 0"
+                                            :cy="activePoint ? activePoint.y : 0"
+                                            r="5"
+                                            fill="#ffffff"
+                                            stroke="#f97316"
+                                            stroke-width="2.5" />
+                                    <g :transform="tooltipTransform">
+                                        <rect width="92" height="22" rx="6" fill="#f97316" />
+                                        <text x="46" y="14.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700"
+                                              x-text="activePoint ? fmt(activePoint.val) : ''"></text>
                                     </g>
-                                </template>
-
-                                <template x-for="(pt, idx) in coords" :key="idx">
-                                    <circle :cx="pt.x" :cy="pt.y" r="14" fill="transparent" class="cursor-pointer"
-                                            @mouseenter="hoveredIdx = idx"
-                                            @click="hoveredIdx = idx" />
-                                </template>
+                                </g>
                             </svg>
                         </div>
 
-                        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <div class="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-3">
                             <div class="inline-flex items-center gap-1.5">
                                 <template x-for="tab in periodTabs" :key="tab.id">
                                     <button type="button"
