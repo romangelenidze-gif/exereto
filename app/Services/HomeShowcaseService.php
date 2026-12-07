@@ -506,6 +506,49 @@ class HomeShowcaseService
             }
         }
 
+        // Если точной модели из LLM-граундинга нет в каталоге — подставляем стилевые альтернативы
+        $altByRuleId = Cache::get(\App\Services\Catalog\CatalogRankerService::ALT_CANDIDATES_CACHE_KEY);
+        if (is_array($altByRuleId) && $altByRuleId !== []) {
+            $missingAltIds = [];
+            foreach ($rules as $idx => $rule) {
+                $rId = $rule['id'] ?? null;
+                if (empty($ruleTopCandidates[$idx]) && $rId !== null && !empty($altByRuleId[$rId])) {
+                    foreach ((array) $altByRuleId[$rId] as $aid) {
+                        $missingAltIds[(int) $aid] = true;
+                    }
+                }
+            }
+            if ($missingAltIds !== []) {
+                $altProducts = DB::table('feed_products')
+                    ->select(self::SCAN_COLUMNS)
+                    ->whereIn('id', array_keys($missingAltIds))
+                    ->where('is_active', 1)
+                    ->where('in_stock', 1)
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($rules as $idx => $rule) {
+                    $rId = $rule['id'] ?? null;
+                    if (!empty($ruleTopCandidates[$idx]) || $rId === null || empty($altByRuleId[$rId])) {
+                        continue;
+                    }
+                    foreach ((array) $altByRuleId[$rId] as $pos => $aid) {
+                        $prod = $altProducts->get((int) $aid);
+                        if (!$prod || empty($prod->image_url)) {
+                            continue;
+                        }
+                        $l1 = $this->resolveL1Slug($prod->category_id !== null ? (int) $prod->category_id : null);
+                        $ruleTopCandidates[$idx][] = [
+                            'product' => $prod,
+                            'l1' => $l1 ?? ($rule['category_l1'] ?? 'other'),
+                            'score' => (11 - min(10, (int) $rule['rank'])) * 10.0 - ($pos * 2.0),
+                            'rule_key' => 'alt:' . mb_strtolower($rule['brand'] . '|' . $rule['model']),
+                        ];
+                    }
+                }
+            }
+        }
+
         $matchedRules = 0;
         if (Schema::hasTable('showcase_trend_rules')) {
             DB::transaction(function () use ($rules, $ruleMatchCounts, &$matchedRules): void {

@@ -78,6 +78,7 @@ class ConfigureMeilisearchCommand extends Command
                 'priority_score',
             ],
             'sortableAttributes' => [
+                'catalog_score',
                 'priority_score',
                 'price',
                 'rating',

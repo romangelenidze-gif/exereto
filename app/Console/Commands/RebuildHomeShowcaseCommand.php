@@ -3,18 +3,36 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\HomeController;
+use App\Services\Catalog\CatalogRankerService;
 use App\Services\HomeShowcaseService;
 use Illuminate\Console\Command;
 
 class RebuildHomeShowcaseCommand extends Command
 {
-    protected $signature = 'showcase:rebuild {--no-warm : Не прогревать локализованный кэш главной}';
+    protected $signature = 'showcase:rebuild
+                            {--no-warm : Не прогревать локализованный кэш главной}
+                            {--no-rank : Не пересчитывать catalog_score и не синхронизировать Meilisearch}';
 
-    protected $description = 'Пересобирает витрину главной (В тренде / Сравни цены / Лучшие скидки) в Redis';
+    protected $description = 'Пересчитывает витринный рейтинг каталога (catalog_score + тасовка брендов) и пересобирает секции главной';
 
-    public function handle(HomeShowcaseService $showcase): int
+    public function handle(HomeShowcaseService $showcase, CatalogRankerService $ranker): int
     {
         $started = microtime(true);
+
+        if (!$this->option('no-rank')) {
+            $rankStarted = microtime(true);
+            $rankRes = $ranker->recomputeAndSync(true);
+            $this->info(sprintf(
+                'Каталог проранжирован за %.2f сек | Товаров: %d (обновлено БД: %d) | LLM-тренды: exact=%d, alt=%d | Meilisearch: %s',
+                microtime(true) - $rankStarted,
+                $rankRes['total'],
+                $rankRes['updated_db'],
+                $rankRes['exact_matched_rules'],
+                $rankRes['alt_matched_rules'],
+                $rankRes['synced_meili'] ? 'OK' : 'SKIPPED'
+            ));
+        }
+
         $result = $showcase->rebuild();
         $sections = (array) ($result['sections'] ?? []);
 

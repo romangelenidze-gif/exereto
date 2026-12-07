@@ -90,10 +90,10 @@ trait PaginatesCatalog
             $clauses = array_merge($clauses, $this->buildUserFilterClauses($userFilters, $ctx['except'] ?? null));
 
             $meiliSort = match ($sort) {
-                'price_asc' => ['price:asc', 'priority_score:desc'],
-                'price_desc' => ['price:desc', 'priority_score:desc'],
-                'discount_desc' => ['discount_percent:desc', 'price:asc'],
-                default => ['priority_score:desc', 'discount_percent:desc', 'id:asc'],
+                'price_asc' => ['price:asc', 'catalog_score:desc'],
+                'price_desc' => ['price:desc', 'catalog_score:desc'],
+                'discount_desc' => ['discount_percent:desc', 'catalog_score:desc'],
+                default => ['catalog_score:desc', 'id:asc'],
             };
 
             $res = $this->meiliIndex()->search($searchQuery, [
@@ -164,7 +164,7 @@ trait PaginatesCatalog
         } elseif ($sort === 'discount_desc') {
             $q->orderByDesc('discount_percent')->orderBy('price');
         } else {
-            $q->orderByDesc('priority_score')->orderByDesc('id');
+            $q->orderByDesc('catalog_score')->orderByDesc('id');
         }
 
         $items = $q->offset(($page - 1) * $perPage)->limit($perPage)->get();

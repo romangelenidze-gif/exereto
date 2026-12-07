@@ -9,14 +9,14 @@ class SyncShowcaseTrendsCommand extends Command
 {
     protected $signature = 'showcase:sync-trends
                             {--dry-run : Запросить и провалидировать тренды без записи в БД}
-                            {--no-rebuild : Не пересобирать кэш витрины после синка}';
+                            {--no-rebuild : Не пересобирать кэш витрины и catalog_score после синка}';
 
-    protected $description = 'Синхронизирует актуальные сезонные тренды брендов через LLM с веб-поиском';
+    protected $description = 'Синхронизирует актуальные сезонные тренды по всем категориям через LLM с веб-поиском и авто-альтернативами';
 
     public function handle(HomeTrendSyncService $syncService): int
     {
         $dryRun = (bool) $this->option('dry-run');
-        $this->info('Запрос сезонных трендов по якорным брендам...');
+        $this->info('Запрос сезонных трендов по всем категориям каталога (с стилевыми альтернативами)...');
 
         $result = $syncService->sync($dryRun);
 
@@ -34,15 +34,17 @@ class SyncShowcaseTrendsCommand extends Command
         ));
 
         if ($dryRun) {
-            $preview = array_slice($result['rules'], 0, 15);
+            $preview = array_slice($result['rules'], 0, 20);
             $this->table(
-                ['Brand', 'Model', 'Must', 'L1', 'Rank'],
+                ['L1', 'Rank', 'Brand', 'Model', 'Must', 'Alt Style', 'Color'],
                 array_map(static fn (array $r) => [
-                    $r['brand'],
-                    $r['model'],
-                    implode(', ', $r['must_tokens']),
                     $r['category_l1'] ?? '-',
                     $r['rank'],
+                    $r['brand'],
+                    mb_substr($r['model'], 0, 28),
+                    implode(', ', $r['must_tokens']),
+                    implode(', ', $r['alt_tokens'] ?? []),
+                    $r['alt_color'] ?? '-',
                 ], $preview)
             );
             return self::SUCCESS;

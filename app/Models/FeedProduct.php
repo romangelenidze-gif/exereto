@@ -154,6 +154,7 @@ class FeedProduct extends Model
             'price' => (float) ($this->offer_min_price && $this->offer_min_price > 0 ? $this->offer_min_price : $this->price),
             'discount_percent' => (int) ($this->discount_percent ?? 0),
             'priority_score' => (int) ($this->priority_score ?? 50),
+            'catalog_score' => (int) ($this->catalog_score ?? 100000),
             'rating' => $this->rating !== null ? (float) $this->rating : -1.0,
             'in_stock' => (bool) $this->in_stock,
             'is_active' => (bool) $this->is_active,
