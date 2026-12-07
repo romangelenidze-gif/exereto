@@ -100,7 +100,7 @@
             $bMax = isset($b['max']) && $b['max'] !== null
                 ? (int) ceil($currency->convert((float) $b['max']))
                 : null;
-            $pct = $cnt > 0 ? max(8, (int) round(($cnt / $maxCount) * 100)) : 0;
+            $pct = $cnt > 0 ? max(10, (int) round(($cnt / $maxCount) * 100)) : 0;
 
             $bars[] = [
                 'min' => $bMin,
@@ -112,7 +112,6 @@
         }
     }
 
-    // Генерация адаптивных пресетов в текущей валюте (спрятаны в дропдаун)
     $presets = [];
     if ($hasHistogram) {
         $span = $dispCap - $dispMin;
@@ -148,7 +147,8 @@
             }
 
             $last = end($breaks);
-            if ($hasOverflow) {$presets[] = [
+            if ($hasOverflow) {
+                $presets[] = [
                     'min' => $last,
                     'max' => $dispCap,
                     'label' => "{$last} – {$dispCap} {$symbol}",
@@ -156,43 +156,98 @@
                 $presets[] = [
                     'min' => $dispCap,
                     'max' => '',
-                    'label' => str_replace(':val', $dispCap . ' ' . $symbol,$ui['above']),
+                    'label' => str_replace(':val', $dispCap . ' ' . $symbol, $ui['above']),
                 ];
             } else {
                 $presets[] = [
                     'min' => $last,
                     'max' => '',
-                    'label' => str_replace(':val', $last . ' ' . $symbol,$ui['above']),
+                    'label' => str_replace(':val', $last . ' ' . $symbol, $ui['above']),
                 ];
             }
         }
     }
 
     if ($presets === []) {
-        $defaults =$isGel ? [150, 300, 500] : [50, 100, 150];
+        $defaults = $isGel ? [150, 300, 500] : [50, 100, 150];
         $presets = [
-            ['min' => '', 'max' => $defaults[0], 'label' => str_replace(':val',$defaults[0] . ' ' . $symbol,$ui['up_to'])],
+            ['min' => '', 'max' => $defaults[0], 'label' => str_replace(':val', $defaults[0] . ' ' . $symbol, $ui['up_to'])],
             ['min' => $defaults[0], 'max' => $defaults[1], 'label' => "{$defaults[0]} – {$defaults[1]} {$symbol}"],
             ['min' => $defaults[1], 'max' => $defaults[2], 'label' => "{$defaults[1]} – {$defaults[2]} {$symbol}"],
-            ['min' => $defaults[2], 'max' => '', 'label' => str_replace(':val',$defaults[2] . ' ' . $symbol,$ui['above'])],
+            ['min' => $defaults[2], 'max' => '', 'label' => str_replace(':val', $defaults[2] . ' ' . $symbol, $ui['above'])],
         ];
     }
 
-    $activeMin = isset($filters['min_price']) && $filters['min_price'] !== '' &&$filters['min_price'] !== null
+    $activeMin = isset($filters['min_price']) && $filters['min_price'] !== '' && $filters['min_price'] !== null
         ? (int) round((float) $filters['min_price'])
         : null;
-    $activeMax = isset($filters['max_price']) && $filters['max_price'] !== '' &&$filters['max_price'] !== null
+    $activeMax = isset($filters['max_price']) && $filters['max_price'] !== '' && $filters['max_price'] !== null
         ? (int) round((float) $filters['max_price'])
         : null;
+
+    $initMin = $activeMin !== null ? max($dispMin, min($dispCap, $activeMin)) : $dispMin;
+    $initMax = $activeMax !== null ? max($initMin, min($dispCap, $activeMax)) : $dispCap;
 @endphp
 
 @once
 <style>
+    .ex-price-hist {
+        position: relative;
+        height: 46px;
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        padding: 0 7px;
+        user-select: none;
+    }
+    .ex-price-bar {
+        flex: 1 1 0%;
+        min-width: 0;
+        border-radius: 3px 3px 0 0;
+        transition: background-color 0.15s ease;
+    }
+    .ex-price-bar--on {
+        background-color: #d5d9e2;
+    }
+    .ex-price-bar--off {
+        background-color: #eceef2;
+    }
+    .ex-slider-wrap {
+        position: relative;
+        height: 22px;
+        margin-top: -11px;
+        display: flex;
+        align-items: center;
+        user-select: none;
+    }
+    .ex-slider-track {
+        position: relative;
+        width: 100%;
+        height: 3px;
+        border-radius: 9999px;
+        background-color: #d5d9e2;
+    }
+    .ex-slider-fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        border-radius: 9999px;
+        background-color: #2f55c8;
+    }
     .ex-range-input {
         -webkit-appearance: none;
         appearance: none;
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        width: 100%;
+        height: 22px;
+        margin: 0;
+        padding: 0;
         background: transparent;
         pointer-events: none;
+        outline: none;
     }
     .ex-range-input::-webkit-slider-thumb {
         -webkit-appearance: none;
@@ -201,57 +256,68 @@
         width: 18px;
         height: 18px;
         border-radius: 9999px;
-        background: #0066cc;
+        background: #2f55c8;
         border: 2.5px solid #ffffff;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
-        cursor: pointer;
+        cursor: grab;
         transition: transform 0.12s ease, background-color 0.12s ease;
     }
-    .ex-range-input::-webkit-slider-thumb:hover {
+    .ex-range-input::-webkit-slider-thumb:active {
+        cursor: grabbing;
         transform: scale(1.12);
-        background: #0055b3;
     }
     .ex-range-input::-moz-range-thumb {
         pointer-events: auto;
         width: 18px;
         height: 18px;
         border-radius: 9999px;
-        background: #0066cc;
+        background: #2f55c8;
         border: 2.5px solid #ffffff;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
-        cursor: pointer;
+        cursor: grab;
         transition: transform 0.12s ease, background-color 0.12s ease;
-    }
-    .ex-range-input::-moz-range-thumb:hover {
-        transform: scale(1.12);
-        background: #0055b3;
     }
     .ex-range-input::-webkit-slider-runnable-track {
         background: transparent;
-        height: 2px;
+        height: 3px;
     }
     .ex-range-input::-moz-range-track {
         background: transparent;
-        height: 2px;
+        height: 3px;
+    }
+    .ex-price-dropdown {
+        position: absolute;
+        left: 0;
+        top: 44px;
+        width: 224px;
+        z-index: 50;
+    }
+    .ex-price-num::-webkit-outer-spin-button,
+    .ex-price-num::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    .ex-price-num {
+        -moz-appearance: textfield;
     }
 </style>
 @endonce
 
 <div class="space-y-3 border-t border-black/[0.05] pt-4"
      x-data="{
-        hasHistogram: @js($hasHistogram),
         boundMin: {{ $dispMin }},
         boundCap: {{ $dispCap }},
         hasOverflow: @js($hasOverflow),
         symbol: @js($symbol),
         bars: @js($bars),
         presets: @js($presets),
-        sliderMin: {{ $activeMin !== null ? max($dispMin, min($dispCap, $activeMin)) :$dispMin }},
-        sliderMax: {{ $activeMax !== null ? max($dispMin, min($dispCap, $activeMax)) :$dispCap }},
+        sliderMin: {{ $initMin }},
+        sliderMax: {{ $initMax }},
         inputMin: @js($activeMin !== null ? (string) $activeMin : ''),
         inputMax: @js($activeMax !== null ? (string) $activeMax : ''),
+        origMin: @js($activeMin !== null ? (string) $activeMin : ''),
+        origMax: @js($activeMax !== null ? (string) $activeMax : ''),
         openPresets: false,
-        dragging: false,
 
         get hasActivePrice() {
             return this.inputMin !== '' || this.inputMax !== '';
@@ -277,26 +343,33 @@
             const bMax = bar.max !== null ? bar.max : this.boundCap;
             return bMax >= this.sliderMin && bar.min <= this.sliderMax;
         },
-        onSlideMin() {
-            let v = Number(this.sliderMin);
-            if (v > Number(this.sliderMax)) {
-                v = Number(this.sliderMax);
-                this.sliderMin = v;
+        onSlideMin(e) {
+            let v = Math.round(Number(e.target.value));
+            if (v > this.sliderMax) {
+                v = this.sliderMax;
+                e.target.value = String(v);
             }
+            this.sliderMin = v;
             this.inputMin = v <= this.boundMin ? '' : String(v);
         },
-        onSlideMax() {
-            let v = Number(this.sliderMax);
-            if (v < Number(this.sliderMin)) {
-                v = Number(this.sliderMin);
-                this.sliderMax = v;
+        onSlideMax(e) {
+            let v = Math.round(Number(e.target.value));
+            if (v < this.sliderMin) {
+                v = this.sliderMin;
+                e.target.value = String(v);
             }
+            this.sliderMax = v;
             this.inputMax = v >= this.boundCap ? '' : String(v);
         },
         syncAndSubmit() {
+            if (this.inputMin === this.origMin && this.inputMax === this.origMax) {
+                return;
+            }
             const form = this.$el.closest('form');
             if (!form) return;
-            this.$nextTick(() => form.submit());
+            this.$refs.minPriceInput.value = this.inputMin;
+            this.$refs.maxPriceInput.value = this.inputMax;
+            form.submit();
         },
         applyManualInput() {
             const minNum = this.inputMin !== '' ? Math.max(0, Math.round(Number(this.inputMin))) : null;
@@ -314,7 +387,11 @@
             this.inputMin = p.min !== '' ? String(p.min) : '';
             this.inputMax = p.max !== '' ? String(p.max) : '';
             this.openPresets = false;
-            this.syncAndSubmit();
+            const form = this.$el.closest('form');
+            if (!form) return;
+            this.$refs.minPriceInput.value = this.inputMin;
+            this.$refs.maxPriceInput.value = this.inputMax;
+            form.submit();
         },
         resetPrice() {
             this.inputMin = '';
@@ -322,15 +399,19 @@
             this.sliderMin = this.boundMin;
             this.sliderMax = this.boundCap;
             this.openPresets = false;
-            this.syncAndSubmit();
+            const form = this.$el.closest('form');
+            if (!form) return;
+            this.$refs.minPriceInput.value = '';
+            this.$refs.maxPriceInput.value = '';
+            form.submit();
         }
      }"
      @click.outside="openPresets = false">
 
-    {{-- Заголовок + быстрый сброс при активном фильтре --}}
+    {{-- Заголовок + быстрый сброс --}}
     <div class="flex items-center justify-between gap-2">
         <div class="{{ $compact ? 'text-xs font-bold' : 'app-text-xs font-semibold' }} uppercase tracking-wider text-[#1d1d1f]">
-            {{ $ui['price'] }}, {{$symbol }}
+            {{ $ui['price'] }}, {{ $symbol }}
         </div>
         <button type="button"
                 x-show="hasActivePrice"
@@ -341,48 +422,49 @@
         </button>
     </div>
 
-    {{-- Скрытые поля формы, всегда синхронные с Alpine --}}
-    <input type="hidden" name="min_price" x-ref="minPriceInput" :value="inputMin">
-    <input type="hidden" name="max_price" x-ref="maxPriceInput" :value="inputMax">
+    <input type="hidden" name="min_price" x-ref="minPriceInput" value="{{ $activeMin !== null ? (string) $activeMin : '' }}">
+    <input type="hidden" name="max_price" x-ref="maxPriceInput" value="{{ $activeMax !== null ? (string) $activeMax : '' }}">
 
     {{-- Гистограмма + двойной ползунок --}}
     @if($hasHistogram)
-        <div class="pt-1 pb-1.5 select-none">
-            <div class="relative h-11 flex items-end gap-[2px] px-1">
+        <div style="padding-top: 4px; padding-bottom: 4px;">
+            <div class="ex-price-hist">
                 <template x-for="(bar, idx) in bars" :key="idx">
-                    <div class="flex-1 rounded-t-[2px] transition-colors duration-150"
-                         :class="isBarActive(bar) ? 'bg-[#0066cc]/30' : 'bg-black/[0.08]'"
+                    <div class="ex-price-bar"
+                         :class="isBarActive(bar) ? 'ex-price-bar--on' : 'ex-price-bar--off'"
                          :style="'height:' + (bar.pct > 0 ? bar.pct : 0) + '%'"
                          :title="(bar.overflow ? (bar.min + '+ ' + symbol) : (bar.min + '–' + bar.max + ' ' + symbol)) + ' (' + bar.count + ' ' + @js($ui['items']) + ')'">
                     </div>
                 </template>
             </div>
 
-            <div class="relative h-5 -mt-2 flex items-center">
-                <div class="w-full h-[2.5px] rounded-full bg-black/[0.12] relative">
-                    <div class="absolute top-0 bottom-0 rounded-full bg-[#0066cc]"
+            <div class="ex-slider-wrap">
+                <div class="ex-slider-track">
+                    <div class="ex-slider-fill"
                          :style="'left:' + minPct + '%; right:' + (100 - maxPct) + '%'"></div>
                 </div>
 
                 <input type="range"
-                       :min="boundMin"
-                       :max="boundCap"
+                       min="{{ $dispMin }}"
+                       max="{{ $dispCap }}"
                        step="1"
-                       x-model.number="sliderMin"
-                       @input="onSlideMin()"
+                       :value="sliderMin"
+                       :style="'z-index:' + (sliderMin >= boundCap - Math.max(1, (boundCap - boundMin) * 0.1) ? 30 : 20)"
+                       @input="onSlideMin($event)"
                        @change="syncAndSubmit()"
                        aria-label="{{ $ui['from'] }}"
-                       class="ex-range-input absolute inset-x-0 w-full h-5 m-0 z-20">
+                       class="ex-range-input">
 
                 <input type="range"
-                       :min="boundMin"
-                       :max="boundCap"
+                       min="{{ $dispMin }}"
+                       max="{{ $dispCap }}"
                        step="1"
-                       x-model.number="sliderMax"
-                       @input="onSlideMax()"
+                       :value="sliderMax"
+                       style="z-index: 25;"
+                       @input="onSlideMax($event)"
                        @change="syncAndSubmit()"
                        aria-label="{{ $ui['to'] }}"
-                       class="ex-range-input absolute inset-x-0 w-full h-5 m-0 z-20">
+                       class="ex-range-input">
             </div>
         </div>
     @endif
@@ -391,7 +473,7 @@
     <div class="relative flex items-center gap-1.5">
         <button type="button"
                 @click="openPresets = !openPresets"
-                :class="openPresets ? 'border-[#0066cc] text-[#0066cc] bg-[#0066cc]/5' : 'border-black/15 text-[#424245] bg-white hover:border-black/35'"
+                :class="openPresets ? 'border-[#0066cc] text-[#0066cc] bg-white' : 'border-black/15 text-[#424245] bg-white hover:border-black/35'"
                 class="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 title="{{ $ui['presets'] }}"
                 aria-label="{{ $ui['presets'] }}">
@@ -408,8 +490,8 @@
                x-model="inputMin"
                :placeholder="minPlaceholder"
                @keydown.enter.prevent="applyManualInput()"
-               @blur="if (inputMin !== @js($activeMin !== null ? (string) $activeMin : '')) applyManualInput()"
-               class="w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] focus:ring-1 focus:ring-[#0066cc]/20 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
+               @blur="applyManualInput()"
+               class="ex-price-num w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums">
 
         <span class="text-[11px] text-[#6e6e73] shrink-0">{{ $ui['to'] }}</span>
 
@@ -419,21 +501,21 @@
                x-model="inputMax"
                :placeholder="maxPlaceholder"
                @keydown.enter.prevent="applyManualInput()"
-               @blur="if (inputMax !== @js($activeMax !== null ? (string) $activeMax : '')) applyManualInput()"
-               class="w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] focus:ring-1 focus:ring-[#0066cc]/20 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
+               @blur="applyManualInput()"
+               class="ex-price-num w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums">
 
         {{-- Всплывающий дропдаун с готовыми интервалами цен --}}
         <div x-show="openPresets"
              x-cloak
              x-transition.opacity.duration.120ms
-             class="absolute left-0 top-11 z-40 w-56 rounded-2xl bg-white border border-black/10 shadow-xl py-1.5 overflow-hidden">
+             class="ex-price-dropdown rounded-2xl bg-white border border-black/10 shadow-xl py-1.5 overflow-hidden">
             <div class="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] border-b border-black/[0.05]">
                 {{ $ui['presets'] }}
             </div>
             <template x-for="(p, i) in presets" :key="i">
                 <button type="button"
                         @click="selectPreset(p)"
-                        :class="(String(p.min) === inputMin && String(p.max) === inputMax) ? 'bg-[#0066cc]/10 text-[#0066cc] font-semibold' : 'text-[#1d1d1f] hover:bg-[#f5f5f7]'"
+                        :class="(String(p.min) === inputMin && String(p.max) === inputMax) ? 'bg-[#f5f5f7] text-[#0066cc] font-semibold' : 'text-[#1d1d1f] hover:bg-[#f5f5f7]'"
                         class="w-full text-left px-3 py-2 text-xs transition-colors cursor-pointer flex items-center justify-between">
                     <span x-text="p.label"></span>
                 </button>
