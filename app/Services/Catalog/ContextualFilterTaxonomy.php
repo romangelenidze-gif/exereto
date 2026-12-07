@@ -363,14 +363,8 @@ class ContextualFilterTaxonomy
             }
 
             $items = $byGroup[$gKey];
-            // Выбранные наверх, остальные по убыванию числа товаров
-            uksort($items, static function (string $a, string $b) use ($items, $activeSet): int {
-                $aAct = isset($activeSet[$a]) ? 1 : 0;
-                $bAct = isset($activeSet[$b]) ? 1 : 0;
-                if ($aAct !== $bAct) {
-                    return $bAct <=> $aAct;
-                }
-
+            // Стабильный порядок по убыванию числа товаров (без прыжка отмеченного пункта наверх)
+            uksort($items, static function (string $a, string $b) use ($items): int {
                 return ($items[$b] <=> $items[$a]) ?: strcmp($a, $b);
             });
 

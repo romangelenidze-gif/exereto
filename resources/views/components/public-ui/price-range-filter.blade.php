@@ -362,7 +362,9 @@
             if (!form) return;
             this.$refs.minPriceInput.value = this.inputMin;
             this.$refs.maxPriceInput.value = this.inputMax;
-            if (typeof form.requestSubmit === 'function') {
+            if (form.dataset.ajaxFilters) {
+                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            } else if (typeof form.requestSubmit === 'function') {
                 form.requestSubmit();
             } else {
                 form.submit();
@@ -520,7 +522,7 @@
     </div>
 
     <label class="flex items-center gap-2.5 pt-1 cursor-pointer {{ $compact ? 'text-xs' : 'app-text-sub text-sm' }} font-medium text-red-600">
-        <input type="checkbox" name="discount" value="1" @checked(!empty($filters['discount'])) onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"
+        <input type="checkbox" name="discount" value="1" @checked(!empty($filters['discount'])) onchange="if (!this.form.dataset.ajaxFilters) this.form.submit()"
                class="rounded border-zinc-300 text-[#0066cc] focus:ring-[#0066cc]">
         <span>{{ $ui['discount'] }}</span>
     </label>

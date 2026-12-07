@@ -99,6 +99,149 @@
         + ($hasPriceFilter ? 1 : 0);
 @endphp
 
+@once
+<style>
+    [x-cloak] { display: none !important; }
+    .ex-swap-bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 2.5px;
+        z-index: 9998;
+        background: linear-gradient(90deg, #0066cc 0%, #4da3ff 50%, #0066cc 100%);
+        background-size: 200% 100%;
+        animation: exSwapBar 0.9s linear infinite;
+        pointer-events: none;
+    }
+    @keyframes exSwapBar {
+        0% { background-position: 100% 0; }
+        100% { background-position: -100% 0; }
+    }
+</style>
+<script>
+window.__exeretoPreloadGridImages = function (container, maxCount, timeoutMs) {
+    if (!container) return Promise.resolve();
+    const imgs = Array.from(container.querySelectorAll('img[src]')).slice(0, maxCount || 10);
+    if (!imgs.length) return Promise.resolve();
+
+    const loaders = imgs.map(imgEl => new Promise(resolve => {
+        const src = imgEl.getAttribute('src');
+        if (!src) return resolve();
+        const pre = new Image();
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        pre.onload = () => {
+            if (typeof pre.decode === 'function') {
+                pre.decode().then(finish).catch(finish);
+            } else {
+                finish();
+            }
+        };
+        pre.onerror = finish;
+        pre.src = src;
+        if (pre.complete) finish();
+    }));
+
+    return Promise.race([
+        Promise.all(loaders),
+        new Promise(resolve => setTimeout(resolve, timeoutMs || 380)),
+    ]);
+};
+
+window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
+    if (ctx.filterAbortCtrl) ctx.filterAbortCtrl.abort();
+    const ctrl = new AbortController();
+    ctx.filterAbortCtrl = ctrl;
+
+    if (ctx.loadMoreObserver) {
+        ctx.loadMoreObserver.disconnect();
+        ctx.loadMoreObserver = null;
+    }
+    ctx.filtering = true;
+
+    const savedScroll = {};
+    document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
+        const key = el.getAttribute('data-scroll-key');
+        if (key && el.scrollTop > 0) savedScroll[key] = el.scrollTop;
+    });
+
+    try {
+        const resp = await fetch(targetUrl, {
+            signal: ctrl.signal,
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
+            credentials: 'same-origin',
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const html = await resp.text();
+        if (ctrl.signal.aborted) return;
+
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const newGrid = doc.getElementById('catalog-grid-slot');
+        const curGrid = document.getElementById('catalog-grid-slot');
+        if (!newGrid || !curGrid) {
+            window.location.href = targetUrl;
+            return;
+        }
+
+        // Preload first screen images while current grid stays calmly dimmed
+        await window.__exeretoPreloadGridImages(newGrid, 10, 380);
+        if (ctrl.signal.aborted) return;
+
+        const finalUrl = resp.url || targetUrl;
+        if (pushHistory) {
+            window.history.pushState({ catalogSwap: true }, '', finalUrl);
+        }
+        if (doc.title) document.title = doc.title;
+
+        const swapIfFound = (id, sigAttr) => {
+            const nextEl = doc.getElementById(id);
+            const curEl = document.getElementById(id);
+            if (!nextEl || !curEl) return;
+            if (sigAttr && nextEl.getAttribute(sigAttr) === curEl.getAttribute(sigAttr)) return;
+            if (sigAttr) curEl.setAttribute(sigAttr, nextEl.getAttribute(sigAttr) || '');
+            curEl.innerHTML = nextEl.innerHTML;
+        };
+
+        requestAnimationFrame(() => {
+            swapIfFound('catalog-count-slot', null);
+            swapIfFound('catalog-subcategories-slot', 'data-sub-sig');
+            swapIfFound('catalog-toolbar-slot', null);
+            swapIfFound('catalog-sidebar-reset-slot', null);
+            swapIfFound('catalog-hidden-inputs', null);
+            swapIfFound('catalog-price-slot', 'data-price-sig');
+            swapIfFound('catalog-facets-slot', null);
+
+            curGrid.innerHTML = newGrid.innerHTML;
+            ctx.currentPage = Number(newGrid.dataset.currentPage || 1);
+            ctx.lastPage = Number(newGrid.dataset.lastPage || 1);
+            ctx.totalItems = Number(newGrid.dataset.totalItems || 0);
+            ctx.shownCount = Number(newGrid.dataset.shownCount || 0);
+            ctx.autoLoadsLeft = 3;
+            ctx.loadingMore = false;
+            ctx.filtering = false;
+
+            requestAnimationFrame(() => {
+                document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
+                    const key = el.getAttribute('data-scroll-key');
+                    if (key && savedScroll[key]) el.scrollTop = savedScroll[key];
+                });
+                ctx.setupAutoLoad();
+                const topAnchor = curGrid.getBoundingClientRect().top;
+                if (topAnchor < -220) {
+                    window.scrollTo({ top: Math.max(0, window.scrollY + topAnchor - 120), behavior: 'smooth' });
+                }
+            });
+        });
+    } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        ctx.filtering = false;
+        window.location.href = targetUrl;
+    }
+};
+</script>
+@endonce
+
 <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-20"
      x-data="{
         loading: false,
@@ -208,68 +351,8 @@
             if (window.innerWidth < 1024) this.mobileFiltersOpen = false;
             this.fetchAndSwap(this.buildFilterUrl(), true);
         },
-        async fetchAndSwap(targetUrl, pushHistory = true) {
-            if (this.filterAbortCtrl) this.filterAbortCtrl.abort();
-            this.filterAbortCtrl = new AbortController();
-            this.filtering = true;
-
-            const savedScroll = {};
-            document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
-                const key = el.getAttribute('data-scroll-key');
-                if (key && el.scrollTop > 0) savedScroll[key] = el.scrollTop;
-            });
-
-            try {
-                const resp = await fetch(targetUrl, {
-                    signal: this.filterAbortCtrl.signal,
-                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
-                    credentials: 'same-origin',
-                });
-                if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                const html = await resp.text();
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const newSidebar = doc.getElementById('catalog-sidebar-slot');
-                const newResults = doc.getElementById('catalog-results-slot');
-                const curSidebar = document.getElementById('catalog-sidebar-slot');
-                const curResults = document.getElementById('catalog-results-slot');
-                if (!newSidebar || !newResults || !curSidebar || !curResults) {
-                    window.location.href = targetUrl;
-                    return;
-                }
-
-                const finalUrl = resp.url || targetUrl;
-                if (pushHistory) {
-                    window.history.pushState({ catalogSwap: true }, '', finalUrl);
-                }
-                if (doc.title) document.title = doc.title;
-
-                curSidebar.innerHTML = newSidebar.innerHTML;
-                curResults.innerHTML = newResults.innerHTML;
-
-                this.currentPage = Number(newResults.dataset.currentPage || 1);
-                this.lastPage = Number(newResults.dataset.lastPage || 1);
-                this.totalItems = Number(newResults.dataset.totalItems || 0);
-                this.shownCount = Number(newResults.dataset.shownCount || 0);
-                this.autoLoadsLeft = 3;
-                this.loadingMore = false;
-
-                this.$nextTick(() => {
-                    document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
-                        const key = el.getAttribute('data-scroll-key');
-                        if (key && savedScroll[key]) el.scrollTop = savedScroll[key];
-                    });
-                    this.setupAutoLoad();
-                    const topAnchor = curResults.getBoundingClientRect().top;
-                    if (topAnchor < -160) {
-                        window.scrollTo({ top: Math.max(0, window.scrollY + topAnchor - 88), behavior: 'smooth' });
-                    }
-                });
-            } catch (e) {
-                if (e && e.name === 'AbortError') return;
-                window.location.href = targetUrl;
-            } finally {
-                this.filtering = false;
-            }
+        fetchAndSwap(targetUrl, pushHistory = true) {
+            return window.__exeretoCatalogSwap(this, targetUrl, pushHistory);
         },
         interceptCatalogClick(e) {
             if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -281,14 +364,22 @@
             if (window.innerWidth < 1024) this.mobileFiltersOpen = false;
             this.fetchAndSwap(url.pathname + url.search, true);
         },
-        setPresetPrice(min, max) {
+        setFormField(fieldName, val) {
             const form = this.$refs.filterForm;
-            if (form) {
-                Array.from(form.elements).forEach(el => {
-                    if (el.name === 'min_price') el.value = min ?? '';
-                    if (el.name === 'max_price') el.value = max ?? '';
-                });
-            }
+            if (!form) return;
+            Array.from(form.elements).forEach(el => {
+                if (el.name === fieldName) el.value = val ?? '';
+            });
+        },
+        getFormField(fieldName) {
+            const form = this.$refs.filterForm;
+            if (!form) return '';
+            const found = Array.from(form.elements).find(el => el.name === fieldName);
+            return found ? String(found.value || '') : '';
+        },
+        setPresetPrice(min, max) {
+            this.setFormField('min_price', min ?? '');
+            this.setFormField('max_price', max ?? '');
             this.submitFilters();
         },
         removeArrayFilter(paramBase, val) {
@@ -324,20 +415,20 @@
         removeGender(code) { this.removeArrayFilter('genders', code); },
         removeTag(tag) { this.removeArrayFilter('tags', tag); },
         toggleSize(sz) {
-            this.$refs.sizeInput.value = (this.$refs.sizeInput.value === sz) ? '' : sz;
+            this.setFormField('size', this.getFormField('size') === sz ? '' : sz);
             this.submitFilters();
         },
         toggleColor(col) {
-            this.$refs.colorInput.value = (this.$refs.colorInput.value === col) ? '' : col;
+            this.setFormField('color', this.getFormField('color') === col ? '' : col);
             this.submitFilters();
         },
         selectSub(idx) {
-            if (!this.$refs.subInput) return;
-            this.$refs.subInput.value = (String(this.$refs.subInput.value) === String(idx)) ? '' : idx;
+            const cur = this.getFormField('sub');
+            this.setFormField('sub', cur === String(idx) ? '' : String(idx));
             this.submitFilters();
         },
         setSort(val) {
-            this.$refs.sortInput.value = val;
+            this.setFormField('sort', val);
             this.submitFilters();
         },
         loadMore(isAuto = false) {
@@ -430,31 +521,41 @@
             @include('public.partials.catalog.filters-sidebar')
 
             <!-- ПРАВАЯ ЧАСТЬ: ЗАГОЛОВОК, ПОДКАТЕГОРИИ, ПАНЕЛЬ БЫСТРЫХ ФИЛЬТРОВ И СЕТКА ТОВАРОВ -->
-            <div id="catalog-results-slot"
-                 data-current-page="{{ (int) $pagination['current_page'] }}"
-                 data-last-page="{{ (int) $pagination['last_page'] }}"
-                 data-total-items="{{ (int) $pagination['total'] }}"
-                 data-shown-count="{{ count($products) }}"
-                 :style="filtering ? 'opacity:0.55;pointer-events:none;transition:opacity 140ms ease;' : 'opacity:1;transition:opacity 160ms ease;'"
-                 class="space-y-5 sm:space-y-6 min-w-0">
+            <div class="space-y-5 sm:space-y-6 min-w-0">
 
                 <!-- Заголовок + счётчик моделей в единой типографике -->
                 <div class="flex flex-wrap items-baseline gap-3">
                     <h1 class="apple-section-title">
                         {{ $pageTitle }}
                     </h1>
-                    @if($pagination['total'] > 0)
-                        <span class="app-text-sub text-[#6e6e73]">
+                    <span id="catalog-count-slot" class="app-text-sub text-[#6e6e73]">
+                        @if($pagination['total'] > 0)
                             {{ number_format($pagination['total']) }} {{ __('товаров') }}
-                        </span>
-                    @endif
+                        @endif
+                    </span>
                 </div>
 
-                @include('public.partials.catalog.subcategories-strip')
+                @php
+                    $subSlotSig = md5(json_encode([
+                        $activeSubIndex ?? null,
+                        array_map(static fn ($s) => ($s['url'] ?? '') . ':' . ($s['index'] ?? ''), $subcategories ?? []),
+                    ]));
+                @endphp
+                <div id="catalog-subcategories-slot" data-sub-sig="{{ $subSlotSig }}">
+                    @include('public.partials.catalog.subcategories-strip')
+                </div>
 
-                @include('public.partials.catalog.toolbar')
+                <div id="catalog-toolbar-slot">
+                    @include('public.partials.catalog.toolbar')
+                </div>
 
-                <!-- Сетка карточек товаров: 2 колонки на мобильном, 3-5 на десктопе -->
+                <!-- Сетка карточек товаров (только она приглушается на время подгрузки) -->
+                <div id="catalog-grid-slot"
+                     data-current-page="{{ (int) $pagination['current_page'] }}"
+                     data-last-page="{{ (int) $pagination['last_page'] }}"
+                     data-total-items="{{ (int) $pagination['total'] }}"
+                     data-shown-count="{{ count($products) }}"
+                     :style="filtering ? 'opacity:0.55;pointer-events:none;transition:opacity 120ms ease;' : 'opacity:1;transition:opacity 140ms ease;'">
                 @if(!empty($products))
                     <div class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 sm:gap-5" id="apple-product-grid">
                         @foreach($products as $product)
@@ -493,6 +594,7 @@
                         </div>
                     </div>
                 @endif
+                </div>
 
             </div>
         </div>
