@@ -278,14 +278,33 @@ trait BuildsCatalogQueries
             && !empty(config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
     }
 
-    private function meiliIndex(): \Meilisearch\Endpoints\Indexes
+    private function meiliClient(): Client
     {
-        $client = new Client(
+        return new Client(
             (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url')),
             config('scout.meilisearch.key') ?: null
         );
+    }
 
-        return $client->index((new FeedProduct())->searchableAs());
+    private function meiliIndex(): \Meilisearch\Endpoints\Indexes
+    {
+        return $this->meiliClient()->index((new FeedProduct())->searchableAs());
+    }
+
+    /**
+     * @return array<string, array{min?: float, max?: float}>
+     */
+    private function extractFacetStats(mixed $res): array
+    {
+        if (is_object($res) && method_exists($res, 'getFacetStats')) {
+            return (array) $res->getFacetStats();
+        }
+
+        if (is_array($res) && isset($res['facetStats'])) {
+            return (array) $res['facetStats'];
+        }
+
+        return [];
     }
 
     /**

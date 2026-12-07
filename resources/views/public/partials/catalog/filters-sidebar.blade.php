@@ -44,42 +44,7 @@
                         <input type="hidden" name="sort" x-ref="sortInput" value="{{ $activeSort }}">
 
                         <!-- Цена -->
-                        <div class="space-y-3 border-t border-black/[0.05] pt-4">
-                            <div class="app-text-xs font-semibold uppercase tracking-wider text-[#1d1d1f]">
-                                {{ __('Цена') }}, {{ $currencySymbol }}
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <input type="number" name="min_price" x-ref="minPriceInput" value="{{ $filters['min_price'] ?? '' }}"
-                                       placeholder="{{ __('От') }}" min="0"
-                                       class="w-full px-3 py-2 app-text-xs rounded-xl bg-[#f5f5f7] border border-transparent focus:border-[#0066cc] focus:bg-white outline-none">
-                                <input type="number" name="max_price" x-ref="maxPriceInput" value="{{ $filters['max_price'] ?? '' }}"
-                                       placeholder="{{ __('До') }}" min="0"
-                                       class="w-full px-3 py-2 app-text-xs rounded-xl bg-[#f5f5f7] border border-transparent focus:border-[#0066cc] focus:bg-white outline-none">
-                                <button type="submit" class="px-3 py-2 rounded-xl bg-[#f5f5f7] hover:bg-[#0066cc] hover:text-white transition-colors shrink-0 cursor-pointer font-semibold" title="{{ __('Применить') }}">
-                                    &rsaquo;
-                                </button>
-                            </div>
-
-                            <div class="space-y-1.5 app-text-sub text-sm">
-                                @if($isGel)
-                                    <button type="button" @click="setPresetPrice('', 150)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('До 150 ₾') }}</button>
-                                    <button type="button" @click="setPresetPrice(150, 300)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">150 – 300 ₾</button>
-                                    <button type="button" @click="setPresetPrice(300, 500)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">300 – 500 ₾</button>
-                                    <button type="button" @click="setPresetPrice(500, '')" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('От 500 ₾ и выше') }}</button>
-                                @else
-                                    <button type="button" @click="setPresetPrice('', 50)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('До 50 €') }}</button>
-                                    <button type="button" @click="setPresetPrice(50, 100)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">50 – 100 €</button>
-                                    <button type="button" @click="setPresetPrice(100, 150)" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">100 – 150 €</button>
-                                    <button type="button" @click="setPresetPrice(150, '')" class="block w-full text-left py-1 hover:text-[#0066cc] cursor-pointer">{{ __('От 150 € и выше') }}</button>
-                                @endif
-                            </div>
-
-                            <label class="flex items-center gap-2.5 pt-1 cursor-pointer app-text-sub text-sm font-medium text-red-600">
-                                <input type="checkbox" name="discount" value="1" @checked(!empty($filters['discount'])) onchange="this.form.submit()"
-                                       class="rounded border-zinc-300 text-[#0066cc] focus:ring-[#0066cc]">
-                                <span>{{ __('Только со скидкой') }}</span>
-                            </label>
-                        </div>
+                        <x-public-ui.price-range-filter :price-range="$facets['price_range'] ?? null" :filters="$filters" />
 
                         <!-- Бренды (выбранные всегда закреплены наверху) -->
                         @if(!empty($facets['brands']))

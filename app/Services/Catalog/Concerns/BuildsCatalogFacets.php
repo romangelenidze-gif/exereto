@@ -22,7 +22,7 @@ trait BuildsCatalogFacets
         $v = $targetVersion ?? $this->catalogVersion();
         $slug = (string) ($tile['slug'] ?? '');
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "category.facets.v4.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+        $cacheKey = "category.facets.v5.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
             $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
@@ -45,7 +45,7 @@ trait BuildsCatalogFacets
         $q = trim($query);
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v5.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v6.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
             $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
@@ -218,7 +218,7 @@ trait BuildsCatalogFacets
     private function computeMeiliFacets(string $searchQuery, array $baseClauses, array $filters, array $profile): array
     {
         if (!$this->isMeiliReady()) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null];
         }
 
         try {
@@ -228,11 +228,15 @@ trait BuildsCatalogFacets
                 || !empty($filters['color'])
                 || !empty($filters['size']);
 
+            $hasPriceFilter = !empty($filters['min_price']) || !empty($filters['max_price']);
             $needGender = $profile['show_gender'] || !empty($filters['genders']);
             $needSize = $profile['show_size'] || !empty($filters['size']);
 
             if (!$hasFacetFilters) {
                 $facetsToRequest = ['brand', 'feed', 'colour_main'];
+                if (!$hasPriceFilter) {
+                    $facetsToRequest[] = 'price';
+                }
                 if ($needGender) {
                     $facetsToRequest[] = 'gender';
                 }
@@ -249,8 +253,9 @@ trait BuildsCatalogFacets
                 ]);
 
                 $dist = $this->extractFacetDistribution($res);
+                $stats = $this->extractFacetStats($res);
 
-                return $this->formatFacetDistribution(
+                $formatted = $this->formatFacetDistribution(
                     $dist['brand'] ?? [],
                     $needGender ? ($dist['gender'] ?? []) : [],
                     $dist['colour_main'] ?? [],
@@ -259,6 +264,16 @@ trait BuildsCatalogFacets
                     $profile,
                     $dist['feed'] ?? []
                 );
+
+                $formatted['price_range'] = $this->computePriceHistogram(
+                    $searchQuery,
+                    $baseClauses,
+                    $filters,
+                    !$hasPriceFilter ? ($stats['price'] ?? null) : null,
+                    !$hasPriceFilter ? ($dist['price'] ?? null) : null
+                );
+
+                return $formatted;
             }
 
             $brandDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'brands', 'brand');
@@ -267,9 +282,186 @@ trait BuildsCatalogFacets
             $colorDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'color', 'colour_main');
             $sizeDist = $needSize ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'size', 'sizes_list') : [];
 
-            return $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile, $storeDist);
+            $formatted = $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile, $storeDist);
+            $formatted['price_range'] = $this->computePriceHistogram($searchQuery, $baseClauses, $filters);
+
+            return $formatted;
         } catch (\Throwable) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => []];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null];
+        }
+    }
+
+    /**
+     * 12-столбцовая гистограмма цен через Meilisearch multiSearch с умной отсечкой хвоста (p90).
+     */
+    private function computePriceHistogram(
+        string $searchQuery,
+        array $baseClauses,
+        array $filters,
+        ?array $prefetchedStats = null,
+        ?array $prefetchedDist = null
+    ): ?array {
+        try {
+            $clauses = array_merge($baseClauses, $this->buildUserFilterClauses($filters, 'price'));
+            $baseFilter = implode(' AND ', $clauses);
+
+            $priceStats = $prefetchedStats;
+            $priceDist = $prefetchedDist;
+
+            if ($priceStats === null) {
+                $res = $this->meiliIndex()->search($searchQuery, [
+                    'filter' => $baseFilter,
+                    'facets' => ['price'],
+                    'matchingStrategy' => 'all',
+                    'limit' => 0,
+                ]);
+                $statsAll = $this->extractFacetStats($res);
+                $distAll = $this->extractFacetDistribution($res);
+                $priceStats = $statsAll['price'] ?? null;
+                $priceDist = $distAll['price'] ?? [];
+            }
+
+            if (!is_array($priceStats) || !isset($priceStats['min'], $priceStats['max'])) {
+                return null;
+            }
+
+            $realMin = max(0.0, (float) $priceStats['min']);
+            $realMax = (float) $priceStats['max'];
+            if ($realMax <= $realMin + 1.0) {
+                return null;
+            }
+
+            $floorMin = (int) floor($realMin);
+            $ceilMax = (int) ceil($realMax);
+
+            // Оцениваем 90-й перцентиль из priceDist, чтобы редкий люкс не сжимал гистограмму влево
+            $visualCap = $ceilMax;
+            if (is_array($priceDist) && $priceDist !== []) {
+                $pairs = [];
+                $totalCnt = 0;
+                foreach ($priceDist as $pStr => $cnt) {
+                    $pVal = (float) $pStr;
+                    $cInt = (int) $cnt;
+                    if ($cInt > 0 && $pVal >= 0) {
+                        $pairs[] = [$pVal, $cInt];
+                        $totalCnt += $cInt;
+                    }
+                }
+                if ($totalCnt >= 10) {
+                    usort($pairs, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+                    $target = (int) ceil($totalCnt * 0.90);
+                    $acc = 0;
+                    $p90 = $realMax;
+                    foreach ($pairs as [$pVal, $cInt]) {
+                        $acc += $cInt;
+                        if ($acc >= $target) {
+                            $p90 = $pVal;
+                            break;
+                        }
+                    }
+                    $step = match (true) {
+                        $p90 <= 60 => 10,
+                        $p90 <= 200 => 25,
+                        $p90 <= 500 => 50,
+                        $p90 <= 1500 => 100,
+                        default => 250,
+                    };
+                    $roundedCap = (int) (ceil($p90 / $step) * $step);
+                    if ($roundedCap >= $floorMin + 10 && $ceilMax > (int) round($roundedCap * 1.18)) {
+                        $visualCap = $roundedCap;
+                    }
+                }
+            }
+
+            $hasOverflow = $ceilMax > $visualCap;
+            $regularCount = $hasOverflow ? 11 : 12;
+            $bucketWidth = ($visualCap - $floorMin) / $regularCount;
+
+            $buckets = [];
+            for ($i = 0; $i < $regularCount; $i++) {
+                $bMin = round($floorMin + $i * $bucketWidth, 2);
+                $bMax = ($i === $regularCount - 1) ? (float) $visualCap : round($floorMin + ($i + 1) * $bucketWidth, 2);
+                $buckets[] = [
+                    'min' => $bMin,
+                    'max' => $bMax,
+                    'count' => 0,
+                    'overflow' => false,
+                ];
+            }
+            if ($hasOverflow) {
+                $buckets[] = [
+                    'min' => (float) $visualCap,
+                    'max' => null,
+                    'count' => 0,
+                    'overflow' => true,
+                ];
+            }
+
+            // Точные количества товаров по 12 столбцам одним пакетным multiSearch
+            $usedMulti = false;
+            if (class_exists(\Meilisearch\Contracts\SearchQuery::class)) {
+                try {
+                    $indexUid = (new FeedProduct())->searchableAs();
+                    $queries = [];
+                    foreach ($buckets as $idx => $b) {
+                        if ($b['overflow']) {
+                            $rangeClause = 'price >= ' . $b['min'];
+                        } elseif ($idx === $regularCount - 1 && !$hasOverflow) {
+                            $rangeClause = 'price >= ' . $b['min'] . ' AND price <= ' . $b['max'];
+                        } else {
+                            $rangeClause = 'price >= ' . $b['min'] . ' AND price < ' . $b['max'];
+                        }
+                        $sq = (new \Meilisearch\Contracts\SearchQuery())
+                            ->setIndexUid($indexUid)
+                            ->setQuery($searchQuery)
+                            ->setFilter($baseFilter . ' AND ' . $rangeClause)
+                            ->setLimit(0);
+                        if (method_exists($sq, 'setMatchingStrategy')) {
+                            $sq->setMatchingStrategy('all');
+                        }
+                        $queries[] = $sq;
+                    }
+
+                    $multi = $this->meiliClient()->multiSearch($queries);
+                    $results = is_array($multi) ? ($multi['results'] ?? []) : [];
+                    if (count($results) === count($buckets)) {
+                        foreach ($results as $idx => $r) {
+                            $buckets[$idx]['count'] = (int) ($r['estimatedTotalHits'] ?? $r['totalHits'] ?? 0);
+                        }
+                        $usedMulti = true;
+                    }
+                } catch (\Throwable) {
+                    $usedMulti = false;
+                }
+            }
+
+            // Резервный расчёт из facetDistribution, если multiSearch недоступен
+            if (!$usedMulti && is_array($priceDist)) {
+                foreach ($priceDist as $pStr => $cnt) {
+                    $pVal = (float) $pStr;
+                    $cInt = (int) $cnt;
+                    if ($cInt <= 0) {
+                        continue;
+                    }
+                    if ($hasOverflow && $pVal >= $visualCap) {
+                        $buckets[$regularCount]['count'] += $cInt;
+                        continue;
+                    }
+                    $slot = (int) floor(($pVal - $floorMin) / max(0.01, $bucketWidth));
+                    $slot = max(0, min($regularCount - 1, $slot));
+                    $buckets[$slot]['count'] += $cInt;
+                }
+            }
+
+            return [
+                'min' => $floorMin,
+                'cap' => $visualCap,
+                'max' => $ceilMax,
+                'has_overflow' => $hasOverflow,
+                'buckets' => $buckets,
+            ];
+        } catch (\Throwable) {
+            return null;
         }
     }
 
