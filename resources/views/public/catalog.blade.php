@@ -282,8 +282,13 @@
             this.fetchAndSwap(url.pathname + url.search, true);
         },
         setPresetPrice(min, max) {
-            this.$refs.minPriceInput.value = min ?? '';
-            this.$refs.maxPriceInput.value = max ?? '';
+            const form = this.$refs.filterForm;
+            if (form) {
+                const minEl = form.querySelector('input[name="min_price"]');
+                const maxEl = form.querySelector('input[name="max_price"]');
+                if (minEl) minEl.value = min ?? '';
+                if (maxEl) maxEl.value = max ?? '';
+            }
             this.submitFilters();
         },
         removeArrayFilter(paramBase, val) {

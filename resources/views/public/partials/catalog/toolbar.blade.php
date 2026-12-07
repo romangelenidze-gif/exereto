@@ -61,13 +61,17 @@
                                 </svg>
                             </button>
                         @endforeach
-    @foreach($filters['tags'] ?? [] as$activeTag)
-        <button type="button" @click="removeTag(@js($activeTag))"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full app-text-xs font-medium bg-[#1d1d1f] text-white hover:bg-black/80 transition-colors cursor-pointer">
-            <span>{{ \App\Services\Catalog\ContextualFilterTaxonomy::tagLabel($activeTag) }}</span>
-            <span aria-hidden="true">&times;</span>
-        </button>
-    @endforeach
+                        @foreach($filters['tags'] ?? [] as $activeTag)
+                            <button type="button"
+                                    @click="removeTag(@js($activeTag))"
+                                    title="{{ __('Убрать фильтр') }}"
+                                    class="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-full text-xs font-medium bg-[#1d1d1f] hover:bg-[#3a3a3c] text-white transition-colors shrink-0 cursor-pointer">
+                                <span>{{ \App\Services\Catalog\ContextualFilterTaxonomy::tagLabel($activeTag) }}</span>
+                                <svg class="w-3.5 h-3.5 text-white/75" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        @endforeach
 
                         @if(!empty($filters['size']))
                             <button type="button"
