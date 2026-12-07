@@ -894,13 +894,12 @@ body.overflow-hidden {
    13. ДЕТАЛЬНАЯ СТРАНИЦА ТОВАРА (PDP)
    ========================================================================== */
 
-:root {
-    --ex-photo-dissolve: brightness(1.05) contrast(1.09);
+.apple-photo-lift {
+    filter: none;
 }
 
-.apple-photo-lift,
-.ex-photo-dissolve {
-    filter: var(--ex-photo-dissolve);
+.ex-dissolve-grey {
+    filter: url(#ex-grey-dissolve);
 }
 
 .apple-pdp {
@@ -1040,7 +1039,7 @@ html .pswp {
 }
 
 .pswp__img {
-    filter: var(--ex-photo-dissolve);
+    filter: none;
 }
 
 .apple-pdp-info {
@@ -1235,9 +1234,6 @@ html .pswp {
     flex-shrink: 0;
 }
 
-.adidas-product-top img {
-    filter: var(--ex-photo-dissolve);
-}
 
 .adidas-product-bottom {
     background-color: #ffffff;

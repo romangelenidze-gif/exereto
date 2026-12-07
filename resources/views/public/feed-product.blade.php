@@ -108,7 +108,7 @@
                                          loading="lazy"
                                          decoding="async"
                                          fetchpriority="low"
-                                         class="w-full h-full object-contain p-1 apple-photo-lift">
+                                         class="w-full h-full object-contain p-1 {{ ($product->feed ?? '') === 'adidas' ? 'ex-dissolve-grey' : '' }}">
                                     <span class="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-sm font-semibold">
                                         +{{ $overflowCount }}
                                     </span>
@@ -124,7 +124,7 @@
                                          loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
                                          decoding="async"
                                          fetchpriority="low"
-                                         class="max-w-full max-h-full object-contain apple-photo-lift">
+                                         class="max-w-full max-h-full object-contain {{ ($product->feed ?? '') === 'adidas' ? 'ex-dissolve-grey' : '' }}">
                                 </button>
                             @endif
                         @endforeach
@@ -170,7 +170,7 @@
                                  src="{{ $images[0] }}"
                                  alt="{{ $title }}"
                                  fetchpriority="high"
-                                 class="max-w-full max-h-full object-contain transition-opacity duration-200 apple-photo-lift">
+                                 class="max-w-full max-h-full object-contain transition-opacity duration-200 {{ ($product->feed ?? '') === 'adidas' ? 'ex-dissolve-grey' : '' }}">
                         </button>
 
                         <span class="pointer-events-none absolute right-1 bottom-1 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5f5f7] text-zinc-600 text-xs font-medium">
@@ -230,7 +230,7 @@
                                title="{{ $cw->colour }}"
                                class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
                                 @if($cw->image_url)
-                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="apple-photo-lift">
+                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="{{ ($cw->feed ?? '') === 'adidas' ? 'ex-dissolve-grey' : '' }}">
                                 @endif
                             </a>
                         @endforeach
@@ -295,7 +295,7 @@
                                title="{{ $cw->colour }}"
                                class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
                                 @if($cw->image_url)
-                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="apple-photo-lift">
+                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="{{ ($cw->feed ?? '') === 'adidas' ? 'ex-dissolve-grey' : '' }}">
                                 @endif
                             </a>
                         @endforeach
