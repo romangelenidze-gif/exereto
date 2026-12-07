@@ -148,6 +148,7 @@ class FeedProduct extends Model
             'gender' => (string) ($this->gender ?? 'unisex'),
             'colour_main' => $colourMain,
             'sizes_list' => $this->extractSearchableSizeLabels(),
+            'spec_tags' => \App\Services\Catalog\ContextualFilterTaxonomy::extractForProduct($this),
             'tile_slugs' => $tileSlugs,
             'sub_keys' => $subKeys,
             'image_url' => (string) ($this->image_url ?? ''),

@@ -92,6 +92,7 @@
     $activeFiltersCount = count($filters['brands'] ?? [])
         + count($filters['stores'] ?? [])
         + count($filters['genders'] ?? [])
+        + count($filters['tags'] ?? [])
         + (!empty($filters['size']) ? 1 : 0)
         + (!empty($filters['color']) ? 1 : 0)
         + (!empty($filters['discount']) ? 1 : 0)
@@ -101,9 +102,12 @@
 <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-20"
      x-data="{
         loading: false,
+        filtering: false,
+        filterAbortCtrl: null,
         mobileFiltersOpen: false,
         showAllBrands: false,
         showAllStores: false,
+        expandedTagGroups: {},
         loadingMore: false,
         initialQuery: @js($searchQuery ?? ''),
         query: @js($searchQuery ?? ''),
@@ -185,98 +189,151 @@
             this.loading = true;
             window.location.href = item.url || `{{ route('product-search') }}?q=${encodeURIComponent(item.value)}`;
         },
+        buildFilterUrl() {
+            const form = this.$refs.filterForm;
+            const base = new URL(form.getAttribute('action') || window.location.pathname, window.location.origin);
+            const params = new URLSearchParams();
+            const fd = new FormData(form);
+            for (const [k, rawVal] of fd.entries()) {
+                const v = String(rawVal).trim();
+                if (v === '' || k === 'page') continue;
+                if (k === 'sort' && v === 'relevance') continue;
+                params.append(k, v);
+            }
+            const qs = params.toString();
+            return base.pathname + (qs ? '?' + qs : '');
+        },
+        submitFilters() {
+            if (!this.$refs.filterForm) return;
+            if (window.innerWidth < 1024) this.mobileFiltersOpen = false;
+            this.fetchAndSwap(this.buildFilterUrl(), true);
+        },
+        async fetchAndSwap(targetUrl, pushHistory = true) {
+            if (this.filterAbortCtrl) this.filterAbortCtrl.abort();
+            this.filterAbortCtrl = new AbortController();
+            this.filtering = true;
+
+            const savedScroll = {};
+            document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
+                const key = el.getAttribute('data-scroll-key');
+                if (key && el.scrollTop > 0) savedScroll[key] = el.scrollTop;
+            });
+
+            try {
+                const resp = await fetch(targetUrl, {
+                    signal: this.filterAbortCtrl.signal,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
+                    credentials: 'same-origin',
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const html = await resp.text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const newSidebar = doc.getElementById('catalog-sidebar-slot');
+                const newResults = doc.getElementById('catalog-results-slot');
+                const curSidebar = document.getElementById('catalog-sidebar-slot');
+                const curResults = document.getElementById('catalog-results-slot');
+                if (!newSidebar || !newResults || !curSidebar || !curResults) {
+                    window.location.href = targetUrl;
+                    return;
+                }
+
+                const finalUrl = resp.url || targetUrl;
+                if (pushHistory) {
+                    window.history.pushState({ catalogSwap: true }, '', finalUrl);
+                }
+                if (doc.title) document.title = doc.title;
+
+                curSidebar.innerHTML = newSidebar.innerHTML;
+                curResults.innerHTML = newResults.innerHTML;
+
+                this.currentPage = Number(newResults.dataset.currentPage || 1);
+                this.lastPage = Number(newResults.dataset.lastPage || 1);
+                this.totalItems = Number(newResults.dataset.totalItems || 0);
+                this.shownCount = Number(newResults.dataset.shownCount || 0);
+                this.autoLoadsLeft = 3;
+                this.loadingMore = false;
+
+                this.$nextTick(() => {
+                    document.querySelectorAll('#catalog-sidebar-slot [data-scroll-key], #catalog-sidebar-slot').forEach(el => {
+                        const key = el.getAttribute('data-scroll-key');
+                        if (key && savedScroll[key]) el.scrollTop = savedScroll[key];
+                    });
+                    this.setupAutoLoad();
+                    const topAnchor = curResults.getBoundingClientRect().top;
+                    if (topAnchor < -160) {
+                        window.scrollTo({ top: Math.max(0, window.scrollY + topAnchor - 88), behavior: 'smooth' });
+                    }
+                });
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+                window.location.href = targetUrl;
+            } finally {
+                this.filtering = false;
+            }
+        },
+        interceptCatalogClick(e) {
+            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            const a = e.target.closest('a[href]');
+            if (!a || a.target === '_blank' || a.getAttribute('rel') === 'next' || a.hasAttribute('data-no-swap')) return;
+            const url = new URL(a.href, window.location.origin);
+            if (url.origin !== window.location.origin || url.pathname !== window.location.pathname) return;
+            e.preventDefault();
+            if (window.innerWidth < 1024) this.mobileFiltersOpen = false;
+            this.fetchAndSwap(url.pathname + url.search, true);
+        },
         setPresetPrice(min, max) {
             this.$refs.minPriceInput.value = min ?? '';
             this.$refs.maxPriceInput.value = max ?? '';
-            this.loading = true;
-            this.$refs.filterForm.submit();
+            this.submitFilters();
         },
-        removeBrand(brand) {
+        removeArrayFilter(paramBase, val) {
             let matched = false;
-            this.$refs.filterForm.querySelectorAll('input[name=&quot;brands[]&quot;]').forEach(el => {
-                if (el.value === brand) {
-                    el.checked = false;
-                    matched = true;
-                }
-            });
-            this.loading = true;
+            const form = this.$refs.filterForm;
+            if (form) {
+                form.querySelectorAll(`input[name="${paramBase}[]"]`).forEach(el => {
+                    if (el.value === val) {
+                        el.checked = false;
+                        matched = true;
+                    }
+                });
+            }
             if (matched) {
-                this.$refs.filterForm.submit();
+                this.submitFilters();
                 return;
             }
             const url = new URL(window.location.href);
-            for (const [k, v] of Array.from(url.searchParams.entries())) {
-                if ((k === 'brands[]' || /^brands\[\d+\]$/.test(k)) && v === brand) {
-                    url.searchParams.delete(k);
-                }
+            const re = new RegExp(`^${paramBase}\[\d*\]$`);
+            const kept = [];
+            for (const [k, v] of url.searchParams.entries()) {
+                if (k === 'page') continue;
+                if (re.test(k) && v === val) continue;
+                kept.push([k, v]);
             }
-            url.searchParams.delete('page');
-            window.location.href = url.toString();
+            const nextParams = new URLSearchParams();
+            kept.forEach(([k, v]) => nextParams.append(k, v));
+            const qs = nextParams.toString();
+            this.fetchAndSwap(url.pathname + (qs ? '?' + qs : ''), true);
         },
-        removeStore(store) {
-            let matched = false;
-            this.$refs.filterForm.querySelectorAll('input[name=&quot;stores[]&quot;]').forEach(el => {
-                if (el.value === store) {
-                    el.checked = false;
-                    matched = true;
-                }
-            });
-            this.loading = true;
-            if (matched) {
-                this.$refs.filterForm.submit();
-                return;
-            }
-            const url = new URL(window.location.href);
-            for (const [k, v] of Array.from(url.searchParams.entries())) {
-                if ((k === 'stores[]' || /^stores\[\d+\]$/.test(k)) && v === store) {
-                    url.searchParams.delete(k);
-                }
-            }
-            url.searchParams.delete('page');
-            window.location.href = url.toString();
-        },
-        removeGender(code) {
-            let matched = false;
-            this.$refs.filterForm.querySelectorAll('input[name=&quot;genders[]&quot;]').forEach(el => {
-                if (el.value === code) {
-                    el.checked = false;
-                    matched = true;
-                }
-            });
-            this.loading = true;
-            if (matched) {
-                this.$refs.filterForm.submit();
-                return;
-            }
-            const url = new URL(window.location.href);
-            for (const [k, v] of Array.from(url.searchParams.entries())) {
-                if ((k === 'genders[]' || /^genders\[\d+\]$/.test(k)) && v === code) {
-                    url.searchParams.delete(k);
-                }
-            }
-            url.searchParams.delete('page');
-            window.location.href = url.toString();
-        },
+        removeBrand(brand) { this.removeArrayFilter('brands', brand); },
+        removeStore(store) { this.removeArrayFilter('stores', store); },
+        removeGender(code) { this.removeArrayFilter('genders', code); },
+        removeTag(tag) { this.removeArrayFilter('tags', tag); },
         toggleSize(sz) {
             this.$refs.sizeInput.value = (this.$refs.sizeInput.value === sz) ? '' : sz;
-            this.loading = true;
-            this.$refs.filterForm.submit();
+            this.submitFilters();
         },
         toggleColor(col) {
             this.$refs.colorInput.value = (this.$refs.colorInput.value === col) ? '' : col;
-            this.loading = true;
-            this.$refs.filterForm.submit();
+            this.submitFilters();
         },
         selectSub(idx) {
             if (!this.$refs.subInput) return;
             this.$refs.subInput.value = (String(this.$refs.subInput.value) === String(idx)) ? '' : idx;
-            this.loading = true;
-            this.$refs.filterForm.submit();
+            this.submitFilters();
         },
         setSort(val) {
             this.$refs.sortInput.value = val;
-            this.loading = true;
-            this.$refs.filterForm.submit();
+            this.submitFilters();
         },
         loadMore(isAuto = false) {
             if (this.loadingMore || this.currentPage >= this.lastPage) return;
@@ -318,7 +375,9 @@
             });
         }
      }"
-     @pageshow.window="loading = false"
+     @pageshow.window="loading = false; filtering = false"
+     @popstate.window="fetchAndSwap(window.location.pathname + window.location.search, false)"
+     @click="interceptCatalogClick($event)"
 >
     <!-- Оверлей загрузки -->
     <template x-teleport="body">
@@ -366,7 +425,13 @@
             @include('public.partials.catalog.filters-sidebar')
 
             <!-- ПРАВАЯ ЧАСТЬ: ЗАГОЛОВОК, ПОДКАТЕГОРИИ, ПАНЕЛЬ БЫСТРЫХ ФИЛЬТРОВ И СЕТКА ТОВАРОВ -->
-            <div class="space-y-5 sm:space-y-6 min-w-0">
+            <div id="catalog-results-slot"
+                 data-current-page="{{ (int) $pagination['current_page'] }}"
+                 data-last-page="{{ (int) $pagination['last_page'] }}"
+                 data-total-items="{{ (int) $pagination['total'] }}"
+                 data-shown-count="{{ count($products) }}"
+                 :style="filtering ? 'opacity:0.55;pointer-events:none;transition:opacity 140ms ease;' : 'opacity:1;transition:opacity 160ms ease;'"
+                 class="space-y-5 sm:space-y-6 min-w-0">
 
                 <!-- Заголовок + счётчик моделей в единой типографике -->
                 <div class="flex flex-wrap items-baseline gap-3">

@@ -39,6 +39,7 @@ class ProductSearchController extends Controller
             'genders' => array_values(array_filter((array) $request->input('genders', []))),
             'size' => trim((string) $request->input('size', '')),
             'color' => trim((string) $request->input('color', '')),
+            'tags' => array_values(array_unique(array_filter(array_map('trim', (array) $request->input('tags', []))))),
             'discount' => $request->boolean('discount'),
             'sort' => in_array($request->input('sort'), ['relevance', 'price_asc', 'price_desc', 'discount_desc'], true)
                 ? $request->input('sort')
@@ -63,6 +64,7 @@ class ProductSearchController extends Controller
             $filters['genders'] !== [],
             $filters['size'] !== '',
             $filters['color'] !== '',
+            $filters['tags'] !== [],
             $filters['discount'],
             $compareOnly,
             $mode !== null,

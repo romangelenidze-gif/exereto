@@ -20,7 +20,6 @@
             'presets' => 'ფასის დიაპაზონები',
             'reset' => 'განულება',
             'discount' => 'მხოლოდ ფასდაკლებით',
-            'items' => 'ნივთი',
         ],
         'en' => [
             'price' => 'Price',
@@ -31,7 +30,6 @@
             'presets' => 'Price ranges',
             'reset' => 'Reset price',
             'discount' => 'Discounts only',
-            'items' => 'items',
         ],
         'el' => [
             'price' => 'Τιμή',
@@ -42,7 +40,6 @@
             'presets' => 'Εύρος τιμής',
             'reset' => 'Επαναφορά',
             'discount' => 'Μόνο με έκπτωση',
-            'items' => 'προϊόντα',
         ],
         default => [
             'price' => 'Цена',
@@ -53,7 +50,6 @@
             'presets' => 'Готовые диапазоны',
             'reset' => 'Сбросить цену',
             'discount' => 'Только со скидкой',
-            'items' => 'товаров',
         ],
     };
 
@@ -100,12 +96,11 @@
             $bMax = isset($b['max']) && $b['max'] !== null
                 ? (int) ceil($currency->convert((float) $b['max']))
                 : null;
-            $pct = $cnt > 0 ? max(12, (int) round(($cnt / $maxCount) * 100)) : 0;
+            $pct = $cnt > 0 ? max(10, (int) round(($cnt / $maxCount) * 100)) : 0;
 
             $bars[] = [
                 'min' => $bMin,
                 'max' => $bMax,
-                'count' => $cnt,
                 'pct' => $pct,
                 'overflow' => (bool) ($b['overflow'] ?? false),
             ];
@@ -174,67 +169,52 @@
             ['min' => '', 'max' => $defaults[0], 'label' => str_replace(':val', $defaults[0] . ' ' . $symbol, $ui['up_to'])],
             ['min' => $defaults[0], 'max' => $defaults[1], 'label' => "{$defaults[0]} – {$defaults[1]} {$symbol}"],
             ['min' => $defaults[1], 'max' => $defaults[2], 'label' => "{$defaults[1]} – {$defaults[2]} {$symbol}"],
-            ['min' => $defaults[2], 'max' => '', 'label' => str_replace(':val',$defaults[2] . ' ' . $symbol,$ui['above'])],
+            ['min' => $defaults[2], 'max' => '', 'label' => str_replace(':val', $defaults[2] . ' ' . $symbol, $ui['above'])],
         ];
     }
 
-    $activeMin = isset($filters['min_price']) && $filters['min_price'] !== '' &&$filters['min_price'] !== null
+    $activeMin = isset($filters['min_price']) && $filters['min_price'] !== '' && $filters['min_price'] !== null
         ? (int) round((float) $filters['min_price'])
         : null;
-    $activeMax = isset($filters['max_price']) && $filters['max_price'] !== '' &&$filters['max_price'] !== null
+    $activeMax = isset($filters['max_price']) && $filters['max_price'] !== '' && $filters['max_price'] !== null
         ? (int) round((float) $filters['max_price'])
         : null;
 
-    $initMin =$activeMin !== null ? max($dispMin, min($dispCap, $activeMin)) :$dispMin;
-    $initMax =$activeMax !== null ? max($initMin, min($dispCap, $activeMax)) :$dispCap;
+    $initMin = $activeMin !== null ? max($dispMin, min($dispCap, $activeMin)) : $dispMin;
+    $initMax = $activeMax !== null ? max($initMin, min($dispCap, $activeMax)) : $dispCap;
 @endphp
 
 @once
 <style>
     .ex-price-hist {
         position: relative;
-        height: 50px;
-        display: flex;
-        align-items: stretch;
-        gap: 2px;
-        padding: 0 7px 6px;
-        user-select: none;
-        z-index: 10;
-    }
-    .ex-price-col {
-        flex: 1 1 0%;
-        min-width: 0;
-        height: 100%;
+        height: 46px;
         display: flex;
         align-items: flex-end;
-        cursor: pointer;
-        border: 0;
-        padding: 0;
-        background: transparent;
+        gap: 2px;
+        padding: 0 7px;
+        user-select: none;
+        pointer-events: none;
     }
     .ex-price-bar {
-        width: 100%;
+        flex: 1 1 0%;
+        min-width: 0;
         border-radius: 3px 3px 0 0;
-        transition: background-color 0.12s ease, transform 0.12s ease;
+        transition: background-color 0.15s ease;
     }
     .ex-price-bar--on {
-        background-color: #cfd5e2;
+        background-color: #d5d9e2;
     }
     .ex-price-bar--off {
         background-color: #eceef2;
     }
-    .ex-price-bar--hover {
-        background-color: #2f55c8;
-    }
     .ex-slider-wrap {
         position: relative;
-        height: 20px;
-        margin-top: -10px;
+        height: 22px;
+        margin-top: -11px;
         display: flex;
         align-items: center;
         user-select: none;
-        pointer-events: none;
-        z-index: 20;
     }
     .ex-slider-track {
         position: relative;
@@ -242,7 +222,6 @@
         height: 3px;
         border-radius: 9999px;
         background-color: #d5d9e2;
-        pointer-events: none;
     }
     .ex-slider-fill {
         position: absolute;
@@ -250,7 +229,6 @@
         bottom: 0;
         border-radius: 9999px;
         background-color: #2f55c8;
-        transition: left 0.08s ease, right 0.08s ease;
     }
     .ex-range-input {
         -webkit-appearance: none;
@@ -260,7 +238,7 @@
         right: 0;
         top: 0;
         width: 100%;
-        height: 20px;
+        height: 22px;
         margin: 0;
         padding: 0;
         background: transparent;
@@ -278,11 +256,11 @@
         border: 2.5px solid #ffffff;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
         cursor: grab;
-        transition: transform 0.12s ease, background-color 0.12s ease;
+        transition: transform 0.12s ease;
     }
     .ex-range-input::-webkit-slider-thumb:active {
         cursor: grabbing;
-        transform: scale(1.12);
+        transform: scale(1.1);
     }
     .ex-range-input::-moz-range-thumb {
         pointer-events: auto;
@@ -293,7 +271,7 @@
         border: 2.5px solid #ffffff;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
         cursor: grab;
-        transition: transform 0.12s ease, background-color 0.12s ease;
+        transition: transform 0.12s ease;
     }
     .ex-range-input::-webkit-slider-runnable-track {
         background: transparent;
@@ -310,10 +288,13 @@
         width: 224px;
         z-index: 50;
     }
-    .ex-price-input--preview {
-        border-color: #2f55c8 !important;
-        color: #2f55c8 !important;
-        background-color: #f4f7ff !important;
+    .ex-price-num::-webkit-outer-spin-button,
+    .ex-price-num::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    .ex-price-num {
+        -moz-appearance: textfield;
     }
 </style>
 @endonce
@@ -324,7 +305,6 @@
         boundCap: {{ $dispCap }},
         hasOverflow: @js($hasOverflow),
         symbol: @js($symbol),
-        itemsWord: @js($ui['items']),
         bars: @js($bars),
         presets: @js($presets),
         sliderMin: {{ $initMin }},
@@ -334,59 +314,17 @@
         origMin: @js($activeMin !== null ? (string) $activeMin : ''),
         origMax: @js($activeMax !== null ? (string) $activeMax : ''),
         openPresets: false,
-        hoveredIdx: null,
-        editingField: null,
 
         get hasActivePrice() {
             return this.inputMin !== '' || this.inputMax !== '';
         },
-        get hoveredBar() {
-            return (this.hoveredIdx !== null && this.bars[this.hoveredIdx]) ? this.bars[this.hoveredIdx] : null;
-        },
-        get isPreviewing() {
-            return this.hoveredBar !== null && this.editingField === null;
-        },
-        get effectiveMin() {
-            if (this.isPreviewing) {
-                return Math.max(this.boundMin, Math.min(this.boundCap, this.hoveredBar.min));
-            }
-            return this.sliderMin;
-        },
-        get effectiveMax() {
-            if (this.isPreviewing) {
-                if (this.hoveredBar.overflow || this.hoveredBar.max === null) {
-                    return this.boundCap;
-                }
-                return Math.max(this.boundMin, Math.min(this.boundCap, this.hoveredBar.max));
-            }
-            return this.sliderMax;
-        },
-        get displayMinText() {
-            if (this.isPreviewing) {
-                return String(this.hoveredBar.min);
-            }
-            return this.inputMin;
-        },
-        get displayMaxText() {
-            if (this.isPreviewing) {
-                return (this.hoveredBar.overflow || this.hoveredBar.max === null)
-                    ? (this.boundCap + '+')
-                    : String(this.hoveredBar.max);
-            }
-            return this.inputMax;
-        },
-        get hoverCaption() {
-            if (!this.isPreviewing) return '';
-            const b = this.hoveredBar;
-            return b.count + ' ' + this.itemsWord;
-        },
         get minPct() {
             const span = Math.max(1, this.boundCap - this.boundMin);
-            return Math.max(0, Math.min(100, ((this.effectiveMin - this.boundMin) / span) * 100));
+            return Math.max(0, Math.min(100, ((this.sliderMin - this.boundMin) / span) * 100));
         },
         get maxPct() {
             const span = Math.max(1, this.boundCap - this.boundMin);
-            return Math.max(0, Math.min(100, ((this.effectiveMax - this.boundMin) / span) * 100));
+            return Math.max(0, Math.min(100, ((this.sliderMax - this.boundMin) / span) * 100));
         },
         get minPlaceholder() {
             return this.boundMin + ' ' + this.symbol;
@@ -394,34 +332,14 @@
         get maxPlaceholder() {
             return this.boundCap + (this.hasOverflow ? '+ ' : ' ') + this.symbol;
         },
-        barClass(bar, idx) {
-            if (this.isPreviewing) {
-                return this.hoveredIdx === idx ? 'ex-price-bar--hover' : 'ex-price-bar--off';
-            }
+        isBarActive(bar) {
             if (bar.overflow) {
-                return this.sliderMax >= this.boundCap ? 'ex-price-bar--on' : 'ex-price-bar--off';
+                return this.sliderMax >= this.boundCap;
             }
             const bMax = bar.max !== null ? bar.max : this.boundCap;
-            return (bMax >= this.sliderMin && bar.min <= this.sliderMax) ? 'ex-price-bar--on' : 'ex-price-bar--off';
-        },
-        pickBar(idx) {
-            const b = this.bars[idx];
-            if (!b) return;
-            const newMin = b.min <= this.boundMin ? '' : String(b.min);
-            const newMax = (b.overflow || b.max === null || b.max >= this.boundCap) ? '' : String(b.max);
-            this.inputMin = newMin;
-            this.inputMax = newMax;
-            this.sliderMin = newMin !== '' ? Math.max(this.boundMin, Math.min(this.boundCap, Number(newMin))) : this.boundMin;
-            this.sliderMax = newMax !== '' ? Math.max(this.sliderMin, Math.min(this.boundCap, Number(newMax))) : this.boundCap;
-            this.hoveredIdx = null;
-            const form = this.$el.closest('form');
-            if (!form) return;
-            this.$refs.minPriceInput.value = this.inputMin;
-            this.$refs.maxPriceInput.value = this.inputMax;
-            form.submit();
+            return bMax >= this.sliderMin && bar.min <= this.sliderMax;
         },
         onSlideMin(e) {
-            this.hoveredIdx = null;
             let v = Math.round(Number(e.target.value));
             if (v > this.sliderMax) {
                 v = this.sliderMax;
@@ -431,7 +349,6 @@
             this.inputMin = v <= this.boundMin ? '' : String(v);
         },
         onSlideMax(e) {
-            this.hoveredIdx = null;
             let v = Math.round(Number(e.target.value));
             if (v < this.sliderMin) {
                 v = this.sliderMin;
@@ -440,32 +357,24 @@
             this.sliderMax = v;
             this.inputMax = v >= this.boundCap ? '' : String(v);
         },
-        onTypeMin(e) {
-            const clean = String(e.target.value || '').replace(/[^\d]/g, '');
-            this.inputMin = clean;
-            e.target.value = clean;
-            const n = clean !== '' ? Number(clean) : this.boundMin;
-            this.sliderMin = Math.max(this.boundMin, Math.min(this.sliderMax, n));
-        },
-        onTypeMax(e) {
-            const clean = String(e.target.value || '').replace(/[^\d]/g, '');
-            this.inputMax = clean;
-            e.target.value = clean;
-            const n = clean !== '' ? Number(clean) : this.boundCap;
-            this.sliderMax = Math.max(this.sliderMin, Math.min(this.boundCap, n));
+        submitForm() {
+            const form = this.$el.closest('form');
+            if (!form) return;
+            this.$refs.minPriceInput.value = this.inputMin;
+            this.$refs.maxPriceInput.value = this.inputMax;
+            if (typeof form.requestSubmit === 'function') {
+                form.requestSubmit();
+            } else {
+                form.submit();
+            }
         },
         syncAndSubmit() {
             if (this.inputMin === this.origMin && this.inputMax === this.origMax) {
                 return;
             }
-            const form = this.$el.closest('form');
-            if (!form) return;
-            this.$refs.minPriceInput.value = this.inputMin;
-            this.$refs.maxPriceInput.value = this.inputMax;
-            form.submit();
+            this.submitForm();
         },
         applyManualInput() {
-            this.editingField = null;
             const minNum = this.inputMin !== '' ? Math.max(0, Math.round(Number(this.inputMin))) : null;
             const maxNum = this.inputMax !== '' ? Math.max(0, Math.round(Number(this.inputMax))) : null;
             if (minNum !== null && maxNum !== null && minNum > maxNum) {
@@ -481,11 +390,7 @@
             this.inputMin = p.min !== '' ? String(p.min) : '';
             this.inputMax = p.max !== '' ? String(p.max) : '';
             this.openPresets = false;
-            const form = this.$el.closest('form');
-            if (!form) return;
-            this.$refs.minPriceInput.value = this.inputMin;
-            this.$refs.maxPriceInput.value = this.inputMax;
-            form.submit();
+            this.submitForm();
         },
         resetPrice() {
             this.inputMin = '';
@@ -493,28 +398,17 @@
             this.sliderMin = this.boundMin;
             this.sliderMax = this.boundCap;
             this.openPresets = false;
-            this.hoveredIdx = null;
-            const form = this.$el.closest('form');
-            if (!form) return;
-            this.$refs.minPriceInput.value = '';
-            this.$refs.maxPriceInput.value = '';
-            form.submit();
+            this.submitForm();
         }
      }"
      @click.outside="openPresets = false">
 
-    {{-- Заголовок + live-счётчик столбика при hover или кнопка сброса --}}
-    <div class="flex items-center justify-between gap-2 min-h-[18px]">
+    <div class="flex items-center justify-between gap-2">
         <div class="{{ $compact ? 'text-xs font-bold' : 'app-text-xs font-semibold' }} uppercase tracking-wider text-[#1d1d1f]">
-            {{ $ui['price'] }}, {{$symbol }}
+            {{ $ui['price'] }}, {{ $symbol }}
         </div>
-        <span x-show="isPreviewing"
-              x-cloak
-              class="text-[11px] font-semibold tabular-nums"
-              style="color: #2f55c8;"
-              x-text="hoverCaption"></span>
         <button type="button"
-                x-show="!isPreviewing && hasActivePrice"
+                x-show="hasActivePrice"
                 x-cloak
                 @click="resetPrice()"
                 class="text-[11px] font-medium text-[#0066cc] hover:underline cursor-pointer">
@@ -525,22 +419,13 @@
     <input type="hidden" name="min_price" x-ref="minPriceInput" value="{{ $activeMin !== null ? (string) $activeMin : '' }}">
     <input type="hidden" name="max_price" x-ref="maxPriceInput" value="{{ $activeMax !== null ? (string) $activeMax : '' }}">
 
-    {{-- Интерактивная гистограмма (hover -> предпросмотр цен, click -> фиксация) + двойной ползунок --}}
     @if($hasHistogram)
         <div style="padding-top: 4px; padding-bottom: 4px;">
-            <div class="ex-price-hist" @mouseleave="hoveredIdx = null">
+            <div class="ex-price-hist" aria-hidden="true">
                 <template x-for="(bar, idx) in bars" :key="idx">
-                    <button type="button"
-                            class="ex-price-col"
-                            @mouseenter="hoveredIdx = idx"
-                            @focus="hoveredIdx = idx"
-                            @blur="if (hoveredIdx === idx) hoveredIdx = null"
-                            @click="pickBar(idx)"
-                            :aria-label="(bar.overflow ? (bar.min + '+ ' + symbol) : (bar.min + '–' + bar.max + ' ' + symbol)) + ' (' + bar.count + ' ' + itemsWord + ')'">
-                        <span class="ex-price-bar"
-                              :class="barClass(bar, idx)"
-                              :style="'height:' + (bar.pct > 0 ? bar.pct : 0) + '%'"></span>
-                    </button>
+                    <div class="ex-price-bar"
+                         :class="isBarActive(bar) ? 'ex-price-bar--on' : 'ex-price-bar--off'"
+                         :style="'height:' + (bar.pct > 0 ? bar.pct : 0) + '%'"></div>
                 </template>
             </div>
 
@@ -554,8 +439,8 @@
                        min="{{ $dispMin }}"
                        max="{{ $dispCap }}"
                        step="1"
-                       :value="effectiveMin"
-                       :style="'z-index:' + (effectiveMin >= boundCap - Math.max(1, (boundCap - boundMin) * 0.1) ? 30 : 20)"
+                       :value="sliderMin"
+                       :style="'z-index:' + (sliderMin >= boundCap - Math.max(1, (boundCap - boundMin) * 0.1) ? 30 : 20)"
                        @input="onSlideMin($event)"
                        @change="syncAndSubmit()"
                        aria-label="{{ $ui['from'] }}"
@@ -565,7 +450,7 @@
                        min="{{ $dispMin }}"
                        max="{{ $dispCap }}"
                        step="1"
-                       :value="effectiveMax"
+                       :value="sliderMax"
                        style="z-index: 25;"
                        @input="onSlideMax($event)"
                        @change="syncAndSubmit()"
@@ -575,7 +460,6 @@
         </div>
     @endif
 
-    {{-- Компактная строка: [v дропдаун пресетов] [от] до [до] --}}
     <div class="relative flex items-center gap-1.5">
         <button type="button"
                 @click="openPresets = !openPresets"
@@ -590,31 +474,26 @@
             </svg>
         </button>
 
-        <input type="text"
+        <input type="number"
+               min="0"
                inputmode="numeric"
-               :value="displayMinText"
+               x-model="inputMin"
                :placeholder="minPlaceholder"
-               :class="isPreviewing ? 'ex-price-input--preview' : ''"
-               @focus="editingField = 'min'; hoveredIdx = null"
-               @input="onTypeMin($event)"
                @keydown.enter.prevent="applyManualInput()"
                @blur="applyManualInput()"
-               class="w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums transition-colors">
+               class="ex-price-num w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums">
 
         <span class="text-[11px] text-[#6e6e73] shrink-0">{{ $ui['to'] }}</span>
 
-        <input type="text"
+        <input type="number"
+               min="0"
                inputmode="numeric"
-               :value="displayMaxText"
+               x-model="inputMax"
                :placeholder="maxPlaceholder"
-               :class="isPreviewing ? 'ex-price-input--preview' : ''"
-               @focus="editingField = 'max'; hoveredIdx = null"
-               @input="onTypeMax($event)"
                @keydown.enter.prevent="applyManualInput()"
                @blur="applyManualInput()"
-               class="w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums transition-colors">
+               class="ex-price-num w-full min-w-0 h-9 px-2.5 text-center text-xs font-medium text-[#1d1d1f] placeholder:text-[#6e6e73] rounded-full bg-white border border-black/15 focus:border-[#0066cc] outline-none tabular-nums">
 
-        {{-- Всплывающий дропдаун с готовыми интервалами цен --}}
         <div x-show="openPresets"
              x-cloak
              x-transition.opacity.duration.120ms
@@ -640,9 +519,8 @@
         </div>
     </div>
 
-    {{-- Только со скидкой --}}
     <label class="flex items-center gap-2.5 pt-1 cursor-pointer {{ $compact ? 'text-xs' : 'app-text-sub text-sm' }} font-medium text-red-600">
-        <input type="checkbox" name="discount" value="1" @checked(!empty($filters['discount'])) onchange="this.form.submit()"
+        <input type="checkbox" name="discount" value="1" @checked(!empty($filters['discount'])) onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"
                class="rounded border-zinc-300 text-[#0066cc] focus:ring-[#0066cc]">
         <span>{{ $ui['discount'] }}</span>
     </label>

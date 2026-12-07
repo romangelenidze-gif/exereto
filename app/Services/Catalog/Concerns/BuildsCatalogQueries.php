@@ -200,6 +200,13 @@ trait BuildsCatalogQueries
         if (!empty($filters['color'])) {
             $out['color'] = trim((string) $filters['color']);
         }
+        if (!empty($filters['tags'])) {
+            $tg = array_values(array_unique(array_filter(array_map('trim', (array) $filters['tags']))));
+            sort($tg);
+            if ($tg !== []) {
+                $out['tags'] = $tg;
+            }
+        }
         if (!empty($filters['discount'])) {
             $out['discount'] = true;
         }
@@ -267,6 +274,16 @@ trait BuildsCatalogQueries
 
         if ($except !== 'color' && !empty($filters['color'])) {
             $clauses[] = 'colour_main = ' . $this->meiliQuote((string) $filters['color']);
+        }
+
+        if ($except !== 'tags' && !empty($filters['tags'])) {
+            $groupedTags = \App\Services\Catalog\ContextualFilterTaxonomy::groupActiveTags((array) $filters['tags']);
+            foreach ($groupedTags as $gKey => $groupValues) {
+                if ($except === 'tags:' . $gKey || $groupValues === []) {
+                    continue;
+                }
+                $clauses[] = $this->meiliIn('spec_tags', $groupValues);
+            }
         }
 
         return $clauses;

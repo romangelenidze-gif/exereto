@@ -22,11 +22,11 @@ trait BuildsCatalogFacets
         $v = $targetVersion ?? $this->catalogVersion();
         $slug = (string) ($tile['slug'] ?? '');
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "category.facets.v5.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+        $cacheKey = "category.facets.v6.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
             $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
-            $profile = $this->resolveCategoryFilterProfile($tile);
+            $profile = array_merge($this->resolveCategoryFilterProfile($tile), $this->resolveCategoryContext($tile));
 
             return $this->computeMeiliFacets(
                 searchQuery: '',
@@ -45,7 +45,7 @@ trait BuildsCatalogFacets
         $q = trim($query);
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v6.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v7.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
             $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
@@ -184,6 +184,33 @@ trait BuildsCatalogFacets
     /**
      * @return array<int, string>
      */
+    /**
+     * @return array{root_slug: string, chain_slugs: string[]}
+     */
+    private function resolveCategoryContext(?array $tile): array
+    {
+        if (!$tile) {
+            return ['root_slug' => '', 'chain_slugs' => []];
+        }
+        $slug = (string) ($tile['slug'] ?? '');
+        $catMap = $this->loadCategoriesMap();
+        $chainSlugs = [];
+        $currId = (int) ($tile['category_id'] ?? 0);
+        $guard = 0;
+        while ($currId > 0 && isset($catMap['by_id'][$currId]) && $guard < 6) {
+            $node = $catMap['by_id'][$currId];
+            array_unshift($chainSlugs, (string) $node['slug']);
+            $currId = (int) ($node['parent_id'] ?? 0);
+            $guard++;
+        }
+        if ($chainSlugs === [] && $slug !== '') {
+            $chainSlugs[] = $slug;
+        }
+        $root = $chainSlugs[0] ?? $slug;
+
+        return ['root_slug' => $root, 'chain_slugs' => $chainSlugs];
+    }
+
     private function buildTileBaseClauses(array $tile, array $normalizedFilters = []): array
     {
         $clauses = ['is_active = true', 'in_stock = true'];
@@ -218,7 +245,7 @@ trait BuildsCatalogFacets
     private function computeMeiliFacets(string $searchQuery, array $baseClauses, array $filters, array $profile): array
     {
         if (!$this->isMeiliReady()) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
         }
 
         try {
@@ -226,14 +253,15 @@ trait BuildsCatalogFacets
                 || !empty($filters['stores'])
                 || !empty($filters['genders'])
                 || !empty($filters['color'])
-                || !empty($filters['size']);
+                || !empty($filters['size'])
+                || !empty($filters['tags']);
 
             $hasPriceFilter = !empty($filters['min_price']) || !empty($filters['max_price']);
             $needGender = $profile['show_gender'] || !empty($filters['genders']);
             $needSize = $profile['show_size'] || !empty($filters['size']);
 
             if (!$hasFacetFilters) {
-                $facetsToRequest = ['brand', 'feed', 'colour_main'];
+                $facetsToRequest = ['brand', 'feed', 'colour_main', 'spec_tags'];
                 if (!$hasPriceFilter) {
                     $facetsToRequest[] = 'price';
                 }
@@ -265,6 +293,12 @@ trait BuildsCatalogFacets
                     $dist['feed'] ?? []
                 );
 
+                $formatted['context_groups'] = \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
+                    $dist['spec_tags'] ?? [],
+                    (array) ($filters['tags'] ?? []),
+                    (string) ($profile['root_slug'] ?? ''),
+                    (array) ($profile['chain_slugs'] ?? [])
+                );
                 $formatted['price_range'] = $this->computePriceHistogram(
                     $searchQuery,
                     $baseClauses,
@@ -283,11 +317,18 @@ trait BuildsCatalogFacets
             $sizeDist = $needSize ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'size', 'sizes_list') : [];
 
             $formatted = $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile, $storeDist);
+            $specTagsDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'tags', 'spec_tags');
+            $formatted['context_groups'] = \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
+                $specTagsDist,
+                (array) ($filters['tags'] ?? []),
+                (string) ($profile['root_slug'] ?? ''),
+                (array) ($profile['chain_slugs'] ?? [])
+            );
             $formatted['price_range'] = $this->computePriceHistogram($searchQuery, $baseClauses, $filters);
 
             return $formatted;
         } catch (\Throwable) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null];
+            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
         }
     }
 

@@ -73,6 +73,7 @@ class ConfigureMeilisearchCommand extends Command
                 'sub_keys',
                 'colour_main',
                 'sizes_list',
+                'spec_tags',
                 'price',
                 'discount_percent',
                 'priority_score',
