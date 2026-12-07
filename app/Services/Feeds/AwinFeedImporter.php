@@ -690,6 +690,11 @@ class AwinFeedImporter
      */
     protected static function cleanImageUrls(array $rawUrls): array
     {
+        $rawUrls = array_map(
+            static fn ($u) => is_string($u) ? (string) preg_replace('#^http://#i', 'https://', trim($u)) : $u,
+            $rawUrls
+        );
+
         $direct = [];
         $fallback = [];
 
