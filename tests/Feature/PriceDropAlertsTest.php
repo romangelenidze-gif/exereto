@@ -242,4 +242,148 @@ class PriceDropAlertsTest extends TestCase
 
         $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewSecret123!', $user->fresh()->password));
     }
+
+    public function test_custom_min_drop_threshold_blocks_small_drops(): void
+    {
+        Mail::fake();
+
+        DB::table('feed_products')->insert([
+            'feed' => 'adidas',
+            'sku' => 'THRESH-01',
+            'brand' => 'Adidas',
+            'name' => 'Adidas Jacket',
+            'price' => 90.00,
+            'currency' => 'EUR',
+            'image_url' => 'https://example.com/j.jpg',
+            'deep_link' => 'https://www.awin1.com/test',
+            'search_text' => 'adidas jacket',
+            'is_active' => true,
+            'in_stock' => true,
+            'cascade_hidden' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $user = User::factory()->create(['email' => 'threshold@example.com']);
+        $this->actingAs($user)
+            ->postJson(route('api.alerts.preferences'), ['min_drop_percent' => 20])
+            ->assertOk()
+            ->assertJsonPath('min_drop_percent', 20);
+
+        UserFavorite::create([
+            'user_id' => $user->id,
+            'price_key' => FeedProduct::makePriceKey(null, 'adidas', 'THRESH-01'),
+            'feed' => 'adidas',
+            'sku' => 'THRESH-01',
+            'saved_price' => 100.00,
+            'notify_price_drop' => true,
+        ]);
+
+        // 10% drop (100 -> 90 EUR) must NOT trigger when user chose 20% threshold
+        $first = app(PriceDropAlertService::class)->dispatch();
+        $this->assertSame(0, $first['users_notified']);
+        Mail::assertNothingSent();
+
+        // 25% drop (100 -> 75 EUR) triggers alert
+        DB::table('feed_products')->where('sku', 'THRESH-01')->update(['price' => 75.00]);
+        $second = app(PriceDropAlertService::class)->dispatch();
+        $this->assertSame(1, $second['users_notified']);
+        Mail::assertSent(PriceDropDigestMail::class, 1);
+    }
+
+    public function test_category_alert_endpoints_dispatch_and_gdpr_cascade(): void
+    {
+        Mail::fake();
+
+        $catId = DB::table('categories')->insertGetId([
+            'slug' => 'jackets-test',
+            'name_en' => 'Jackets',
+            'name_ru' => 'Куртки',
+            'name_ka' => 'ქურთუკები',
+            'name_el' => 'Μπουφάν',
+            'is_active' => true,
+            'sort_order' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Qualifying deal: -35%, price 95 EUR <= 120 EUR, in_stock = true
+        DB::table('feed_products')->insert([
+            'feed' => 'modivo',
+            'sku' => 'CAT-DEAL-1',
+            'category_id' => $catId,
+            'brand' => 'Nike',
+            'name' => 'Nike Winter Jacket',
+            'price' => 95.00,
+            'old_price' => 146.00,
+            'discount_percent' => 35,
+            'currency' => 'EUR',
+            'image_url' => 'https://example.com/j1.jpg',
+            'deep_link' => 'https://go.linkwi.se/test1',
+            'search_text' => 'nike winter jacket',
+            'is_active' => true,
+            'in_stock' => true,
+            'cascade_hidden' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Non-qualifying deal: overpriced (180 EUR > 120 EUR)
+        DB::table('feed_products')->insert([
+            'feed' => 'modivo',
+            'sku' => 'CAT-DEAL-EXP',
+            'category_id' => $catId,
+            'brand' => 'Nike',
+            'name' => 'Nike Luxury Parka',
+            'price' => 180.00,
+            'old_price' => 300.00,
+            'discount_percent' => 40,
+            'currency' => 'EUR',
+            'image_url' => 'https://example.com/j2.jpg',
+            'deep_link' => 'https://go.linkwi.se/test2',
+            'search_text' => 'nike luxury parka',
+            'is_active' => true,
+            'in_stock' => true,
+            'cascade_hidden' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $user = User::factory()->create([
+            'email' => 'catalert@example.com',
+            'password' => \Illuminate\Support\Facades\Hash::make('Pass12345!'),
+        ]);
+        UserAlertPreference::forUser($user)->update(['email_enabled' => true]);
+
+        $this->actingAs($user)
+            ->postJson(route('api.alerts.category.save'), [
+                'category_slug' => 'jackets-test',
+                'category_name' => 'Куртки',
+                'min_drop_percent' => 30,
+                'max_price' => 120,
+                'in_stock_only' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('alert.min_drop_percent', 30);
+
+        $stats = app(PriceDropAlertService::class)->dispatch();
+        $this->assertSame(1, $stats['users_notified']);
+        $this->assertSame(1, $stats['drops_found']);
+
+        Mail::assertSent(PriceDropDigestMail::class, function (PriceDropDigestMail $mail): bool {
+            return count($mail->drops) === 1
+                && $mail->drops[0]['title'] === 'Nike Winter Jacket';
+        });
+
+        // Second run must NOT resend the same deal
+        $second = app(PriceDropAlertService::class)->dispatch();
+        $this->assertSame(0, $second['users_notified']);
+
+        // GDPR Art. 17 erasure cascades user_category_alerts
+        $this->actingAs($user)
+            ->delete(route('profile.destroy'), ['password' => 'Pass12345!'])
+            ->assertRedirect(route('home'));
+
+        $this->assertDatabaseMissing('user_category_alerts', ['user_id' => $user->id]);
+    }
 }

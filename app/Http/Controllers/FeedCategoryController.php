@@ -77,8 +77,24 @@ class FeedCategoryController extends Controller
             ]);
         }
 
+        $activeCategoryAlert = null;
+        if (auth()->check()) {
+            try {
+                if (\Illuminate\Support\Facades\Schema::hasTable('user_category_alerts')) {
+                    $activeCategoryAlert = \App\Models\UserCategoryAlert::query()
+                        ->where('user_id', auth()->id())
+                        ->where('category_slug', (string) $tile['slug'])
+                        ->first();
+                }
+            } catch (\Throwable) {
+                $activeCategoryAlert = null;
+            }
+        }
+
         return view('public.catalog', [
             'isSearchMode' => false,
+            'categorySlug' => (string) $tile['slug'],
+            'activeCategoryAlert' => $activeCategoryAlert,
             'searchQuery' => '',
             'formAction' => route('feed-category.show', ['slug' => $tile['slug']]),
             'resetUrl' => route('feed-category.show', ['slug' => $tile['slug']]),

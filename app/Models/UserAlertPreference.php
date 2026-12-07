@@ -19,6 +19,7 @@ class UserAlertPreference extends Model
         'telegram_link_expires_at',
         'unsubscribe_token',
         'preferred_locale',
+        'min_drop_percent',
     ];
 
     protected function casts(): array
@@ -28,6 +29,7 @@ class UserAlertPreference extends Model
             'telegram_enabled' => 'boolean',
             'push_enabled' => 'boolean',
             'telegram_link_expires_at' => 'datetime',
+            'min_drop_percent' => 'integer',
         ];
     }
 

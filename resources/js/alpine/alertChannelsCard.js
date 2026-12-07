@@ -5,6 +5,8 @@ export function alertChannelsCard(cfg) {
         tgEnabled: Boolean(cfg.tgEnabled),
         tgConfigured: Boolean(cfg.tgConfigured),
         pushEnabled: Boolean(cfg.pushEnabled),
+        minDropPercent: Number(cfg.minDropPercent || 5),
+        categorySubs: Array.isArray(cfg.categorySubs) ? cfg.categorySubs : [],
         vapidKey: cfg.vapidKey || '',
         urls: cfg.urls || {},
         labels: cfg.labels || {},
@@ -30,6 +32,36 @@ export function alertChannelsCard(cfg) {
                     'X-CSRF-TOKEN': this.csrf(),
                 },
                 body: JSON.stringify({ email_enabled: next }),
+            });
+        },
+
+        async setMinDropPercent(pct) {
+            const next = Number(pct);
+            if (this.minDropPercent === next) return;
+            this.minDropPercent = next;
+            this.statusMsg = '';
+            const res = await fetch(this.urls.preferences, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': this.csrf(),
+                },
+                body: JSON.stringify({ min_drop_percent: next }),
+            });
+            if (res.ok && this.labels.thresholdSaved) {
+                this.statusMsg = this.labels.thresholdSaved.replace(':pct', String(next));
+            }
+        },
+
+        async removeCategorySub(sub) {
+            if (!sub || !sub.delete_url) return;
+            this.categorySubs = this.categorySubs.filter(item => item.slug !== sub.slug);
+            await fetch(sub.delete_url, {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': this.csrf() },
             });
         },
 

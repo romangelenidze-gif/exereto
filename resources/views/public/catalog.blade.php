@@ -533,6 +533,13 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
                             {{ number_format($pagination['total']) }} {{ __('товаров') }}
                         @endif
                     </span>
+                    @if(!$isSearchMode && !empty($categorySlug))
+                        <x-public-ui.category-alert-modal
+                            :category-slug="$categorySlug"
+                            :category-title="$pageTitle"
+                            :active-alert="$activeCategoryAlert ?? null"
+                        />
+                    @endif
                 </div>
 
                 @php

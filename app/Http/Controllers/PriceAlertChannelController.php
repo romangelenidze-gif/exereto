@@ -19,6 +19,7 @@ class PriceAlertChannelController extends Controller
             'email_enabled' => ['nullable', 'boolean'],
             'telegram_enabled' => ['nullable', 'boolean'],
             'push_enabled' => ['nullable', 'boolean'],
+            'min_drop_percent' => ['nullable', 'integer', 'in:5,10,15,20,30,40,50'],
         ]);
 
         $pref = UserAlertPreference::forUser($request->user());
@@ -31,6 +32,10 @@ class PriceAlertChannelController extends Controller
         if (array_key_exists('push_enabled', $validated)) {
             $pref->push_enabled = (bool) $validated['push_enabled'];
         }
+        if (array_key_exists('min_drop_percent', $validated)) {
+            $pct = $validated['min_drop_percent'];
+            $pref->min_drop_percent = ($pct === null || (int) $pct <= 5) ? null : (int) $pct;
+        }
         if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
             $pref->preferred_locale = app()->getLocale();
         }
@@ -41,7 +46,67 @@ class PriceAlertChannelController extends Controller
             'email_enabled' => $pref->email_enabled,
             'telegram_enabled' => $pref->telegram_enabled,
             'push_enabled' => $pref->push_enabled,
+            'min_drop_percent' => $pref->min_drop_percent ?? 5,
         ]);
+    }
+
+    public function saveCategoryAlert(Request $request, \App\Services\CurrencyService $currency): JsonResponse
+    {
+        $validated = $request->validate([
+            'category_slug' => ['required', 'string', 'max:120', 'regex:/^[a-z0-9\-]+$/i'],
+            'category_name' => ['nullable', 'string', 'max:180'],
+            'min_drop_percent' => ['required', 'integer', 'in:15,20,30,40,50'],
+            'max_price' => ['nullable', 'numeric', 'min:1', 'max:100000'],
+            'in_stock_only' => ['nullable', 'boolean'],
+        ]);
+
+        $user = $request->user();
+        $slug = mb_strtolower(trim((string) $validated['category_slug']));
+        $maxPriceEur = isset($validated['max_price']) && $validated['max_price'] !== null
+            ? round($currency->toEur((float) $validated['max_price']), 2)
+            : null;
+
+        $alert = \App\Models\UserCategoryAlert::updateOrCreate(
+            ['user_id' => $user->id, 'category_slug' => $slug],
+            [
+                'category_name' => trim((string) ($validated['category_name'] ?? '')) ?: null,
+                'min_drop_percent' => (int) $validated['min_drop_percent'],
+                'max_price_eur' => $maxPriceEur,
+                'in_stock_only' => array_key_exists('in_stock_only', $validated) ? (bool) $validated['in_stock_only'] : true,
+            ]
+        );
+
+        $pref = UserAlertPreference::forUser($user);
+        if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
+            $pref->preferred_locale = app()->getLocale();
+            $pref->save();
+        }
+
+        $anyChannel = $pref->email_enabled
+            || ($pref->telegram_enabled && !empty($pref->telegram_chat_id))
+            || $pref->push_enabled;
+
+        return response()->json([
+            'ok' => true,
+            'alert' => [
+                'category_slug' => $alert->category_slug,
+                'min_drop_percent' => $alert->min_drop_percent,
+                'max_price_eur' => $alert->max_price_eur,
+                'in_stock_only' => $alert->in_stock_only,
+            ],
+            'channels_disabled' => !$anyChannel,
+        ]);
+    }
+
+    public function deleteCategoryAlert(Request $request, string $slug): JsonResponse
+    {
+        $cleanSlug = mb_strtolower(trim($slug));
+        \App\Models\UserCategoryAlert::query()
+            ->where('user_id', $request->user()->id)
+            ->where('category_slug', $cleanSlug)
+            ->delete();
+
+        return response()->json(['ok' => true]);
     }
 
     public function createTelegramLink(Request $request): JsonResponse

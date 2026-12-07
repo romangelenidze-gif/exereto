@@ -62,6 +62,7 @@ class PublicUiComposer
         $user = Auth::user();
         $pref = null;
         $pushCount = 0;
+        $categorySubs = [];
 
         if ($user) {
             try {
@@ -71,6 +72,24 @@ class PublicUiComposer
                 if (Schema::hasTable('user_push_subscriptions')) {
                     $pushCount = UserPushSubscription::where('user_id', $user->id)->count();
                 }
+                if (Schema::hasTable('user_category_alerts')) {
+                    $currency = app(\App\Services\CurrencyService::class);
+                    $rows = \App\Models\UserCategoryAlert::query()
+                        ->where('user_id', $user->id)
+                        ->orderByDesc('updated_at')
+                        ->get();
+                    foreach ($rows as $r) {
+                        $categorySubs[] = [
+                            'slug' => (string) $r->category_slug,
+                            'name' => (string) ($r->category_name ?: $r->category_slug),
+                            'pct' => (int) $r->min_drop_percent,
+                            'max_label' => $r->max_price_eur !== null ? $currency->formatRawInt($currency->convert((float) $r->max_price_eur)) : null,
+                            'in_stock_only' => (bool) $r->in_stock_only,
+                            'url' => route('feed-category.show', ['slug' => $r->category_slug]),
+                            'delete_url' => route('api.alerts.category.delete', ['slug' => $r->category_slug]),
+                        ];
+                    }
+                }
             } catch (\Throwable) {
                 $pref = null;
             }
@@ -79,6 +98,7 @@ class PublicUiComposer
         $view->with([
             'alertPref' => $pref,
             'alertPushCount' => $pushCount,
+            'alertCategorySubs' => $categorySubs,
             'alertVapidPublicKey' => trim((string) config('services.webpush.public_key', '')),
             'alertTgConfigured' => trim((string) config('services.telegram.bot_username', '')) !== '',
         ]);

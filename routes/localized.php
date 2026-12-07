@@ -104,6 +104,12 @@ Route::middleware('auth')->group(function () {
     Route::delete('/api/alerts/push/subscribe', [PriceAlertChannelController::class, 'unsubscribePush'])
         ->middleware('throttle:30,1')
         ->name('api.alerts.push.unsubscribe');
+    Route::post('/api/alerts/category', [PriceAlertChannelController::class, 'saveCategoryAlert'])
+        ->middleware('throttle:30,1')
+        ->name('api.alerts.category.save');
+    Route::delete('/api/alerts/category/{slug}', [PriceAlertChannelController::class, 'deleteCategoryAlert'])
+        ->middleware('throttle:30,1')
+        ->name('api.alerts.category.delete');
     Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
     Route::post('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password');
