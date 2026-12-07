@@ -75,10 +75,10 @@
 @else
     <div {{ $attributes->merge(['class' => 'inline-flex items-center gap-1.5']) }} title="{{ $displayLabel }}">
         @if($dots !== [])
-            <div class="inline-flex items-center gap-1" aria-hidden="true">
+            <div class="inline-flex items-center {{ $onlyDots ? 'gap-1.5' : 'gap-1' }}" aria-hidden="true">
                 @foreach($dots as $dot)
-                    <span class="inline-block w-3.5 h-3.5 rounded-full border border-black/15 shadow-2xs shrink-0"
-                          style="background: {{ $dot['css'] }};"></span>
+                    <span class="inline-block {{ $onlyDots ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5' }} rounded-full shrink-0"
+                          style="background: {{ $dot['css'] }}; box-shadow: inset 0 1px 1.5px rgba(0,0,0,0.16), 0 0 0 0.5px rgba(0,0,0,0.1);"></span>
                 @endforeach
             </div>
         @endif

@@ -67,11 +67,11 @@
                  loading="{{ $isFirst ? 'eager' : 'lazy' }}"
                  @if($isFirst) fetchpriority="high" @endif
                  decoding="async"
-                 class="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500">
+                 class="w-full h-full object-contain object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out">
         @endif
 
         @if($discount > 0 && (!$showFromPrefix || $displayPrice >= ($price - 0.01)))
-            <span class="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-20 bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm">
+            <span class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 text-[#b42318] bg-[#b42318]/[0.07] text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums">
                 -{{ $discount }}%
             </span>
         @endif
@@ -87,64 +87,68 @@
                 />
             </div>
         @endif
-
-        @if(!empty($colour))
-            <x-public-ui.color-dots
-                :colour="$colour"
-                :only-dots="true"
-                :min-colors="2"
-                :pill="true"
-                class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 z-20"
-            />
-        @endif
     </div>
 
     <div class="adidas-product-bottom">
-        <div class="space-y-0.5 sm:space-y-1 min-w-0">
+        <div class="min-w-0">
+            {{-- Фиксированная строка точек цветов по центру (как у Apple) для ровной линии заголовков --}}
+            <div class="h-4 mb-2 flex items-center justify-center">
+                @if(!empty($colour))
+                    <x-public-ui.color-dots
+                        :colour="$colour"
+                        :only-dots="true"
+                        :min-colors="2"
+                        :pill="false"
+                        class="pointer-events-none"
+                    />
+                @endif
+            </div>
+
             @if($brand)
-                <div class="text-[11px] sm:text-xs font-bold text-[#6e6e73] uppercase tracking-wider truncate">{{ $brand }}</div>
+                <div class="text-[10px] sm:text-[11px] font-semibold text-[#86868b] uppercase tracking-[0.04em] truncate">
+                    {{ $brand }}
+                </div>
             @endif
-            <div class="font-semibold text-[#1d1d1f] text-[13px] sm:text-sm line-clamp-2 leading-snug">
+
+            <div class="mt-1 font-semibold text-[#1d1d1f] text-[13px] sm:text-[14px] leading-[1.35] tracking-[-0.01em] line-clamp-2">
                 {{ $name }}
             </div>
         </div>
 
-        <div class="mt-2 sm:mt-3 pt-2 border-t border-black/[0.06] space-y-1.5">
-            <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight">
-                <span class="text-[15px] sm:text-base xl:text-[17px] font-bold text-[#1d1d1f] whitespace-nowrap tabular-nums">
-                    @if($showFromPrefix)
-                        {{ __('от :price', ['price' => $currency->format($displayPrice)]) }}
-                    @else
-                        {{ $currency->format($displayPrice) }}
-                    @endif
-                </span>
-                @if(!empty($oldPrice))
-                    <span class="text-[11px] sm:text-xs text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
-                        {{ $currency->format((float) $oldPrice) }}
+        <div class="mt-4 sm:mt-5 flex items-end justify-between gap-2">
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight">
+                    <span class="text-[14px] sm:text-[15px] font-semibold text-[#1d1d1f] whitespace-nowrap tabular-nums tracking-[-0.01em]">
+                        @if($showFromPrefix)
+                            {{ __('от :price', ['price' => $currency->format($displayPrice)]) }}
+                        @else
+                            {{ $currency->format($displayPrice) }}
+                        @endif
                     </span>
+                    @if(!empty($oldPrice))
+                        <span class="text-[11px] text-[#86868b] line-through whitespace-nowrap tabular-nums">
+                            {{ $currency->format((float) $oldPrice) }}
+                        </span>
+                    @endif
+                </div>
+
+                @if($offersCount > 1)
+                    <div class="mt-0.5 text-[11px] font-medium text-[#515154] truncate">
+                        {{ $multiStoreLabel }}
+                    </div>
+                @elseif($merchant !== '')
+                    <div class="mt-0.5 text-[11px] text-[#86868b] truncate">
+                        {{ $merchant }}
+                    </div>
                 @endif
             </div>
 
-            @if($offersCount > 1)
-                <div class="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#1d1d1f]">
-                    <span class="inline-flex items-center gap-1.5 font-semibold truncate">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                        <span class="truncate">{{ $multiStoreLabel }}</span>
-                    </span>
-                    <svg class="w-3.5 h-3.5 shrink-0 text-[#515154] group-hover:text-[#0066cc] group-hover:translate-x-0.5 transition-transform"
-                         fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                    </svg>
-                </div>
-            @elseif($merchant !== '')
-                <div class="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#515154]">
-                    <span class="truncate font-medium">{{ $merchant }}</span>
-                    <svg class="w-3.5 h-3.5 shrink-0 text-[#515154] group-hover:text-[#0066cc] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
-                         fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M9 7h8v8" />
-                    </svg>
-                </div>
-            @endif
+            <span class="w-7 h-7 rounded-full bg-[#f5f5f7] group-hover:bg-[#e8e8ed] text-[#1d1d1f] flex items-center justify-center shrink-0 transition-colors" aria-hidden="true">
+                <svg class="w-3.5 h-3.5 group-hover:translate-x-[1px] transition-transform"
+                     fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+            </span>
         </div>
     </div>
 </div>

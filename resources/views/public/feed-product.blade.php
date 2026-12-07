@@ -101,14 +101,14 @@
                                         data-pswp-index="{{ $index }}"
                                         data-pswp-alt="{{ $title }}"
                                         :class="activeIndex >= {{ $index }} ? 'border-zinc-900 shadow-sm' : 'border-black/10 hover:border-black/30'"
-                                        class="relative w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-[#f5f5f7] border overflow-hidden cursor-pointer transition-all shrink-0"
+                                        class="relative w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-white border overflow-hidden cursor-pointer transition-all shrink-0"
                                         aria-label="{{ __('Показать все фото') }} (+{{ $overflowCount }})">
                                     <img src="{{ $thumbUrl }}"
                                          alt=""
                                          loading="lazy"
                                          decoding="async"
                                          fetchpriority="low"
-                                         class="w-full h-full object-contain p-1">
+                                         class="w-full h-full object-contain p-1 apple-photo-lift">
                                     <span class="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-sm font-semibold">
                                         +{{ $overflowCount }}
                                     </span>
@@ -117,14 +117,14 @@
                                 <button type="button"
                                         @click="activeIndex = {{ $index }}"
                                         :class="activeIndex === {{ $index }} ? 'border-zinc-900 shadow-sm' : 'border-black/10 hover:border-black/30 opacity-80 hover:opacity-100'"
-                                        class="w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-[#f5f5f7] border p-1.5 overflow-hidden cursor-pointer transition-all flex items-center justify-center shrink-0"
+                                        class="w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-white border p-1.5 overflow-hidden cursor-pointer transition-all flex items-center justify-center shrink-0"
                                         aria-label="{{ __('Фото') }} {{ $index + 1 }}">
                                     <img src="{{ $thumbUrl }}"
                                          alt=""
                                          loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
                                          decoding="async"
                                          fetchpriority="low"
-                                         class="max-w-full max-h-full object-contain">
+                                         class="max-w-full max-h-full object-contain apple-photo-lift">
                                 </button>
                             @endif
                         @endforeach
@@ -170,7 +170,7 @@
                                  src="{{ $images[0] }}"
                                  alt="{{ $title }}"
                                  fetchpriority="high"
-                                 class="max-w-full max-h-full object-contain transition-opacity duration-200">
+                                 class="max-w-full max-h-full object-contain transition-opacity duration-200 apple-photo-lift">
                         </button>
 
                         <span class="pointer-events-none absolute right-1 bottom-1 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5f5f7] text-zinc-600 text-xs font-medium">
