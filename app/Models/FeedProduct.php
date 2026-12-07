@@ -122,7 +122,7 @@ class FeedProduct extends Model
 
         [$tileSlugs, $subKeys] = $this->resolveTilesAndSubKeys();
 
-        $colourMain = trim(explode('/', (string) $this->colour)[0] ?? '');
+        $colourMain = \App\Services\Feeds\ColorNormalizer::normalize($this->colour) ?? '';
 
         return [
             'id' => (int) $this->id,

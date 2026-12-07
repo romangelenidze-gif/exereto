@@ -36,6 +36,9 @@ class ConfigureMeilisearchCommand extends Command
             ],
             'faceting' => [
                 'maxValuesPerFacet' => 250,
+                'sortFacetValuesBy' => [
+                    '*' => 'count',
+                ],
             ],
             'typoTolerance' => [
                 'enabled' => true,

@@ -176,35 +176,7 @@
                         <!-- Цвета с цветовыми квадратиками слева -->
                         @if(!empty($facets['colors']))
                         @php
-                            $resolveSwatchCss = static function (string $label): string {
-                                $n = mb_strtolower(trim($label));
-                                return match (true) {
-                                    str_contains($n, 'multicolor') || str_contains($n, 'πολύχρωμ') => 'linear-gradient(135deg, #ef4444 0%, #eab308 50%, #3b82f6 100%)',
-                                    str_contains($n, 'μαύρ') || str_contains($n, 'black') || str_contains($n, 'noir') => '#1d1d1f',
-                                    str_contains($n, 'λευκ') || str_contains($n, 'άσπρ') || str_contains($n, 'white') || str_contains($n, 'blanc') => '#ffffff',
-                                    str_contains($n, 'σιελ') || str_contains($n, 'light blue') || str_contains($n, 'sky') || str_contains($n, 'γαλάζ') => '#7dd3fc',
-                                    str_contains($n, 'denim') => '#3b6998',
-                                    str_contains($n, 'σκούρο') && str_contains($n, 'μπλε') || str_contains($n, 'navy') || str_contains($n, 'dark blue') => '#1e3a8a',
-                                    str_contains($n, 'μπλε') || str_contains($n, 'blue') || str_contains($n, 'bleu') => '#2563eb',
-                                    str_contains($n, 'ανθρακ') || str_contains($n, 'anthracite') || str_contains($n, 'charcoal') => '#374151',
-                                    str_contains($n, 'γκρι') || str_contains($n, 'grey') || str_contains($n, 'gray') || str_contains($n, 'gris') => '#9ca3af',
-                                    str_contains($n, 'μπεζ') || str_contains($n, 'beige') || str_contains($n, 'ecru') || str_contains($n, 'εκρού') || str_contains($n, 'cream') => '#e7d8c1',
-                                    str_contains($n, 'taupe') => '#8b7d70',
-                                    str_contains($n, 'καφέ') || str_contains($n, 'brown') || str_contains($n, 'camel') || str_contains($n, 'ταμπά') => '#78350f',
-                                    str_contains($n, 'κεραμιδ') || str_contains($n, 'terracotta') || str_contains($n, 'rust') => '#c2410c',
-                                    str_contains($n, 'μπορντ') || str_contains($n, 'burgundy') || str_contains($n, 'bordeaux') || str_contains($n, 'wine') => '#7f1d1d',
-                                    str_contains($n, 'κόκκιν') || str_contains($n, 'red') || str_contains($n, 'rouge') => '#dc2626',
-                                    str_contains($n, 'ροζ') || str_contains($n, 'pink') || str_contains($n, 'rose') => '#f472b6',
-                                    str_contains($n, 'πορτοκαλ') || str_contains($n, 'orange') => '#f97316',
-                                    str_contains($n, 'κίτριν') || str_contains($n, 'yellow') => '#facc15',
-                                    str_contains($n, 'χακί') || str_contains($n, 'khaki') || str_contains($n, 'olive') || str_contains($n, 'λαδί') => '#4d5d33',
-                                    str_contains($n, 'πράσιν') || str_contains($n, 'green') || str_contains($n, 'vert') => '#16a34a',
-                                    str_contains($n, 'μωβ') || str_contains($n, 'purple') || str_contains($n, 'violet') || str_contains($n, 'λιλά') => '#7c3aed',
-                                    str_contains($n, 'χρυσ') || str_contains($n, 'gold') => '#d4af37',
-                                    str_contains($n, 'ασημ') || str_contains($n, 'silver') => '#cbd5e1',
-                                    default => '#d4d4d8',
-                                };
-                            };
+                            $resolveSwatchCss = static fn (string $label): string => \App\Services\Feeds\ColorNormalizer::swatch($label);
                         @endphp
                         <div class="space-y-2 border-t border-black/[0.05] pt-4">
                             <div class="app-text-xs font-semibold uppercase tracking-wider text-[#1d1d1f]">{{ __('Цвет') }}</div>
@@ -219,7 +191,7 @@
                                         <span class="flex items-center gap-2.5 min-w-0">
                                             <span class="w-4 h-4 rounded-[5px] border border-black/15 shrink-0 shadow-2xs"
                                                   style="background: {{ $swatchBg }};"></span>
-                                            <span class="truncate">{{ $colName }}</span>
+                                            <span class="truncate">{{ \App\Services\Feeds\ColorNormalizer::label($colName) }}</span>
                                         </span>
                                         <span class="app-text-xs text-[#6e6e73] shrink-0">{{ $colCnt }}</span>
                                     </button>

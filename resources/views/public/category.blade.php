@@ -227,11 +227,18 @@
                         <div class="text-xs font-bold uppercase tracking-wider text-[#1d1d1f]">{{ __('Цвет') }}</div>
                         <div class="space-y-1.5">
                             @foreach($facets['colors'] as $colName => $colCnt)
-                                @php $isColActive = ($filters['color'] ?? '') === $colName; @endphp
+                                @php
+                                    $isColActive = ($filters['color'] ?? '') === $colName;
+                                    $swatchBg = \App\Services\Feeds\ColorNormalizer::swatch($colName);
+                                    $colLabel = \App\Services\Feeds\ColorNormalizer::label($colName);
+                                @endphp
                                 <button type="button" @click="toggleColor(@js($colName))"
-                                        class="flex items-center justify-between w-full text-left text-xs py-1 px-2 rounded-lg transition-colors cursor-pointer {{ $isColActive ? 'bg-[#0066cc]/10 text-[#0066cc] font-semibold' : 'text-[#424245] hover:bg-[#f5f5f7]' }}">
-                                    <span class="truncate">{{ $colName }}</span>
-                                    <span class="text-[11px] text-[#6e6e73]">{{ $colCnt }}</span>
+                                        class="flex items-center justify-between gap-2 w-full text-left text-xs py-1 px-2 rounded-lg transition-colors cursor-pointer {{ $isColActive ? 'bg-[#0066cc]/10 text-[#0066cc] font-semibold' : 'text-[#424245] hover:bg-[#f5f5f7]' }}">
+                                    <span class="flex items-center gap-2 min-w-0">
+                                        <span class="w-3.5 h-3.5 rounded-[4px] border border-black/15 shrink-0" style="background: {{ $swatchBg }};"></span>
+                                        <span class="truncate">{{ $colLabel }}</span>
+                                    </span>
+                                    <span class="text-[11px] text-[#6e6e73] shrink-0">{{ number_format($colCnt) }}</span>
                                 </button>
                             @endforeach
                         </div>

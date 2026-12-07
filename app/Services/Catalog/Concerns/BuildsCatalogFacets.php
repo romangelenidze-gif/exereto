@@ -22,7 +22,7 @@ trait BuildsCatalogFacets
         $v = $targetVersion ?? $this->catalogVersion();
         $slug = (string) ($tile['slug'] ?? '');
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "category.facets.v3.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+        $cacheKey = "category.facets.v4.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
             $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
@@ -45,7 +45,7 @@ trait BuildsCatalogFacets
         $q = trim($query);
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v4.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v5.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
             $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
@@ -332,13 +332,20 @@ trait BuildsCatalogFacets
             }
         }
 
-        arsort($colorDist);
         $colors = [];
-        foreach (array_slice($colorDist, 0, 15, true) as $col => $cnt) {
-            if (trim((string) $col) !== '' && $cnt > 0) {
-                $colors[(string) $col] = (int) $cnt;
+        foreach ($colorDist as $col => $cnt) {
+            $cntInt = (int) $cnt;
+            if ($cntInt <= 0) {
+                continue;
             }
+            $canonical = \App\Services\Feeds\ColorNormalizer::normalize((string) $col);
+            if ($canonical === null) {
+                continue;
+            }
+            $colors[$canonical] = ($colors[$canonical] ?? 0) + $cntInt;
         }
+        arsort($colors);
+        $colors = array_slice($colors, 0, 19, true);
 
         $sizes = $profile['show_size'] || !empty($filters['size'])
             ? $this->filterAndSortSizes($sizeDist, (string) ($profile['size_mode'] ?? 'all'), $filters['size'] ?? null)
