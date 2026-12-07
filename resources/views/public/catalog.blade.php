@@ -284,10 +284,10 @@
         setPresetPrice(min, max) {
             const form = this.$refs.filterForm;
             if (form) {
-                const minEl = form.querySelector('input[name="min_price"]');
-                const maxEl = form.querySelector('input[name="max_price"]');
-                if (minEl) minEl.value = min ?? '';
-                if (maxEl) maxEl.value = max ?? '';
+                Array.from(form.elements).forEach(el => {
+                    if (el.name === 'min_price') el.value = min ?? '';
+                    if (el.name === 'max_price') el.value = max ?? '';
+                });
             }
             this.submitFilters();
         },
@@ -295,7 +295,7 @@
             let matched = false;
             const form = this.$refs.filterForm;
             if (form) {
-                form.querySelectorAll(`input[name="${paramBase}[]"]`).forEach(el => {
+                Array.from(form.elements).filter(el => el.name === paramBase + '[]').forEach(el => {
                     if (el.value === val) {
                         el.checked = false;
                         matched = true;
