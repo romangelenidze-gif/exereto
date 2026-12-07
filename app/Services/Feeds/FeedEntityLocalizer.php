@@ -210,6 +210,11 @@ class FeedEntityLocalizer
         'κοντο' => ['en' => 'Short', 'ru' => 'Короткое', 'ka' => 'მოკლე'],
         'μακρυ' => ['en' => 'Long', 'ru' => 'Длинное', 'ka' => 'გრძელი'],
         'χαμηλα' => ['en' => 'Low', 'ru' => 'Низкие', 'ka' => 'დაბალი'],
+        'πιστα' => ['en' => 'Track', 'ru' => 'Трек', 'ka' => 'ტრეკი'],
+        'πιστεσ' => ['en' => 'Tracks', 'ru' => 'Треки', 'ka' => 'ტრეკები'],
+        'περιστρεφομενεσ' => ['en' => 'Spinning', 'ru' => 'вращающимися', 'ka' => 'მბრუნავი'],
+        'περιστρεφομενα' => ['en' => 'Spinning', 'ru' => 'вращающиеся', 'ka' => 'მბრუნავი'],
+        'περιστρεφομενο' => ['en' => 'Spinning', 'ru' => 'вращающийся', 'ka' => 'მბრუნავი'],
         'ψηλα' => ['en' => 'High', 'ru' => 'Высокие', 'ka' => 'მაღალი'],
         'ντεκολτε' => ['en' => 'Neckline', 'ru' => 'с декольте', 'ka' => 'დეკოლტეთი'],
         'στεκα' => ['en' => 'Headband', 'ru' => 'ободок', 'ka' => 'აბადოკი'],
@@ -347,6 +352,7 @@ class FeedEntityLocalizer
     public static function extractGreekSpans(string $text): array
     {
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = self::normalizeGreekHomoglyphs($text);
         if (!self::containsGreek($text)) {
             return [];
         }
@@ -429,6 +435,7 @@ class FeedEntityLocalizer
         }
 
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = self::normalizeGreekHomoglyphs($text);
 
         // 1. Сначала проверяем, есть ли в entity_translations готовый перевод всей строки целиком
         // (до проверки containsGreek, чтобы переводились английские цвета и specs вроде "Core Black")

@@ -139,7 +139,9 @@ class CatalogRankerService
                     $hasImage = !empty($r->image_url);
                     $nameStr = (string) ($r->name ?? '');
                     $pathStr = (string) ($r->category_path ?? '');
-                    $isNoise = ($excludeRegex !== '' && preg_match($excludeRegex, $nameStr . ' ' . $pathStr) === 1);
+                    $foldedName = $this->normalizeText($nameStr);
+                    $isRefill = preg_match('/(?:\brefill\b|αναπληρ|ανταλλακτικ|сменн)/u', $foldedName) === 1;
+                    $isNoise = $isRefill || ($excludeRegex !== '' && preg_match($excludeRegex, $nameStr . ' ' . $pathStr) === 1);
                     $isLuggage = ($r->feed === 'samsonite')
                         || isset($luggageCatIds[$catId])
                         || preg_match('/\b(suitcase|luggage|trolley|spinner|carry-?on)\b|βαλιτσ|βαλίτσ|чемодан/iu', $nameStr . ' ' . $pathStr) === 1;
@@ -194,7 +196,7 @@ class CatalogRankerService
                             $exactRuleCounts[$ruleIdx] = ($exactRuleCounts[$ruleIdx] ?? 0) + 1;
                             $exactMatchedProductIds[$id] = true;
 
-                            $tierScore = 142000 + (21 - min(20, $rule['rank'])) * 650;
+                            $tierScore = 242000 + (21 - min(20, $rule['rank'])) * 650;
                             if ($rule['source'] === 'manual') {
                                 $tierScore += 4000;
                             }
@@ -233,7 +235,7 @@ class CatalogRankerService
                                 continue;
                             }
 
-                            $altScore = 124000 + (21 - min(20, $rule['rank'])) * 450 + ($hits * 600) + $mod;
+                            $altScore = 224000 + (21 - min(20, $rule['rank'])) * 450 + ($hits * 600) + $mod;
                             if ($rule['alt_color'] !== null && $canonicalCol === $rule['alt_color']) {
                                 $altScore += 2800;
                             }
@@ -263,7 +265,7 @@ class CatalogRankerService
                     if ($bestExactScore > 0) {
                         $baseScores[$id] = $bestExactScore + $mod + $jitter;
                     } else {
-                        $tier3 = 100000 - ($isLuggage ? 15000 : 0);
+                        $tier3 = 200000 - ($isLuggage ? 15000 : 0);
                         $baseScores[$id] = $tier3 + $mod + $jitter;
                     }
                 }
@@ -381,21 +383,47 @@ class CatalogRankerService
         }
         unset($byGlobalBrand);
 
-        $finalScores = [];
-        $changedForDb = [];
+        $postBrandScores = [];
+        $byL1PostBrand = [];
 
         foreach ($baseScores as $id => $base) {
             if (!($prodInStock[$id] ?? false)) {
-                $final = max(1, $base);
+                $postBrandScores[$id] = max(1, $base);
             } else {
                 $rCat = $catRankOf[$id] ?? 0;
                 $rGlob = $globalRankOf[$id] ?? 0;
 
-                // Плавная логарифмическая кривая: никогда не упирается в пол и не схлопывается в id:asc
                 $catDecay = (int) round(3200 * min($rCat, 4) + 5800 * log(1.0 + max(0, $rCat - 4) * 0.45));
                 $crossCatDecay = min(30, max(0, $rGlob - $rCat)) * 350;
 
-                $final = max(5000, $base - $catDecay - $crossCatDecay);
+                $postBrandScores[$id] = max(10000, $base - $catDecay - $crossCatDecay);
+                $byL1PostBrand[$prodL1Int[$id]][] = $id;
+            }
+        }
+
+        // Монотонный L1-Category Decay: внутри каждой категории порядок на 100% прежний,
+        // а на общем /product-search равномерно чередуются все 7 направлений
+        $l1RankOf = [];
+        foreach ($byL1PostBrand as $ids) {
+            if (count($ids) > 1) {
+                usort($ids, static fn (int $a, int $b): int => $postBrandScores[$b] <=> $postBrandScores[$a]);
+            }
+            foreach ($ids as $pos => $id) {
+                $l1RankOf[$id] = $pos;
+            }
+        }
+        unset($byL1PostBrand);
+
+        $finalScores = [];
+        $changedForDb = [];
+
+        foreach ($postBrandScores as $id => $pbScore) {
+            if (!($prodInStock[$id] ?? false)) {
+                $final = $pbScore;
+            } else {
+                $l1Pos = $l1RankOf[$id] ?? 0;
+                $l1Decay = (int) round(2600 * min($l1Pos, 6) + 3800 * log(1.0 + max(0, $l1Pos - 6) * 0.22));
+                $final = max(5000, $pbScore - $l1Decay);
             }
 
             $finalScores[$id] = $final;
@@ -403,6 +431,7 @@ class CatalogRankerService
                 $changedForDb[$id] = $final;
             }
         }
+        unset($postBrandScores, $l1RankOf);
 
         unset($baseScores, $currentScores, $catRankOf, $globalRankOf, $prodBrandInt, $prodL1Int, $prodInStock);
 

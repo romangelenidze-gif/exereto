@@ -106,7 +106,7 @@ class HomeTrendSyncService
 
         foreach (self::TRACKS as $l1 => $trackCfg) {
             if ($trackIndex > 0) {
-                usleep(900000);
+                sleep(22);
             }
             $trackIndex++;
 
@@ -130,7 +130,7 @@ class HomeTrendSyncService
                     continue;
                 }
 
-                $maxRetries = ($attempt['type'] === 'gemini' && !$attempt['web_tool']) ? 2 : 1;
+                $maxRetries = 3;
 
                 for ($try = 1; $try <= $maxRetries; $try++) {
                     try {
@@ -153,11 +153,18 @@ class HomeTrendSyncService
                         break;
                     } catch (\Throwable $e) {
                         $msg = $e->getMessage();
+                        $retryAfter = 0;
+                        if (preg_match('/\[retry_after=(\d+)\]/', $msg, $m)) {
+                            $retryAfter = (int) $m[1];
+                        }
+
+                        $isHardQuota = preg_match('/exceeded your current quota|billing|per\s*day|tokens per day|requests per day|\bTPD\b|\bRPD\b/i', $msg) === 1;
 
                         if (
                             str_contains($msg, 'HTTP 404')
                             || str_contains($msg, 'HTTP 400')
-                            || ($attempt['web_tool'] && str_contains($msg, 'HTTP 429'))
+                            || $isHardQuota
+                            || $retryAfter > 120
                         ) {
                             $disabledProviders[$label] = true;
                             $errors[] = "{$l1} {$label}: " . mb_substr($msg, 0, 140);
@@ -165,7 +172,10 @@ class HomeTrendSyncService
                         }
 
                         if ($try < $maxRetries && (str_contains($msg, 'HTTP 503') || str_contains($msg, 'HTTP 429'))) {
-                            sleep($try * 3);
+                            $wait = $retryAfter > 0
+                                ? max(10, min(65, $retryAfter + 2))
+                                : min(60, $try * 18);
+                            sleep($wait);
                             continue;
                         }
 
@@ -506,7 +516,7 @@ class HomeTrendSyncService
 
         if ($groqKey !== '') {
             $groqPlain = [];
-            foreach (array_merge(['llama-3.3-70b-versatile', $primaryGroq], $fallbacks) as $m) {
+            foreach (array_merge([$primaryGroq], $fallbacks) as $m) {
                 if ($m !== '' && !in_array($m, $groqPlain, true)) {
                     $groqPlain[] = $m;
                 }
@@ -630,7 +640,16 @@ PROMPT;
             ->post($url, $payload);
 
         if (!$response->successful()) {
-            throw new \RuntimeException('HTTP ' . $response->status() . ': ' . mb_substr($response->body(), 0, 220));
+            $body = $response->body();
+            $retrySec = 0;
+            $retryHdr = $response->header('Retry-After');
+            if (is_string($retryHdr) && is_numeric(trim($retryHdr))) {
+                $retrySec = (int) ceil((float) trim($retryHdr));
+            } elseif (preg_match('/try again in\s+(\d+(?:\.\d+)?)\s*s/i', $body, $rm)) {
+                $retrySec = (int) ceil((float) $rm[1]);
+            }
+            $tag = $retrySec > 0 ? "[retry_after={$retrySec}] " : '';
+            throw new \RuntimeException($tag . 'HTTP ' . $response->status() . ': ' . mb_substr($body, 0, 220));
         }
 
         $parts = data_get($response->json(), 'candidates.0.content.parts', []);
@@ -653,7 +672,7 @@ PROMPT;
         $payload = [
             'model' => $model,
             'temperature' => 0.25,
-            'max_completion_tokens' => 6144,
+            'max_completion_tokens' => 3072,
             'messages' => [
                 [
                     'role' => 'system',
@@ -681,7 +700,16 @@ PROMPT;
             ->post('https://api.groq.com/openai/v1/chat/completions', $payload);
 
         if (!$response->successful()) {
-            throw new \RuntimeException('HTTP ' . $response->status() . ': ' . mb_substr($response->body(), 0, 220));
+            $body = $response->body();
+            $retrySec = 0;
+            $retryHdr = $response->header('Retry-After');
+            if (is_string($retryHdr) && is_numeric(trim($retryHdr))) {
+                $retrySec = (int) ceil((float) trim($retryHdr));
+            } elseif (preg_match('/try again in\s+(\d+(?:\.\d+)?)\s*s/i', $body, $rm)) {
+                $retrySec = (int) ceil((float) $rm[1]);
+            }
+            $tag = $retrySec > 0 ? "[retry_after={$retrySec}] " : '';
+            throw new \RuntimeException($tag . 'HTTP ' . $response->status() . ': ' . mb_substr($body, 0, 220));
         }
 
         $content = data_get($response->json(), 'choices.0.message.content');
