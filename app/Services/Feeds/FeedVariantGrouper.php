@@ -439,14 +439,21 @@ class FeedVariantGrouper
         }
 
         // 3c. Парфюмерия и косметика: объём "30ml", "50 ml", "100ml", "200 ml", "50g"
-        if ($variantParts === [] && preg_match('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*(ml|l|gr|g)(?![\p{L}\p{N}])/iu', $work, $vm)) {
-            $num = str_replace(',', '.', $vm[1]);
-            $unit = mb_strtolower($vm[2]);
-            if ($unit === 'gr') {
-                $unit = 'g';
+        if ($variantParts === [] && preg_match('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*(ml|μλ|l|gr|γρ|g)(?![\p{L}\p{N}])/iu', $work, $vm)) {
+            $rawNum = $vm[1];
+            $rawUnit = $vm[2];
+            $isNetworkG = ($rawUnit === 'G' && in_array($rawNum, ['2', '3', '4', '5'], true));
+            if (!$isNetworkG) {
+                $num = str_replace(',', '.', $rawNum);
+                $unit = mb_strtolower($rawUnit);
+                if ($unit === 'gr' || $unit === 'γρ') {
+                    $unit = 'g';
+                } elseif ($unit === 'μλ') {
+                    $unit = 'ml';
+                }
+                $variantParts[] = $num . ' ' . ($unit === 'l' ? 'L' : $unit);
+                $work = trim(preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($vm[0], '/') . '(?![\p{L}\p{N}])/iu', '', $work, 1) ?? $work);
             }
-            $variantParts[] = $num . $unit;
-            $work = trim(preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($vm[0], '/') . '(?![\p{L}\p{N}])/iu', '', $work, 1) ?? $work);
         }
 
         // 3d. Размеры одежды/бижутерии в скобках: "(XS)", "(S)", "(M)", "(Μ)", "(L)", "(XL)" + хвостовой "-XL" у артикула

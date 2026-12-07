@@ -120,7 +120,7 @@ class FeedProductController extends Controller
         });
 
         $localized = Cache::remember(
-            "product:localized:v2:{$locale}:{$product->id}",
+            "product:localized:v3:{$locale}:{$product->id}",
             now()->addHours(4),
             fn () => $localizer->localizeProduct($product,$locale)
         );

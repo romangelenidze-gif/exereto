@@ -25,10 +25,15 @@ class OfferSizeResolver
      */
     public static function cleanSizeLabels(array $labels): array
     {
-        return array_values(array_filter(
-            array_map(static fn ($s): string => trim((string) $s), $labels),
-            static fn (string $s): bool => $s !== '' && !self::isVolumeOrWeight($s)
-        ));
+        $out = [];
+        foreach ($labels as $raw) {
+            $norm = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $raw);
+            if ($norm !== null && !self::isVolumeOrWeight($norm)) {
+                $out[$norm] = $norm;
+            }
+        }
+
+        return array_values($out);
     }
 
     /**

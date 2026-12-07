@@ -618,7 +618,7 @@ class FeedEntityLocalizer
             return [
                 'title' => $rawTitle,
                 'colour' => $rawColour !== '' ? $rawColour : null,
-                'specs' => $rawSpecs,
+                'specs' => SpecNormalizer::enrichDisplaySpecs($product, $rawSpecs, 'el'),
                 'categories' => $rawCategories,
             ];
         }
@@ -659,6 +659,8 @@ if ($leftoverSpans !== []) {
         TranslateFeedEntitiesJob::dispatch('title_prefix', $toQueue);
     }
 }
+
+        $specs = SpecNormalizer::enrichDisplaySpecs($product, $specs, $locale);
 
         return [
             'title' => $title,

@@ -73,6 +73,7 @@ class SyncAllFeedsCommand extends Command
         $this->info('=== Каскадная дедупликация ===');
         try {
             $this->call('feeds:deduplicate', ['--no-warm' => true]);
+            $this->call('feeds:enrich-specs');
         } catch (\Throwable $e) {
             Log::error('SyncAllFeeds: ошибка дедупликации', ['error' => $e->getMessage()]);
             $this->error('Ошибка дедупликации: ' . $e->getMessage());
