@@ -37,3 +37,7 @@ Schedule::call(function () {
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Schedule::command('img-cache:prune --days=30 --max-mb=4096')
+    ->dailyAt('03:30')
+    ->withoutOverlapping();

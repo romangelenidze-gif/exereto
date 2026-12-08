@@ -41,6 +41,10 @@
             $hasOverflow = $totalImages > $maxVisibleThumbs;
             $visibleThumbs = array_slice($images, 0, $maxVisibleThumbs);
             $overflowCount = $totalImages - ($maxVisibleThumbs - 1);
+            $images = array_values(array_map(static fn ($u) => \App\Services\ImageProxyService::url((string) $u, 'pdp'), $images));
+            if (isset($visibleThumbs) && is_array($visibleThumbs)) {
+                $visibleThumbs = array_values(array_map(static fn ($u) => \App\Services\ImageProxyService::url((string) $u, 'card'), $visibleThumbs));
+            }
             $galleryJson = json_encode($images, JSON_UNESCAPED_SLASHES);
         @endphp
 
@@ -230,7 +234,7 @@
                                title="{{ $cw->colour }}"
                                class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
                                 @if($cw->image_url)
-                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="">
+                                    <img src="{{ \App\Services\ImageProxyService::url($cw->image_url, 'card') }}" alt="{{ $cw->colour }}" loading="lazy" class="">
                                 @endif
                             </a>
                         @endforeach
@@ -295,7 +299,7 @@
                                title="{{ $cw->colour }}"
                                class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
                                 @if($cw->image_url)
-                                    <img src="{{ $cw->image_url }}" alt="{{ $cw->colour }}" loading="lazy" class="">
+                                    <img src="{{ \App\Services\ImageProxyService::url($cw->image_url, 'card') }}" alt="{{ $cw->colour }}" loading="lazy" class="">
                                 @endif
                             </a>
                         @endforeach

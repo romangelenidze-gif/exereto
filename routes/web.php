@@ -1,5 +1,9 @@
 <?php
 
+// Кэширующий Image Proxy (WebP + угловой flood-fill серого фона; на хите отдаётся напрямую Nginx)
+Route::get('/img-cache/{preset}/{s1}/{s2}/{hash}.webp', [\App\Http\Controllers\ImageProxyController::class, 'show'])
+    ->where(['preset' => 'card|pdp', 's1' => '[a-f0-9]{2}', 's2' => '[a-f0-9]{2}', 'hash' => '[a-f0-9]{40}'])
+    ->name('img-proxy.show');
 use App\Http\Middleware\SetLocale;
 use Illuminate\Support\Facades\Route;
 

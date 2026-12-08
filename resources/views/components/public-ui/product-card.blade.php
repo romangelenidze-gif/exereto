@@ -10,7 +10,7 @@
     }
 
     $name = $card['title'] ?? $card['name'] ?? '';
-    $imgUrl = $card['image_url'] ?? $card['image'] ?? '';
+    $imgUrl = \App\Services\ImageProxyService::url($card['image_url'] ?? $card['image'] ?? '', 'card');
     $price = (float) ($card['price'] ?? $card['price_amount'] ?? 0);
     $hasPriceRange = (bool) ($card['has_price_range'] ?? false);
     $offersCount = max(1, (int) ($card['offers_count'] ?? 1));
