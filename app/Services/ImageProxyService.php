@@ -12,7 +12,7 @@ class ImageProxyService
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
 
-    private const CACHE_VERSION = 'v5';
+    private const CACHE_VERSION = 'v6';
     private const CACHE_ROOT = 'img-cache';
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
@@ -239,7 +239,10 @@ class ImageProxyService
     }
 
     /**
-     * Формирует квадрат 480x480 для верхней зоны карточки (без обрезки товара и без блюра).
+     * Формирует квадрат 480x480 для верхней зоны карточки:
+     * 1) Если студийный кадр обёрнут магазином во «вшитые» белые поля (epapoutsia.gr и др.) -> срезает их.
+     * 2) Истинно белые фото (iPhone, планшеты, Dior) -> нормализует по фактическим границам объекта в безопасную Apple-рамку.
+     * 3) Студийные серые/цветные кадры -> бесшовно заполняют весь квадрат от края до края без обрезки товара.
      */
     private function buildSmartCardCanvas(\GdImage $src, int $size): \GdImage|false
     {
@@ -255,27 +258,67 @@ class ImageProxyService
         imagealphablending($opaque, true);
         imagecopy($opaque, $src, 0, 0, 0, 0, $srcW, $srcH);
 
+        // 0. Если в исходник вшиты белые поля вокруг студийного прямоугольника (как у epapoutsia.gr) — убираем их
+        $trimmed = $this->trimEmbeddedWhiteBars($opaque);
+        if ($trimmed !== null) {
+            imagedestroy($opaque);
+            $opaque = $trimmed;
+            $srcW = imagesx($opaque);
+            $srcH = imagesy($opaque);
+        }
+
         $canvas = imagecreatetruecolor($size, $size);
         if ($canvas === false) {
             imagedestroy($opaque);
             return false;
         }
 
-        // 1. Белый фон -> чистый #ffffff Apple-стиль с 5% воздухом вокруг товара
+        // 1. Белый фон -> нормализация по контуру объекта в безопасную зону (не режет и не прижимает телефоны/флаконы)
         if ($this->isMostlyWhiteBackground($opaque)) {
             $cWhite = imagecolorallocate($canvas, 255, 255, 255);
             imagefill($canvas, 0, 0, $cWhite);
 
-            $inner = (int) round($size * 0.90);
-            $scale = min($inner / $srcW, $inner / $srcH);
-            $dstW = max(1, (int) round($srcW * $scale));
-            $dstH = max(1, (int) round($srcH * $scale));
-            $ox = intdiv($size - $dstW, 2);
-            $oy = intdiv($size - $dstH, 2);
+            $bounds = $this->findNonWhiteBounds($opaque);
+            if ($bounds !== null) {
+                $bLeft = $bounds['left'];
+                $bTop = $bounds['top'];
+                $bW = $bounds['right'] - $bLeft + 1;
+                $bH = $bounds['bottom'] - $bTop + 1;
 
-            imagecopyresampled($canvas, $opaque, $ox, $oy, 0, 0, $dstW, $dstH, $srcW, $srcH);
+                // Если объект обрезан только по нижнему краю (модель/ноги на белом), прижимаем его к низу, не подвешивая в воздухе
+                $touchesBottomOnly = ($bounds['bottom'] >= $srcH - 4) && ($bounds['top'] > (int) round($srcH * 0.05));
+
+                if ($touchesBottomOnly) {
+                    $safeW = (int) round($size * 0.84);
+                    $safeH = (int) round($size * 0.86);
+                    $scale = min($safeW / $bW, $safeH / $bH);
+                    $dstW = max(1, (int) round($bW * $scale));
+                    $dstH = max(1, (int) round($bH * $scale));
+                    $ox = intdiv($size - $dstW, 2);
+                    $oy = $size - $dstH;
+                } else {
+                    // Телефоны, планшеты, флаконы: безопасный верхний отступ 14% под сердечко/скидку и чистый воздух со всех сторон
+                    $safeW = (int) round($size * 0.78);
+                    $safeH = (int) round($size * 0.74);
+                    $scale = min($safeW / $bW, $safeH / $bH);
+                    $dstW = max(1, (int) round($bW * $scale));
+                    $dstH = max(1, (int) round($bH * $scale));
+                    $ox = intdiv($size - $dstW, 2);
+                    $oy = (int) round($size * 0.14) + intdiv($safeH - $dstH, 2);
+                }
+
+                imagecopyresampled($canvas, $opaque, $ox, $oy, $bLeft, $bTop, $dstW, $dstH, $bW, $bH);
+            } else {
+                $inner = (int) round($size * 0.82);
+                $scale = min($inner / $srcW, $inner / $srcH);
+                $dstW = max(1, (int) round($srcW * $scale));
+                $dstH = max(1, (int) round($srcH * $scale));
+                $ox = intdiv($size - $dstW, 2);
+                $oy = intdiv($size - $dstH, 2);
+                imagecopyresampled($canvas, $opaque, $ox, $oy, 0, 0, $dstW, $dstH, $srcW, $srcH);
+            }
+
             imagedestroy($opaque);
-
             return $canvas;
         }
 
@@ -291,7 +334,7 @@ class ImageProxyService
             return $canvas;
         }
 
-        // 3. Портретные фото (Epapoutsia, Hionidis, Modivo, Stradivarius)
+        // 3. Портретные студийные фото (Epapoutsia, Hionidis, Modivo, Stradivarius)
         if ($srcH > $srcW) {
             $bg = $this->detectUniformEdgeBackdrop($opaque, 'vertical');
             if ($bg !== null) {
@@ -359,17 +402,208 @@ class ImageProxyService
     }
 
     /**
-     * Определяет точный фоновый цвет фото для монолитной заливки нижней части карточки:
-     * 1) Если нижняя кромка однородная (Adidas, Epapoutsia, белые фото, тёмные студии) -> точная медиана нижней кромки.
-     * 2) Если в центре низа ноги/одежда модели (Stradivarius, Modivo, Notos) -> медиана нижних левого+правого студийных полей.
-     * 3) Иначе -> доминирующая медиана нижней кромки. Почти белый (>=247) приводится к #ffffff.
+     * Обнаруживает и срезает «вшитые» белые полосы (pillarbox/letterbox), которыми некоторые магазины
+     * (например, epapoutsia.gr) дополняют портретные студийные фото до квадрата.
+     * Возвращает вырезанный студийный кадр или null, если исходник — обычный товар на белом фоне.
      */
+    private function trimEmbeddedWhiteBars(\GdImage $img): ?\GdImage
+    {
+        $w = imagesx($img);
+        $h = imagesy($img);
+        if ($w < 40 || $h < 40) {
+            return null;
+        }
+
+        $isColWhite = static function (\GdImage $im, int $x, int $height): bool {
+            $steps = 16;
+            $nonWhite = 0;
+            for ($i = 0; $i < $steps; $i++) {
+                $y = (int) round(($height - 1) * ($i / ($steps - 1)));
+                $rgb = imagecolorat($im, $x, $y);
+                if ((($rgb >> 16) & 0xFF) < 245 || (($rgb >> 8) & 0xFF) < 245 || ($rgb & 0xFF) < 245) {
+                    $nonWhite++;
+                }
+            }
+            return $nonWhite <= 1;
+        };
+
+        $isRowWhite = static function (\GdImage $im, int $y, int $width): bool {
+            $steps = 16;
+            $nonWhite = 0;
+            for ($i = 0; $i < $steps; $i++) {
+                $x = (int) round(($width - 1) * ($i / ($steps - 1)));
+                $rgb = imagecolorat($im, $x, $y);
+                if ((($rgb >> 16) & 0xFF) < 245 || (($rgb >> 8) & 0xFF) < 245 || ($rgb & 0xFF) < 245) {
+                    $nonWhite++;
+                }
+            }
+            return $nonWhite <= 1;
+        };
+
+        $maxTrimX = (int) floor($w * 0.30);
+        $left = 0;
+        while ($left < $maxTrimX && $isColWhite($img, $left, $h)) {
+            $left++;
+        }
+        $right = $w - 1;
+        while ($right > ($w - 1 - $maxTrimX) && $isColWhite($img, $right, $h)) {
+            $right--;
+        }
+
+        $maxTrimY = (int) floor($h * 0.30);
+        $top = 0;
+        while ($top < $maxTrimY && $isRowWhite($img, $top, $w)) {
+            $top++;
+        }
+        $bottom = $h - 1;
+        while ($bottom > ($h - 1 - $maxTrimY) && $isRowWhite($img, $bottom, $w)) {
+            $bottom--;
+        }
+
+        $trimX = $left + ($w - 1 - $right);
+        $trimY = $top + ($h - 1 - $bottom);
+
+        // Вшитые полосы (pillarbox/letterbox) всегда идут строго по одной оси — по второй фото доходит до края кадра
+        $hasPillarbox = $left >= 3
+            && ($w - 1 - $right) >= 3
+            && $trimX >= (int) round($w * 0.04)
+            && $top <= 1
+            && ($h - 1 - $bottom) <= 1;
+
+        $hasLetterbox = $top >= 3
+            && ($h - 1 - $bottom) >= 3
+            && $trimY >= (int) round($h * 0.04)
+            && $left <= 1
+            && ($w - 1 - $right) <= 1;
+
+        if (!$hasPillarbox && !$hasLetterbox) {
+            return null;
+        }
+
+        if ($hasPillarbox) {
+            $left = min($right - 16, $left + 2);
+            $right = max($left + 16, $right - 2);
+            $top = 0;
+            $bottom = $h - 1;
+        } else {
+            $top = min($bottom - 16, $top + 2);
+            $bottom = max($top + 16, $bottom - 2);
+            $left = 0;
+            $right = $w - 1;
+        }
+
+        $newW = $right - $left + 1;
+        $newH = $bottom - $top + 1;
+        if ($newW < (int) round($w * 0.42) || $newH < (int) round($h * 0.42)) {
+            return null;
+        }
+
+        $cropped = imagecreatetruecolor($newW, $newH);
+        if ($cropped === false) {
+            return null;
+        }
+        imagecopy($cropped, $img, 0, 0, $left, $top, $newW, $newH);
+
+        $axis = $hasPillarbox ? 'vertical' : 'horizontal';
+        $edgeBg = $this->detectUniformEdgeBackdrop($cropped, $axis);
+        if ($edgeBg === null) {
+            imagedestroy($cropped);
+            return null;
+        }
+
+        // Отсекаем цветные коробки и корпуса устройств: студийный фон внутри полос всегда нейтральный светло-серый/бежевый
+        $bgMin = min($edgeBg[0], $edgeBg[1], $edgeBg[2]);
+        $bgMax = max($edgeBg[0], $edgeBg[1], $edgeBg[2]);
+        if ($bgMin < 175 || $bgMax > 245 || ($bgMax - $bgMin) > 24) {
+            imagedestroy($cropped);
+            return null;
+        }
+
+        // Минимум 3 из 4 углов внутреннего кадра должны совпадать с найденным студийным фоном
+        $padX = min(4, max(1, intdiv($newW, 40)));
+        $padY = min(4, max(1, intdiv($newH, 40)));
+        $corners = [
+            [$padX, $padY],
+            [$newW - 1 - $padX, $padY],
+            [$padX, $newH - 1 - $padY],
+            [$newW - 1 - $padX, $newH - 1 - $padY],
+        ];
+        $cornerHits = 0;
+        foreach ($corners as [$cx, $cy]) {
+            $rgb = imagecolorat($cropped, $cx, $cy);
+            $r = ($rgb >> 16) & 0xFF;
+            $g = ($rgb >> 8) & 0xFF;
+            $b = $rgb & 0xFF;
+            if (max(abs($r - $edgeBg[0]), abs($g - $edgeBg[1]), abs($b - $edgeBg[2])) <= 24) {
+                $cornerHits++;
+            }
+        }
+        if ($cornerHits < 3) {
+            imagedestroy($cropped);
+            return null;
+        }
+
+        return $cropped;
+    }
+
+    /**
+     * Находит фактический прямоугольник не-белого объекта внутри фото на белом фоне.
+     *
+     * @return array{left: int, top: int, right: int, bottom: int}|null
+     */
+    private function findNonWhiteBounds(\GdImage $img): ?array
+    {
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $step = max(1, intdiv(max($w, $h), 240));
+
+        $minX = $w;
+        $minY = $h;
+        $maxX = -1;
+        $maxY = -1;
+
+        for ($y = 0; $y < $h; $y += $step) {
+            for ($x = 0; $x < $w; $x += $step) {
+                $rgb = imagecolorat($img, $x, $y);
+                $r = ($rgb >> 16) & 0xFF;
+                $g = ($rgb >> 8) & 0xFF;
+                $b = $rgb & 0xFF;
+                if ($r < 246 || $g < 246 || $b < 246) {
+                    if ($x < $minX) {
+                        $minX = $x;
+                    }
+                    if ($x > $maxX) {
+                        $maxX = $x;
+                    }
+                    if ($y < $minY) {
+                        $minY = $y;
+                    }
+                    if ($y > $maxY) {
+                        $maxY = $y;
+                    }
+                }
+            }
+        }
+
+        if ($maxX < $minX || $maxY < $minY) {
+            return null;
+        }
+
+        $pad = max(2, $step * 2);
+
+        return [
+            'left' => max(0, $minX - $pad),
+            'top' => max(0, $minY - $pad),
+            'right' => min($w - 1, $maxX + $pad),
+            'bottom' => min($h - 1, $maxY + $pad),
+        ];
+    }
+
     private function extractCardBackdropHex(\GdImage $canvas): string
     {
         $w = imagesx($canvas);
         $h = imagesy($canvas);
 
-        // 1. Проверка нижней кромки (14 точек по ширине)
         $bottomSamples = [];
         $yBottom = max(0, $h - 4);
         for ($i = 0; $i < 14; $i++) {
@@ -383,7 +617,6 @@ class ImageProxyService
             return $this->formatBackdropHex($bR, $bG, $bB);
         }
 
-        // 2. Нижние левое и правое поля (обходим одежду/ноги модели в центре кадра)
         $sideSamples = [];
         $xs = [min($w - 1, 4), min($w - 1, 14), max(0, $w - 15), max(0, $w - 5)];
         for ($i = 0; $i < 5; $i++) {
@@ -399,7 +632,6 @@ class ImageProxyService
             return $this->formatBackdropHex($sR, $sG, $sB);
         }
 
-        // 3. Fallback — медиана нижней кромки
         return $this->formatBackdropHex($bR, $bG, $bB);
     }
 

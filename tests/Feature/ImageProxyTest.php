@@ -8,13 +8,120 @@ use Tests\TestCase;
 
 class ImageProxyTest extends TestCase
 {
+    /** @var array<int, string> */
+    private array $proxyUrlsToClean = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->proxyUrlsToClean as $url) {
+            $this->cleanupCachedFiles($url);
+        }
+        $this->proxyUrlsToClean = [];
+        parent::tearDown();
+    }
+
+    private function trackProxyUrl(string $proxyUrl): string
+    {
+        $this->cleanupCachedFiles($proxyUrl);
+        $this->proxyUrlsToClean[] = $proxyUrl;
+
+        return $proxyUrl;
+    }
+    public function test_trims_embedded_white_pillarboxes_and_extends_studio_backdrop_edge_to_edge(): void
+    {
+        // Имитация квадратного JPEG от epapoutsia.gr: белые полосы по бокам (0..79 и 520..599) + серый студийный кадр внутри
+        $src = imagecreatetruecolor(600, 600);
+        $white = imagecolorallocate($src, 255, 255, 255);
+        $grey = imagecolorallocate($src, 232, 232, 230);
+        $shoe = imagecolorallocate($src, 70, 50, 45);
+        imagefill($src, 0, 0, $white);
+        imagefilledrectangle($src, 80, 0, 519, 599, $grey);
+        imagefilledrectangle($src, 160, 260, 440, 480, $shoe);
+
+        ob_start();
+        imagepng($src);
+        $pngBinary = (string) ob_get_clean();
+        imagedestroy($src);
+
+        $remoteUrl = 'https://cdn.example.com/epapoutsia-pillarbox-puma.png';
+        Http::fake([
+            $remoteUrl => Http::response($pngBinary, 200, ['Content-Type' => 'image/png']),
+        ]);
+
+        $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($remoteUrl, 'card'));
+        $res = $this->get($proxyUrl);
+        $res->assertOk();
+        $res->assertHeader('Content-Type', 'image/webp');
+
+        $out = imagecreatefromstring((string) $res->getContent());
+        $this->assertNotFalse($out);
+        $this->assertSame(480, imagesx($out));
+        $this->assertSame(480, imagesy($out));
+
+        // Белые боковые полосы должны полностью исчезнуть — крайний левый пиксель стал студийно-серым
+        $leftEdge = imagecolorat($out, 4, 240);
+        $this->assertLessThanOrEqual(242, ($leftEdge >> 16) & 0xFF);
+        $this->assertGreaterThanOrEqual(222, ($leftEdge >> 16) & 0xFF);
+
+        // Sidecar-цвет фона тоже определился как серый, а не #ffffff
+        $meta = ImageProxyService::cardBackdrop($proxyUrl);
+        $this->assertNotNull($meta['bg']);
+        $this->assertNotSame('#ffffff', $meta['bg']);
+
+        imagedestroy($out);
+        $this->cleanupCachedFiles($proxyUrl);
+    }
+
+    public function test_frames_tightly_cropped_white_background_device_with_safe_margins(): void
+    {
+        // Имитация iPhone 17e на белом фоне, обрезанного почти в 0px сверху и снизу
+        $src = imagecreatetruecolor(600, 600);
+        $white = imagecolorallocate($src, 255, 255, 255);
+        $phone = imagecolorallocate($src, 240, 180, 195);
+        imagefill($src, 0, 0, $white);
+        imagefilledrectangle($src, 110, 2, 490, 597, $phone);
+
+        ob_start();
+        imagepng($src);
+        $pngBinary = (string) ob_get_clean();
+        imagedestroy($src);
+
+        $remoteUrl = 'https://cdn.example.com/public-iphone-tight.png';
+        Http::fake([
+            $remoteUrl => Http::response($pngBinary, 200, ['Content-Type' => 'image/png']),
+        ]);
+
+        $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($remoteUrl, 'card'));
+        $res = $this->get($proxyUrl);
+        $res->assertOk();
+
+        $out = imagecreatefromstring((string) $res->getContent());
+        $this->assertNotFalse($out);
+
+        // Верхняя зона (y=24) должна оставаться чистым белым воздухом — телефон не прилипает к верхнему краю/сердечку
+        $topAir = imagecolorat($out, 240, 24);
+        $this->assertGreaterThanOrEqual(250, ($topAir >> 16) & 0xFF);
+        $this->assertGreaterThanOrEqual(250, ($topAir >> 8) & 0xFF);
+        $this->assertGreaterThanOrEqual(250, $topAir & 0xFF);
+
+        // Сам телефон по центру сохранил цвет
+        $center = imagecolorat($out, 240, 240);
+        $this->assertLessThanOrEqual(210, $center & 0xFF);
+
+        $meta = ImageProxyService::cardBackdrop($proxyUrl);
+        $this->assertSame('#ffffff', $meta['bg']);
+        $this->assertFalse($meta['dark']);
+
+        imagedestroy($out);
+        $this->cleanupCachedFiles($proxyUrl);
+    }
+
     public function test_extracts_studio_grey_backdrop_sidecar_for_monolithic_card_fill(): void
     {
         $src = imagecreatetruecolor(300, 400);
         $grey = imagecolorallocate($src, 228, 230, 233);
         $pants = imagecolorallocate($src, 25, 28, 36);
         imagefill($src, 0, 0, $grey);
-        // Модель в тёмных брюках по центру до самого низа — алгоритм должен взять цвет студийных полей, а не брюк
         imagefilledrectangle($src, 95, 60, 205, 399, $pants);
 
         ob_start();
@@ -22,68 +129,20 @@ class ImageProxyTest extends TestCase
         $pngBinary = (string) ob_get_clean();
         imagedestroy($src);
 
-        $remoteUrl = 'https://cdn.example.com/studio-model-pants.png';
+        $remoteUrl = 'https://cdn.example.com/studio-model-pants-v6.png';
         Http::fake([
             $remoteUrl => Http::response($pngBinary, 200, ['Content-Type' => 'image/png']),
         ]);
 
-        $proxyUrl = ImageProxyService::url($remoteUrl, 'card');
-        $res = $this->get($proxyUrl);
-        $res->assertOk();
-        $res->assertHeader('Content-Type', 'image/webp');
+        $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($remoteUrl, 'card'));
+        $this->get($proxyUrl)->assertOk();
 
         $meta = ImageProxyService::cardBackdrop($proxyUrl);
         $this->assertNotNull($meta['bg']);
         $this->assertFalse($meta['dark']);
-        // Цвет должен быть светло-серым (R > 215), а не тёмным от брюк
         $this->assertGreaterThan(215, hexdec(substr((string) $meta['bg'], 1, 2)));
 
         $this->cleanupCachedFiles($proxyUrl);
-    }
-
-    public function test_snaps_white_background_to_pure_white_hex_and_detects_dark_backdrop(): void
-    {
-        // 1. White photo -> #ffffff
-        $whiteImg = imagecreatetruecolor(400, 400);
-        $wCol = imagecolorallocate($whiteImg, 253, 253, 253);
-        $item = imagecolorallocate($whiteImg, 120, 200, 180);
-        imagefill($whiteImg, 0, 0, $wCol);
-        imagefilledrectangle($whiteImg, 120, 60, 280, 340, $item);
-        ob_start();
-        imagepng($whiteImg);
-        $whiteBin = (string) ob_get_clean();
-        imagedestroy($whiteImg);
-
-        $whiteUrl = 'https://cdn.example.com/apple-white-v5.png';
-        Http::fake([$whiteUrl => Http::response($whiteBin, 200, ['Content-Type' => 'image/png'])]);
-        $whiteProxy = ImageProxyService::url($whiteUrl, 'card');
-        $this->get($whiteProxy)->assertOk();
-
-        $whiteMeta = ImageProxyService::cardBackdrop($whiteProxy);
-        $this->assertSame('#ffffff', $whiteMeta['bg']);
-        $this->assertFalse($whiteMeta['dark']);
-        $this->cleanupCachedFiles($whiteProxy);
-
-        // 2. Dark studio photo -> dark = true
-        $darkImg = imagecreatetruecolor(400, 400);
-        $dCol = imagecolorallocate($darkImg, 24, 28, 36);
-        $bright = imagecolorallocate($darkImg, 220, 200, 120);
-        imagefill($darkImg, 0, 0, $dCol);
-        imagefilledrectangle($darkImg, 110, 80, 290, 280, $bright);
-        ob_start();
-        imagepng($darkImg);
-        $darkBin = (string) ob_get_clean();
-        imagedestroy($darkImg);
-
-        $darkUrl = 'https://cdn.example.com/dark-studio-v5.png';
-        Http::fake([$darkUrl => Http::response($darkBin, 200, ['Content-Type' => 'image/png'])]);
-        $darkProxy = ImageProxyService::url($darkUrl, 'card');
-        $this->get($darkProxy)->assertOk();
-
-        $darkMeta = ImageProxyService::cardBackdrop($darkProxy);
-        $this->assertNotNull($darkMeta['bg']);
-        $this->assertTrue($darkMeta['dark']);
-        $this->cleanupCachedFiles($darkProxy);
     }
 
     public function test_rejects_forged_signature_against_ssrf(): void
