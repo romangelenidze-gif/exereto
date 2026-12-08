@@ -269,17 +269,13 @@
                                 <span>Z</span>
                             </span>
 
-                            <span style="margin-top: 8px; margin-left: -0.05em; font-size: clamp(44px, 4vw, 60px); font-weight: 800; letter-spacing: -0.045em; line-height: 0.92; color: #1d1d1f; font-variant-numeric: tabular-nums; white-space: nowrap;">
+                            <span style="margin-top: 8px; margin-left: -0.05em; font-size: clamp(44px, 4vw, 60px); font-weight: 700; letter-spacing: -0.04em; line-height: 0.92; color: #1d1d1f; font-variant-numeric: tabular-nums; white-space: nowrap;">
                                 {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
                             </span>
 
-                            <span style="margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.2; color: #0066cc; white-space: nowrap;">
-                                <span class="group-hover:underline" style="text-underline-offset: 4px; text-decoration-thickness: 1.5px;">{{ __('Все бренды') }}</span>
-                                <svg style="width: 15px; height: 15px; flex-shrink: 0;"
-                                     class="transition-transform duration-200 group-hover:translate-x-1"
-                                     fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
-                                </svg>
+                            <span style="margin-top: 12px;" class="home-section-link">
+                                <span>{{ __('Все бренды') }}</span>
+                                <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
                             </span>
                         </button>
                     </div>
