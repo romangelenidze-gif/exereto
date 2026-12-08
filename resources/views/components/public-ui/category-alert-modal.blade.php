@@ -5,7 +5,6 @@
 ])
 
 @php
-    $locale = app()->getLocale();
     $currency = app(\App\Services\CurrencyService::class);
     $symbol = $currency->symbol();
     $isAuth = auth()->check();
@@ -16,84 +15,25 @@
         : '';
     $initialInStock = $activeAlert ? (bool) $activeAlert->in_stock_only : true;
 
-    $ui = match ($locale) {
-        'ka' => [
-            'trigger' => 'შეტყობინება ფასდაკლებებზე',
-            'trigger_active' => 'ფასდაკლება -:pct%-დან',
-            'heading' => 'ფასდაკლებები: :cat',
-            'subtitle' => 'აირჩიეთ კრიტერიუმები და მიიღეთ შეტყობინება ახალი შეთავაზებების შესახებ ამ კატეგორიაში.',
-            'min_drop' => 'ფასის მინიმალური კლება',
-            'set_max' => 'მაქსიმალური ფასის მითითება',
-            'max_placeholder' => 'მაქს. ფასი, ' . $symbol,
-            'in_stock' => 'მხოლოდ მარაგში არსებული პროდუქტები',
-            'submit' => $isAuth ? 'შენახვა' : 'შესვლა და ჩართვა',
-            'saving' => 'ინახება...',
-            'saved' => 'შეტყობინება შენახულია',
-            'remove' => 'შეტყობინების გათიშვა',
-            'removed' => 'შეტყობინება გათიშულია',
-            'channels_off' => 'ჩართეთ Email, Telegram ან Push შეტყობინებები რჩეულების გვერდზე.',
-            'channels_link' => 'არხების მართვა',
-            'error' => 'ვერ შეინახა, სცადეთ თავიდან.',
-            'close' => 'დახურვა',
-        ],
-        'en' => [
-            'trigger' => 'Deal alerts',
-            'trigger_active' => 'Deals -:pct%+',
-            'heading' => 'Deals in :cat',
-            'subtitle' => 'Choose your criteria to get notified about new price drops in this category without spam.',
-            'min_drop' => 'Minimum price drop',
-            'set_max' => 'Set maximum price',
-            'max_placeholder' => 'Max price, ' . $symbol,
-            'in_stock' => 'In-stock items only',
-            'submit' => $isAuth ? 'Save alert' : 'Continue',
-            'saving' => 'Saving...',
-            'saved' => 'Deal alert saved',
-            'remove' => 'Turn off alert',
-            'removed' => 'Alert turned off',
-            'channels_off' => 'All notification channels are currently off. Enable Email, Telegram or Push in Favorites.',
-            'channels_link' => 'Manage channels',
-            'error' => 'Could not save alert, please try again.',
-            'close' => 'Close',
-        ],
-        'el' => [
-            'trigger' => 'Ειδοποίηση για προσφορές',
-            'trigger_active' => 'Προσφορές -:pct%+',
-            'heading' => 'Προσφορές σε :cat',
-            'subtitle' => 'Επίλεξε τα κριτήρια που επιθυμείς και θα λάβεις ειδοποιήσεις για νέες προσφορές σε αυτή την κατηγορία.',
-            'min_drop' => 'Ελάχιστο ποσοστό πτώσης τιμής',
-            'set_max' => 'Ορισμός μέγιστου κόστους',
-            'max_placeholder' => 'Μέγ. τιμή, ' . $symbol,
-            'in_stock' => 'Μόνο σε άμεσα διαθέσιμα προϊόντα',
-            'submit' => $isAuth ? 'Αποθήκευση' : 'Συνέχεια',
-            'saving' => 'Αποθήκευση...',
-            'saved' => 'Η ειδοποίηση αποθηκεύτηκε',
-            'remove' => 'Απενεργοποίηση ειδοποίησης',
-            'removed' => 'Η ειδοποίηση απενεργοποιήθηκε',
-            'channels_off' => 'Ενεργοποίησε Email, Telegram ή Push στα Αγαπημένα για να λαμβάνεις ειδοποιήσεις.',
-            'channels_link' => 'Ρυθμίσεις καναλιών',
-            'error' => 'Αποτυχία αποθήκευσης.',
-            'close' => 'Κλείσιμο',
-        ],
-        default => [
-            'trigger' => 'Уведомления о скидках',
-            'trigger_active' => 'Скидки от -:pct%',
-            'heading' => 'Скидки в «:cat»',
-            'subtitle' => 'Выберите порог падения цены, чтобы получать только реально выгодные предложения в этой категории — без спама.',
-            'min_drop' => 'Минимальный процент падения цены',
-            'set_max' => 'Задать максимальную стоимость',
-            'max_placeholder' => 'Макс. цена, ' . $symbol,
-            'in_stock' => 'Только товары в наличии',
-            'submit' => $isAuth ? 'Сохранить уведомление' : 'Продолжить',
-            'saving' => 'Сохраняем...',
-            'saved' => 'Уведомление настроено',
-            'remove' => 'Отключить уведомление',
-            'removed' => 'Уведомление отключено',
-            'channels_off' => 'Все каналы доставки сейчас выключены — включите Email, Telegram или Push в Избранном.',
-            'channels_link' => 'Настроить каналы',
-            'error' => 'Не удалось сохранить, попробуйте ещё раз.',
-            'close' => 'Закрыть',
-        ],
-    };
+    $ui = [
+        'trigger' => __('Уведомления о скидках'),
+        'trigger_active' => __('Скидки от -:pct%'),
+        'heading' => __('Скидки в «:cat»'),
+        'subtitle' => __('Выберите порог падения цены, чтобы получать только реально выгодные предложения в этой категории — без спама.'),
+        'min_drop' => __('Минимальный процент падения цены'),
+        'set_max' => __('Задать максимальную стоимость'),
+        'max_placeholder' => __('Макс. цена, :symbol', ['symbol' => $symbol]),
+        'in_stock' => __('Только товары в наличии'),
+        'submit' => $isAuth ? __('Сохранить уведомление') : __('Продолжить'),
+        'saving' => __('Сохраняем...'),
+        'saved' => __('Уведомление настроено'),
+        'remove' => __('Отключить уведомление'),
+        'removed' => __('Уведомление отключено'),
+        'channels_off' => __('Все каналы доставки сейчас выключены — включите Email, Telegram или Push в Избранном.'),
+        'channels_link' => __('Настроить каналы'),
+        'error' => __('Не удалось сохранить, попробуйте ещё раз.'),
+        'close' => __('Закрыть'),
+    ];
 
     $cfg = [
         'isAuth' => $isAuth,

@@ -258,11 +258,12 @@ class PriceAlertChannelController extends Controller
                 $pref->telegram_link_expires_at = null;
                 $pref->save();
 
-                $reply = match ($pref->preferred_locale) {
-                    'en' => "✅ Telegram connected to Exereto!\nWe will notify you here when tracked products drop in price.\nSend /stop anytime to unsubscribe.",
-                    'ka' => "✅ Telegram დაუკავშირდა Exereto-ს!\nაქ მიიღებთ შეტყობინებას, როცა რჩეულ პროდუქტებზე ფასი დაიკლებს.\nგამოსართავად გამოგზავნეთ /stop.",
-                    default => "✅ Telegram подключён к Exereto!\nМы пришлём уведомление сюда, как только снизится цена на отслеживаемые товары.\nДля отключения отправьте /stop.",
-                };
+                $replyLocale = in_array($pref->preferred_locale, ['en', 'ru', 'ka'], true) ? $pref->preferred_locale : 'ru';
+                $reply = __(
+                    "✅ Telegram подключён к Exereto!\nМы пришлём уведомление сюда, как только снизится цена на отслеживаемые товары.\nДля отключения отправьте /stop.",
+                    [],
+                    $replyLocale
+                );
                 $this->replyTelegram($chatId, $reply);
             } else {
                 $this->replyTelegram($chatId, 'Ссылка устарела. Откройте Избранное на exereto.com и нажмите «Подключить Telegram» ещё раз.');

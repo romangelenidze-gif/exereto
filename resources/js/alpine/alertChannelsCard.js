@@ -58,9 +58,8 @@ export function alertChannelsCard(cfg) {
             const offer = this.modalActiveOffer();
             if (!offer) return '';
             if (!offer.show_from) return offer.price_formatted || '';
-            const prefix = this.labels.fromPrefix || '';
-            const suffix = this.labels.fromSuffix || '';
-            return prefix + (offer.price_formatted || '') + suffix;
+            const tpl = this.labels.fromTemplate || ':price';
+            return tpl.replace(':price', offer.price_formatted || '');
         },
 
         isModalAlertActive() {

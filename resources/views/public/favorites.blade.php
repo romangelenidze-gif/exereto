@@ -2,13 +2,7 @@
     $isAuth = auth()->check();
     $loginNextUrl = route('login', ['next' => route('favorites.index')]);
     $registerNextUrl = route('register', ['next' => route('favorites.index')]);
-    $locale = app()->getLocale();
-    $fromPrefix = match ($locale) {
-        'ka' => '',
-        'en' => 'from ',
-        default => 'от ',
-    };
-    $fromSuffix = $locale === 'ka' ? '-დან' : '';
+    $fromTemplate = __('от :price');
 @endphp
 
 <x-layouts.public
@@ -21,8 +15,7 @@
          isAuth: @js($isAuth),
          items: @js($favoriteItems),
          loading: false,
-         fromPrefix: @js($fromPrefix),
-         fromSuffix: @js($fromSuffix),
+         fromTemplate: @js($fromTemplate),
 
          async init() {
              if (this.isAuth) {
@@ -85,8 +78,8 @@
          formatDisplayPrice(offer) {
              if (!offer) return '';
              return offer.show_from
-                 ? (this.fromPrefix + offer.price_formatted + this.fromSuffix)
-                 : offer.price_formatted;
+                 ? this.fromTemplate.replace(':price', offer.price_formatted || '')
+                 : (offer.price_formatted || '');
          },
 
          removeItem(item) {

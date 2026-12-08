@@ -10,48 +10,16 @@
     $symbol = $currency->symbol();
     $locale = app()->getLocale();
 
-    $ui = match ($locale) {
-        'ka' => [
-            'price' => 'ფასი',
-            'to' => 'მდე',
-            'from' => 'დან',
-            'up_to' => ':val-მდე',
-            'above' => ':val-დან',
-            'presets' => 'ფასის დიაპაზონები',
-            'reset' => 'განულება',
-            'discount' => 'მხოლოდ ფასდაკლებით',
-        ],
-        'en' => [
-            'price' => 'Price',
-            'to' => 'to',
-            'from' => 'from',
-            'up_to' => 'Up to :val',
-            'above' => ':val+',
-            'presets' => 'Price ranges',
-            'reset' => 'Reset price',
-            'discount' => 'Discounts only',
-        ],
-        'el' => [
-            'price' => 'Τιμή',
-            'to' => 'μέχρι',
-            'from' => 'από',
-            'up_to' => 'Έως :val',
-            'above' => 'Από :val',
-            'presets' => 'Εύρος τιμής',
-            'reset' => 'Επαναφορά',
-            'discount' => 'Μόνο με έκπτωση',
-        ],
-        default => [
-            'price' => 'Цена',
-            'to' => 'до',
-            'from' => 'от',
-            'up_to' => 'До :val',
-            'above' => 'От :val и выше',
-            'presets' => 'Готовые диапазоны',
-            'reset' => 'Сбросить цену',
-            'discount' => 'Только со скидкой',
-        ],
-    };
+    $ui = [
+        'price' => __('Цена'),
+        'to' => __('до'),
+        'from' => __('от'),
+        'up_to' => __('До :val'),
+        'above' => __('От :val и выше'),
+        'presets' => __('Готовые диапазоны'),
+        'reset' => __('Сбросить цену'),
+        'discount' => __('Только со скидкой'),
+    ];
 
     $niceRound = static function (float $val): int {
         if ($val <= 25) {

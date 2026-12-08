@@ -29,17 +29,9 @@ class PriceDropDigestMail extends Mailable
         $count = count($this->drops);
         $first = $this->drops[0] ?? null;
 
-        $subject = match ($this->alertLocale) {
-            'en' => $count === 1 && $first
-                ? sprintf('Price dropped (-%d%%): %s', $first['drop_percent'], $first['title'])
-                : sprintf('Price drops on %d items from your favorites — Exereto', $count),
-            'ka' => $count === 1 && $first
-                ? sprintf('ფასი დაიკლო (-%d%%): %s', $first['drop_percent'], $first['title'])
-                : sprintf('ფასი დაიკლო %d რჩეულ პროდუქტზე — Exereto', $count),
-            default => $count === 1 && $first
-                ? sprintf('Снизилась цена (-%d%%): %s', $first['drop_percent'], $first['title'])
-                : sprintf('Снизились цены на %d товаров из избранного — Exereto', $count),
-        };
+        $subject = $count === 1 && $first
+            ? __('Снизилась цена (-:pct%): :title', ['pct' => (int) $first['drop_percent'], 'title' => $first['title']], $this->alertLocale)
+            : __('Снизились цены на :count товаров из избранного — Exereto', ['count' => $count], $this->alertLocale);
 
         return new Envelope(subject: $subject);
     }

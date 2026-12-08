@@ -510,11 +510,7 @@ class FavoriteService
         }
 
         $showFrom = $offersCount > 1 || (bool) ($offer->has_price_range ?? false);
-        $multiLabel = match ($locale) {
-            'ka' => $offersCount . ' მაღაზიაში',
-            'en' => 'in ' . $offersCount . ' stores',
-            default => 'в ' . $offersCount . ' магазинах',
-        };
+        $multiLabel = __('в :count магазинах', ['count' => $offersCount]);
 
         return [
             'price_eur' => $priceEur,

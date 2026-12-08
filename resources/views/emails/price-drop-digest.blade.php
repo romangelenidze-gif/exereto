@@ -3,41 +3,17 @@
     $single = count($drops) === 1;
     $first = $drops[0] ?? null;
 
-    $t = match ($loc) {
-        'en' => [
-            'heading' => $single ? 'Price dropped on your item' : 'Prices dropped on your favorites',
-            'intro' => $single
-                ? 'A product you are tracking just became cheaper in Greek stores:'
-                : 'Several items you are tracking just dropped in price:',
-            'size' => 'Size',
-            'open_item' => 'View offer',
-            'open_favs' => 'Open favorites',
-            'footer' => 'You received this notification because price drop alerts are enabled on Exereto.',
-            'unsub' => 'Unsubscribe from email alerts',
-        ],
-        'ka' => [
-            'heading' => $single ? 'თქვენს პროდუქტზე ფასი დაიკლო' : 'რჩეულ პროდუქტებზე ფასები დაიკლო',
-            'intro' => $single
-                ? 'პროდუქტზე, რომელსაც აკვირდებით, ფასი შემცირდა:'
-                : 'რამდენიმე პროდუქტზე, რომელსაც აკვირდებით, ფასი შემცირდა:',
-            'size' => 'ზომა',
-            'open_item' => 'პროდუქტის ნახვა',
-            'open_favs' => 'რჩეულების გახსნა',
-            'footer' => 'ეს შეტყობინება გამოგეგზავნათ, რადგან Exereto-ზე ჩართული გაქვთ ფასის კლების თვალთვალი.',
-            'unsub' => 'ელფოსტის შეტყობინებების გამორთვა',
-        ],
-        default => [
-            'heading' => $single ? 'Снизилась цена на ваш товар' : 'Снизились цены в вашем избранном',
-            'intro' => $single
-                ? 'Мы зафиксировали снижение цены в греческих магазинах на товар, за которым вы следите:'
-                : 'Снизились цены сразу на несколько товаров, за которыми вы следите:',
-            'size' => 'Размер',
-            'open_item' => 'Открыть товар',
-            'open_favs' => 'Открыть избранное',
-            'footer' => 'Вы получили это письмо, так как включили отслеживание цены на Exereto.',
-            'unsub' => 'Отписаться от email-уведомлений',
-        ],
-    };
+    $t = [
+        'heading' => __($single ? 'Снизилась цена на ваш товар' : 'Снизились цены в вашем избранном', [], $loc),
+        'intro' => __($single
+            ? 'Мы зафиксировали снижение цены в греческих магазинах на товар, за которым вы следите:'
+            : 'Снизились цены сразу на несколько товаров, за которыми вы следите:', [], $loc),
+        'size' => __('Размер', [], $loc),
+        'open_item' => __('Открыть товар', [], $loc),
+        'open_favs' => __('Открыть избранное', [], $loc),
+        'footer' => __('Вы получили это письмо, так как включили отслеживание цены на Exereto.', [], $loc),
+        'unsub' => __('Отписаться от email-уведомлений', [], $loc),
+    ];
 @endphp
 
 @component('emails.layouts.apple')

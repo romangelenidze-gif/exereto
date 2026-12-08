@@ -47,12 +47,7 @@
         $favPriceKey = 'p:' . $favFeed . ':' . $favSku;
     }
 
-    $locale = app()->getLocale();
-    $multiStoreLabel = match ($locale) {
-        'ka' => $offersCount . ' მაღაზიაში',
-        'en' => 'in ' . $offersCount . ' stores',
-        default => 'в ' . $offersCount . ' магазинах',
-    };
+    $multiStoreLabel = __('в :count магазинах', ['count' => $offersCount]);
 @endphp
 
 <div class="adidas-product-card group relative">
