@@ -261,21 +261,56 @@
 
                         <button type="button"
                                 @click="if (dragged) { return; } $dispatch('open-brands')"
-                                style="background: linear-gradient(135deg, #1d1d1f 0%, #2c2c2e 55%, #0066cc 100%);"
-                                class="home-brand-card home-brand-card--dark group cursor-pointer border-0 p-0 text-white">
-                            <span class="w-full h-full flex flex-col items-center justify-center gap-1.5 sm:gap-2 px-4 text-center">
-                                <span class="text-[26px] sm:text-[34px] font-bold tracking-tight leading-none tabular-nums">
-                                    {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
-                                </span>
-                                <span class="text-[13px] sm:text-[15px] font-semibold text-white/90 leading-tight">
-                                    {{ __('Все бренды') }}
-                                </span>
-                                <span class="mt-1 inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 group-hover:bg-white/25 transition-colors">
-                                    <svg class="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                                    </svg>
-                                </span>
-                            </span>
+                                style="background: radial-gradient(circle at 92% 8%, rgba(0, 102, 204, 0.14) 0%, rgba(255, 255, 255, 0) 58%), linear-gradient(180deg, #ffffff 0%, #f5f5f7 100%); border: 1px solid rgba(0, 0, 0, 0.06);"
+                                class="home-brand-card home-brand-card--light group cursor-pointer p-0 text-left">
+
+                            {{-- Фоновая мозаика из названий брендов (editorial watermark) --}}
+                            <div aria-hidden="true"
+                                 style="position: absolute; inset: -6px -14px auto -14px; transform: rotate(-6deg); pointer-events: none; mask-image: linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, transparent 100%); -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, transparent 100%);"
+                                 class="flex flex-col gap-1.5 opacity-60 group-hover:opacity-85 transition-opacity duration-300">
+                                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                    @foreach(['NIKE', 'PRADA', 'APPLE', 'ZARA'] as $tag)
+                                        <span style="padding: 3px 9px; border-radius: 9999px; background: rgba(255,255,255,0.9); border: 1px solid rgba(0,0,0,0.06); font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: #6e6e73;">{{ $tag }}</span>
+                                    @endforeach
+                                </div>
+                                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap" style="padding-left: 18px;">
+                                    @foreach(['DIOR', 'ASICS', 'LEVI’S', 'PUMA', 'YSL'] as $tag)
+                                        <span style="padding: 3px 9px; border-radius: 9999px; background: rgba(255,255,255,0.9); border: 1px solid rgba(0,0,0,0.06); font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: #6e6e73;">{{ $tag }}</span>
+                                    @endforeach
+                                </div>
+                                <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                    @foreach(['SAMSONITE', 'DIESEL', 'LEGO', 'GUESS'] as $tag)
+                                        <span style="padding: 3px 9px; border-radius: 9999px; background: rgba(255,255,255,0.85); border: 1px solid rgba(0,0,0,0.05); font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: #86868b;">{{ $tag }}</span>
+                                    @endforeach
+                                </div>
+                            </div>
+
+                            {{-- Контент поверх мозаики --}}
+                            <div class="relative z-10 w-full h-full flex flex-col justify-between p-3.5 sm:p-4">
+                                <div class="flex items-center justify-between">
+                                    <span style="padding: 3px 9px; border-radius: 9999px; background: rgba(29, 29, 31, 0.07); backdrop-filter: blur(6px); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: #1d1d1f;">
+                                        A &ndash; Z
+                                    </span>
+                                </div>
+
+                                <div class="flex items-end justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-[24px] sm:text-[32px] font-bold tracking-tight leading-none text-[#1d1d1f] tabular-nums">
+                                            {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
+                                        </div>
+                                        <div class="mt-1 text-[12px] sm:text-[13px] font-semibold text-[#515154] leading-tight truncate">
+                                            {{ __('Все бренды') }}
+                                        </div>
+                                    </div>
+
+                                    <span style="width: 34px; height: 34px; border-radius: 9999px; background: #1d1d1f; color: #ffffff; flex-shrink: 0;"
+                                          class="inline-flex items-center justify-center shadow-sm group-hover:bg-[#0066cc] transition-colors duration-200">
+                                        <svg class="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                                        </svg>
+                                    </span>
+                                </div>
+                            </div>
                         </button>
                     </div>
 
