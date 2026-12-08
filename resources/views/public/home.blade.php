@@ -261,37 +261,26 @@
 
                         <button type="button"
                                 @click="if (dragged) { return; } $dispatch('open-brands')"
-                                style="background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 0 4px 0 24px; margin-left: 8px; border-left: 1px solid rgba(29, 29, 31, 0.14); display: flex; flex-direction: column; justify-content: space-between; text-align: left;"
+                                style="background: transparent; border: 0; border-radius: 0; box-shadow: none !important; transform: none !important; padding: 0 12px 4px 28px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; text-align: left;"
                                 class="home-brand-card group cursor-pointer">
+                            <span style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 400; letter-spacing: 0.14em; line-height: 1; color: #6e6e73; text-transform: uppercase;">
+                                <span>A</span>
+                                <span style="display: inline-block; width: 16px; height: 1px; background: currentColor; opacity: 0.55;"></span>
+                                <span>Z</span>
+                            </span>
 
-                            {{-- Верхняя ось: рубрика A — Z и журнальная волосяная линия --}}
-                            <div style="display: flex; align-items: center; gap: 10px; width: 100%; padding-top: 2px;">
-                                <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.22em; color: #6e6e73; text-transform: uppercase; line-height: 1; white-space: nowrap;">
-                                    A &mdash; Z
-                                </span>
-                                <span style="flex: 1; height: 1px; background: rgba(29, 29, 31, 0.14);"></span>
-                            </div>
+                            <span style="margin-top: 8px; margin-left: -0.05em; font-size: clamp(44px, 4vw, 60px); font-weight: 800; letter-spacing: -0.045em; line-height: 0.92; color: #1d1d1f; font-variant-numeric: tabular-nums; white-space: nowrap;">
+                                {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
+                            </span>
 
-                            {{-- Центр: монументальная журнальная цифра (антиква + оптическое выравнивание по левому краю) --}}
-                            <div style="display: flex; align-items: baseline; width: 100%;">
-                                <span style="font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif; font-size: clamp(42px, 3.6vw, 58px); font-weight: 400; letter-spacing: -0.03em; line-height: 0.92; color: #1d1d1f; margin-left: -0.04em;"
-                                      class="tabular-nums transition-colors duration-200 group-hover:text-[#0066cc]">
-                                    {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
-                                </span>
-                            </div>
-
-                            {{-- Нижняя ось: в уровень с подписью BOSS на соседней карточке --}}
-                            <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; padding-bottom: 4px; border-bottom: 1px solid rgba(29, 29, 31, 0.18);">
-                                <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: #1d1d1f; line-height: 1.4;"
-                                      class="transition-colors duration-200 group-hover:text-[#0066cc]">
-                                    {{ __('Все бренды') }}
-                                </span>
-                                <svg style="width: 15px; height: 15px; flex-shrink: 0; color: #1d1d1f;"
-                                     class="transition-transform duration-200 group-hover:translate-x-1 group-hover:text-[#0066cc]"
-                                     fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <span style="margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.2; color: #0066cc; white-space: nowrap;">
+                                <span class="group-hover:underline" style="text-underline-offset: 4px; text-decoration-thickness: 1.5px;">{{ __('Все бренды') }}</span>
+                                <svg style="width: 15px; height: 15px; flex-shrink: 0;"
+                                     class="transition-transform duration-200 group-hover:translate-x-1"
+                                     fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
                                 </svg>
-                            </div>
+                            </span>
                         </button>
                     </div>
 
