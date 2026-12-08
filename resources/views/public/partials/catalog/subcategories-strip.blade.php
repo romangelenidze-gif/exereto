@@ -30,7 +30,7 @@
                          @mouseup="onMouseUp()"
                          @mouseleave="onMouseUp()"
                          @click.capture="if (moved) { $event.preventDefault(); $event.stopPropagation(); moved = false; }"
-                         class="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar pb-1 cursor-grab active:cursor-grabbing select-none"
+                         class="-mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar pb-1 cursor-grab active:cursor-grabbing select-none"
                     >
                         @foreach($subcategories as $sub)
                             @php $isSubActive = $activeSubIndex !== null && (int) $activeSubIndex === (int) $sub['index']; @endphp
