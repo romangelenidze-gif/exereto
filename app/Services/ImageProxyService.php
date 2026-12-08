@@ -12,7 +12,7 @@ class ImageProxyService
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
 
-    private const CACHE_VERSION = 'v6';
+    private const CACHE_VERSION = 'v7';
     private const CACHE_ROOT = 'img-cache';
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
@@ -687,17 +687,21 @@ class ImageProxyService
         ];
 
         $hits = 0;
-        foreach ($probes as [$px, $py]) {
+        $cornerHits = 0;
+        foreach ($probes as $idx => [$px, $py]) {
             $rgb = imagecolorat($img, max(0, min($w - 1, $px)), max(0, min($h - 1, $py)));
             $r = ($rgb >> 16) & 0xFF;
             $g = ($rgb >> 8) & 0xFF;
             $b = $rgb & 0xFF;
             if ($r >= 246 && $g >= 246 && $b >= 246) {
                 $hits++;
+                if ($idx < 4) {
+                    $cornerHits++;
+                }
             }
         }
 
-        return $hits >= 6;
+        return $cornerHits === 4 || $hits >= 6;
     }
 
     /**
@@ -825,29 +829,38 @@ class ImageProxyService
 
     private function downloadImage(string $url): ?string
     {
-        try {
-            $resp = Http::timeout(8)
-                ->connectTimeout(4)
-                ->withHeaders([
-                    'User-Agent' => 'Mozilla/5.0 (compatible; ExeretoImageProxy/1.0)',
-                    'Accept' => 'image/webp,image/avif,image/apng,image/*,*/*;q=0.8',
-                ])
-                ->get($url);
-
-            if (!$resp->successful()) {
-                return null;
-            }
-
-            $body = $resp->body();
-            if ($body === '' || strlen($body) > self::MAX_DOWNLOAD_BYTES) {
-                return null;
-            }
-
-            return $body;
-        } catch (\Throwable $e) {
-            Log::debug('ImageProxy download failed', ['url' => $url, 'error' => $e->getMessage()]);
-            return null;
+        $candidates = [];
+        if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'BIG/' . $m[2];
         }
+        $candidates[] = $url;
+
+        foreach ($candidates as $candidateUrl) {
+            try {
+                $resp = Http::timeout(8)
+                    ->connectTimeout(4)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (compatible; ExeretoImageProxy/1.0)',
+                        'Accept' => 'image/webp,image/avif,image/apng,image/*,*/*;q=0.8',
+                    ])
+                    ->get($candidateUrl);
+
+                if (!$resp->successful()) {
+                    continue;
+                }
+
+                $body = $resp->body();
+                if ($body === '' || strlen($body) > self::MAX_DOWNLOAD_BYTES) {
+                    continue;
+                }
+
+                return $body;
+            } catch (\Throwable $e) {
+                Log::debug('ImageProxy download failed', ['url' => $candidateUrl, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return null;
     }
 
     private function writeAtomic(string $destPath, string $content): void

@@ -153,6 +153,51 @@ class ImageProxyTest extends TestCase
         $this->get((string) $tampered)->assertForbidden();
     }
 
+
+    public function test_upgrades_eshop_thumbnail_to_big_and_frames_four_white_corner_gadgets(): void
+    {
+        // Имитация полноразмерных круглых часов Garmin (600x600) на белом фоне:
+        // товар касается всех 4 середин сторон, но все 4 угла чисто белые
+        $big = imagecreatetruecolor(600, 600);
+        $white = imagecolorallocate($big, 255, 255, 255);
+        $lime = imagecolorallocate($big, 195, 225, 110);
+        imagefill($big, 0, 0, $white);
+        imagefilledellipse($big, 300, 300, 596, 596, $lime);
+
+        ob_start();
+        imagepng($big);
+        $bigBinary = (string) ob_get_clean();
+        imagedestroy($big);
+
+        $thumbUrl = 'https://images.e-shop.gr/images/TEL/TEL.096488.jpg';
+        $bigUrl = 'https://images.e-shop.gr/images/TEL/BIG/TEL.096488.jpg';
+
+        Http::fake([
+            $bigUrl => Http::response($bigBinary, 200, ['Content-Type' => 'image/png']),
+            $thumbUrl => Http::response('should-not-be-used', 500),
+        ]);
+
+        $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($thumbUrl, 'card'));
+        $res = $this->get($proxyUrl);
+        $res->assertOk();
+        $res->assertHeader('Content-Type', 'image/webp');
+
+        $out = imagecreatefromstring((string) $res->getContent());
+        $this->assertNotFalse($out);
+
+        // Верхняя зона (y=24) должна остаться чистым белым воздухом (не растянуто вплотную к краю)
+        $topAir = imagecolorat($out, 240, 24);
+        $this->assertGreaterThanOrEqual(250, ($topAir >> 16) & 0xFF);
+        $this->assertGreaterThanOrEqual(250, ($topAir >> 8) & 0xFF);
+        $this->assertGreaterThanOrEqual(250, $topAir & 0xFF);
+
+        // В центре — цвет часов из BIG-версии
+        $center = imagecolorat($out, 240, 240);
+        $this->assertLessThanOrEqual(135, $center & 0xFF);
+
+        imagedestroy($out);
+    }
+
     private function cleanupCachedFiles(string $proxyUrl): void
     {
         $pathPart = parse_url($proxyUrl, PHP_URL_PATH);
