@@ -8,21 +8,21 @@ use Tests\TestCase;
 
 class ImageProxyTest extends TestCase
 {
-    public function test_extends_portrait_studio_backdrop_seamlessly_to_square_without_cropping(): void
+    public function test_builds_fullbleed_480x680_webp_for_square_studio_product_extending_backdrop_down(): void
     {
-        // Портретное фото 300x400 (как epapoutsia/hionidis): студийно-серый фон + яркий товар по центру
-        $src = imagecreatetruecolor(300, 400);
+        // Квадратный студийный кадр (Adidas): серый фон + яркий кроссовок по центру
+        $src = imagecreatetruecolor(600, 600);
         $grey = imagecolorallocate($src, 232, 234, 236);
-        $shoe = imagecolorallocate($src, 130, 40, 50);
+        $shoe = imagecolorallocate($src, 180, 45, 45);
         imagefill($src, 0, 0, $grey);
-        imagefilledrectangle($src, 40, 80, 260, 340, $shoe);
+        imagefilledrectangle($src, 100, 180, 500, 420, $shoe);
 
         ob_start();
         imagepng($src);
         $pngBinary = (string) ob_get_clean();
         imagedestroy($src);
 
-        $remoteUrl = 'https://cdn.example.com/epapoutsia-portrait.png';
+        $remoteUrl = 'https://cdn.example.com/adidas-square.png';
         Http::fake([
             $remoteUrl => Http::response($pngBinary, 200, ['Content-Type' => 'image/png']),
         ]);
@@ -36,17 +36,17 @@ class ImageProxyTest extends TestCase
         $out = imagecreatefromstring((string) $res->getContent());
         $this->assertNotFalse($out);
         $this->assertSame(480, imagesx($out));
-        $this->assertSame(480, imagesy($out));
+        $this->assertSame(680, imagesy($out));
 
-        // Достроенный левый край совпадает со студийно-серым фоном (нет белой полосы)
-        $leftEdge = imagecolorat($out, 8, 240);
-        $this->assertLessThanOrEqual(242, ($leftEdge >> 16) & 0xFF);
-        $this->assertGreaterThanOrEqual(224, ($leftEdge >> 16) & 0xFF);
+        // В верхней зоне сам кроссовок сохранил цвет и не обрезан
+        $shoeRgb = imagecolorat($out, 240, 240);
+        $this->assertGreaterThanOrEqual(160, ($shoeRgb >> 16) & 0xFF);
+        $this->assertLessThanOrEqual(65, $shoeRgb & 0xFF);
 
-        // Товар в центре сохранил исходный цвет и не обрезан
-        $center = imagecolorat($out, 240, 240);
-        $this->assertGreaterThanOrEqual(115, ($center >> 16) & 0xFF);
-        $this->assertLessThanOrEqual(65, $center & 0xFF);
+        // В нижней зоне (под матовым стеклом) студийный серый бесшовно продолжен до низа
+        $bottomRgb = imagecolorat($out, 240, 660);
+        $this->assertGreaterThanOrEqual(222, ($bottomRgb >> 16) & 0xFF);
+        $this->assertLessThanOrEqual(244, ($bottomRgb >> 16) & 0xFF);
 
         imagedestroy($out);
         $pathPart = parse_url($proxyUrl, PHP_URL_PATH);
@@ -55,13 +55,13 @@ class ImageProxyTest extends TestCase
         }
     }
 
-    public function test_keeps_white_background_products_pure_white_with_breathing_margin(): void
+    public function test_keeps_white_background_products_pure_white_above_text_zone(): void
     {
         $src = imagecreatetruecolor(600, 600);
         $white = imagecolorallocate($src, 255, 255, 255);
-        $mint = imagecolorallocate($src, 150, 220, 200);
+        $mint = imagecolorallocate($src, 140, 215, 195);
         imagefill($src, 0, 0, $white);
-        imagefilledrectangle($src, 150, 50, 450, 550, $mint);
+        imagefilledrectangle($src, 160, 60, 440, 540, $mint);
 
         ob_start();
         imagepng($src);
@@ -80,13 +80,13 @@ class ImageProxyTest extends TestCase
         $out = imagecreatefromstring((string) $res->getContent());
         $this->assertNotFalse($out);
         $this->assertSame(480, imagesx($out));
-        $this->assertSame(480, imagesy($out));
+        $this->assertSame(680, imagesy($out));
 
-        // Поле по краям остаётся чисто белым #ffffff
-        $topEdge = imagecolorat($out, 240, 6);
-        $this->assertGreaterThanOrEqual(252, ($topEdge >> 16) & 0xFF);
-        $this->assertGreaterThanOrEqual(252, ($topEdge >> 8) & 0xFF);
-        $this->assertGreaterThanOrEqual(252, $topEdge & 0xFF);
+        // Нижняя область под стеклом остаётся чисто белой
+        $bottomEdge = imagecolorat($out, 240, 650);
+        $this->assertGreaterThanOrEqual(252, ($bottomEdge >> 16) & 0xFF);
+        $this->assertGreaterThanOrEqual(252, ($bottomEdge >> 8) & 0xFF);
+        $this->assertGreaterThanOrEqual(252, $bottomEdge & 0xFF);
 
         imagedestroy($out);
         $pathPart = parse_url($proxyUrl, PHP_URL_PATH);

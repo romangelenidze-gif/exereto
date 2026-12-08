@@ -1271,6 +1271,76 @@ html .pswp {
     transition: all 0.2s ease;
 }
 
+/* Full-bleed product card with progressive frosted-glass text scrim */
+.adidas-product-card--fullbleed {
+    aspect-ratio: 480 / 710;
+    min-height: 292px;
+    justify-content: flex-end;
+    isolation: isolate;
+}
+
+.adidas-product-media {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    background-color: #ffffff;
+}
+
+.adidas-product-glass {
+    position: relative;
+    z-index: 10;
+    width: 100%;
+    padding: 2.35rem 0.75rem 0.75rem;
+    pointer-events: none;
+}
+
+.adidas-product-glass-backdrop {
+    position: absolute;
+    inset: -1.75rem 0 0 0;
+    z-index: 0;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        rgba(0, 0, 0, 0.52) 26%,
+        #000000 50%,
+        #000000 100%
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        rgba(0, 0, 0, 0.52) 26%,
+        #000000 50%,
+        #000000 100%
+    );
+    background: linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.54) 30%,
+        rgba(255, 255, 255, 0.84) 60%,
+        rgba(255, 255, 255, 0.95) 100%
+    );
+}
+
+.adidas-product-glass-content {
+    position: relative;
+    z-index: 1;
+}
+
+@media (min-width: 640px) {
+    .adidas-product-card--fullbleed {
+        aspect-ratio: 480 / 680;
+        min-height: 0;
+    }
+
+    .adidas-product-glass {
+        padding: 2.5rem 1rem 0.95rem;
+    }
+}
+
 .adidas-card-action-btn:hover {
     background-color: #27272a;
     transform: scale(1.05);

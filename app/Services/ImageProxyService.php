@@ -8,11 +8,11 @@ use Illuminate\Support\Facades\Log;
 class ImageProxyService
 {
     public const PRESETS = [
-        'card' => ['max' => 480, 'quality' => 84],
+        'card' => ['w' => 480, 'h' => 680, 'quality' => 84],
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
 
-    private const CACHE_VERSION = 'v2';
+    private const CACHE_VERSION = 'v3';
     private const CACHE_ROOT = 'img-cache';
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
@@ -129,10 +129,11 @@ class ImageProxyService
         $cfg = self::PRESETS[$preset] ?? self::PRESETS['card'];
 
         if ($preset === 'card') {
-            $canvas = $this->buildSmartCardCanvas($src, $cfg['max']);
+            $canvas = $this->buildFullBleedCardCanvas($src, (int) $cfg['w'], (int) $cfg['h']);
             imagedestroy($src);
         } else {
-            $scale = min(1.0, $cfg['max'] / max($srcW, $srcH));
+            $maxDim = (int) ($cfg['max'] ?? 900);
+            $scale = min(1.0, $maxDim / max($srcW, $srcH));
             $dstW = max(1, (int) round($srcW * $scale));
             $dstH = max(1, (int) round($srcH * $scale));
 
@@ -154,7 +155,7 @@ class ImageProxyService
         }
 
         ob_start();
-        $ok = imagewebp($canvas, null, $cfg['quality']);
+        $ok = imagewebp($canvas, null, (int) $cfg['quality']);
         $webp = ob_get_clean();
         imagedestroy($canvas);
 
@@ -166,18 +167,17 @@ class ImageProxyService
     }
 
     /**
-     * Формирует квадрат 1:1 для карточки без обрезки товара и без белых полос по краям:
-     * - Белый фон -> чистый #ffffff Apple-стиль с мягким 5% отступом.
-     * - Однородный студийный фон (портрет/альбом, например Epapoutsia/Hionidis) -> бесшовное дотягивание градиента фона до 1:1.
-     * - Квадратный студийный фон (Adidas) -> ровно от края до края.
-     * - Неоднородный лайфстайл-портрет -> top-weighted cover (15% сверху, чтобы не срезать голову).
+     * Формирует полнокарточный вертикальный кадр 480x680 под матовое стекло внизу:
+     * - Белый фон -> товар аккуратно в верхней чёткой зоне (~70%), внизу чистый #ffffff.
+     * - Вертикальная мода (3:4 / 2:3) -> полная заливка кадра с привязкой к верху (головы не режутся).
+     * - Квадрат / студийная обувь (Adidas и др.) -> чёткий товар сверху, студийный фон бесшовно тянется под стекло.
+     * - Неоднородные квадраты/альбомы (LEGO и др.) -> товар без обрезки по бокам, снизу мягкое отражение под blur.
      */
-    private function buildSmartCardCanvas(\GdImage $src, int $size): \GdImage|false
+    private function buildFullBleedCardCanvas(\GdImage $src, int $outW, int $outH): \GdImage|false
     {
         $srcW = imagesx($src);
         $srcH = imagesy($src);
 
-        // Композитинг исходника на белый фон (для корректной обработки прозрачных PNG)
         $opaque = imagecreatetruecolor($srcW, $srcH);
         if ($opaque === false) {
             return false;
@@ -187,132 +187,201 @@ class ImageProxyService
         imagealphablending($opaque, true);
         imagecopy($opaque, $src, 0, 0, 0, 0, $srcW, $srcH);
 
-        // 1. Проверяем, белый ли фон у исходника
-        $whiteProbes = [
-            [2, 2],
-            [$srcW - 3, 2],
-            [2, $srcH - 3],
-            [$srcW - 3, $srcH - 3],
-            [intdiv($srcW, 2), 2],
-            [intdiv($srcW, 2), $srcH - 3],
-            [2, intdiv($srcH, 2)],
-            [$srcW - 3, intdiv($srcH, 2)],
-        ];
-        $whiteHits = 0;
-        foreach ($whiteProbes as [$px, $py]) {
-            $rgb = imagecolorat($opaque, max(0, min($srcW - 1, $px)), max(0, min($srcH - 1, $py)));
-            $r = ($rgb >> 16) & 0xFF;
-            $g = ($rgb >> 8) & 0xFF;
-            $b = $rgb & 0xFF;
-            if ($r >= 246 && $g >= 246 && $b >= 246) {
-                $whiteHits++;
-            }
-        }
-
-        $canvas = imagecreatetruecolor($size, $size);
+        $canvas = imagecreatetruecolor($outW, $outH);
         if ($canvas === false) {
             imagedestroy($opaque);
             return false;
         }
 
-        if ($whiteHits >= 6) {
+        // 1. Белый фон -> чистый Apple-кадр, товар в верхней чёткой зоне (над текстом)
+        if ($this->isMostlyWhiteBackground($opaque)) {
             $cWhite = imagecolorallocate($canvas, 255, 255, 255);
             imagefill($canvas, 0, 0, $cWhite);
-            $inner = (int) round($size * 0.90);
-            $scale = min($inner / $srcW, $inner / $srcH);
+
+            $safeW = (int) round($outW * 0.88);
+            $safeH = (int) round($outH * 0.66);
+            $scale = min($safeW / $srcW, $safeH / $srcH);
             $dstW = max(1, (int) round($srcW * $scale));
             $dstH = max(1, (int) round($srcH * $scale));
-            $ox = intdiv($size - $dstW, 2);
-            $oy = intdiv($size - $dstH, 2);
+            $ox = intdiv($outW - $dstW, 2);
+            $oy = (int) round($outH * 0.04) + intdiv($safeH - $dstH, 2);
+
             imagecopyresampled($canvas, $opaque, $ox, $oy, 0, 0, $dstW, $dstH, $srcW, $srcH);
             imagedestroy($opaque);
 
             return $canvas;
         }
 
-        // 2. Почти квадратные фото (Adidas и др.) — строго от края до края без отступов
-        $aspectDiff = abs($srcW - $srcH) / max($srcW, $srcH);
-        if ($aspectDiff <= 0.06) {
-            $cropSide = min($srcW, $srcH);
-            $sx = intdiv($srcW - $cropSide, 2);
-            $sy = intdiv($srcH - $cropSide, 2);
-            imagecopyresampled($canvas, $opaque, 0, 0, $sx, $sy, $size, $size, $cropSide, $cropSide);
-            imagedestroy($opaque);
+        $ratioHtoW = $srcH / $srcW;
 
-            return $canvas;
-        }
+        // 2. Вертикальные модельные/одежные фото (3:4, 2:3 и выше) — полная заливка карточки
+        if ($ratioHtoW >= 1.18) {
+            $targetRatio = $outW / $outH;
+            $srcRatio = $srcW / $srcH;
 
-        // 3. Портретные фото (Epapoutsia, Hionidis, Modivo, Stradivarius)
-        if ($srcH > $srcW) {
-            $bg = $this->detectUniformEdgeBackdrop($opaque, 'vertical');
-            if ($bg !== null) {
-                [$bgR, $bgG, $bgB] = $bg;
-                $bgColor = imagecolorallocate($canvas, $bgR, $bgG, $bgB);
-                imagefill($canvas, 0, 0, $bgColor);
+            // Очень узкий портрет с однородным фоном — дотягиваем бока без обрезки
+            if ($srcRatio < 0.60) {
+                $vBg = $this->detectUniformEdgeBackdrop($opaque, 'vertical');
+                if ($vBg !== null) {
+                    [$bgR, $bgG, $bgB] = $vBg;
+                    $bgCol = imagecolorallocate($canvas, $bgR, $bgG, $bgB);
+                    imagefill($canvas, 0, 0, $bgCol);
 
-                $dstH = $size;
-                $dstW = max(1, (int) round($srcW * ($size / $srcH)));
-                $offsetX = intdiv($size - $dstW, 2);
-                imagecopyresampled($canvas, $opaque, $offsetX, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+                    $dstH = $outH;
+                    $dstW = max(1, (int) round($srcW * ($outH / $srcH)));
+                    $offsetX = intdiv($outW - $dstW, 2);
+                    imagecopyresampled($canvas, $opaque, $offsetX, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
 
-                // Бесшовное построчное дотягивание студийного градиента влево и вправо
-                if ($offsetX > 0) {
-                    $this->extendHorizontalBackdrop($canvas, 0, $offsetX - 1, min($size - 1, $offsetX + 1), $bgR, $bgG, $bgB);
+                    if ($offsetX > 0) {
+                        $this->extendHorizontalBackdrop($canvas, 0, $offsetX - 1, min($outW - 1, $offsetX + 1), $bgR, $bgG, $bgB);
+                    }
+                    $rightStart = $offsetX + $dstW;
+                    if ($rightStart < $outW) {
+                        $this->extendHorizontalBackdrop($canvas, $rightStart, $outW - 1, max(0, $rightStart - 2), $bgR, $bgG, $bgB);
+                    }
+
+                    imagedestroy($opaque);
+                    return $canvas;
                 }
-                $rightStart = $offsetX + $dstW;
-                if ($rightStart < $size) {
-                    $this->extendHorizontalBackdrop($canvas, $rightStart, $size - 1, max(0, $rightStart - 2), $bgR, $bgG, $bgB);
-                }
-
-                imagedestroy($opaque);
-                return $canvas;
             }
 
-            // Неоднородное лайфстайл-фото: аккуратный cover с привязкой к верху (15%)
-            $cropSide = $srcW;
-            $sy = (int) round(($srcH - $cropSide) * 0.15);
-            imagecopyresampled($canvas, $opaque, 0, 0, 0, $sy, $size, $size, $cropSide, $cropSide);
+            // Стандартный портрет 3:4 / 2:3 -> чистый cover с приоритетом верха (головы остаются целиком)
+            if ($srcRatio > $targetRatio) {
+                $cropH = $srcH;
+                $cropW = max(1, (int) round($srcH * $targetRatio));
+                $sx = intdiv($srcW - $cropW, 2);
+                $sy = 0;
+            } else {
+                $cropW = $srcW;
+                $cropH = max(1, (int) round($srcW / $targetRatio));
+                $sx = 0;
+                $sy = (int) round(($srcH - $cropH) * 0.08);
+            }
+
+            imagecopyresampled($canvas, $opaque, 0, 0, $sx, $sy, $outW, $outH, $cropW, $cropH);
             imagedestroy($opaque);
 
             return $canvas;
         }
 
-        // 4. Альбомные фото (очки, электроника и др.)
-        $bg = $this->detectUniformEdgeBackdrop($opaque, 'horizontal');
-        if ($bg !== null) {
-            [$bgR, $bgG, $bgB] = $bg;
-            $bgColor = imagecolorallocate($canvas, $bgR, $bgG, $bgB);
-            imagefill($canvas, 0, 0, $bgColor);
+        // 3. Квадратные и альбомные фото: держим товар в верхней чёткой зоне, фон продолжаем вниз под стекло
+        $dstW = $outW;
+        $dstH = min((int) round($outH * 0.74), max(1, (int) round($srcH * ($outW / $srcW))));
 
-            $dstW = $size;
-            $dstH = max(1, (int) round($srcH * ($size / $srcW)));
-            $offsetY = intdiv($size - $dstH, 2);
+        $topBg = $this->detectBandColor($opaque, 'top');
+        $bottomBg = $this->detectBandColor($opaque, 'bottom');
+
+        // Если альбомное фото на однородном студийном фоне — центрируем в верхней зоне и тянем верх + низ
+        if ($srcW > $srcH * 1.08 && $topBg !== null && $bottomBg !== null) {
+            [$bgR, $bgG, $bgB] = $bottomBg;
+            $bgCol = imagecolorallocate($canvas, $bgR, $bgG, $bgB);
+            imagefill($canvas, 0, 0, $bgCol);
+
+            $upperZoneH = (int) round($outH * 0.68);
+            $offsetY = max(0, intdiv($upperZoneH - $dstH, 2));
             imagecopyresampled($canvas, $opaque, 0, $offsetY, 0, 0, $dstW, $dstH, $srcW, $srcH);
 
             if ($offsetY > 0) {
-                $this->extendVerticalBackdrop($canvas, 0, $offsetY - 1, min($size - 1, $offsetY + 1), $bgR, $bgG, $bgB);
+                $this->extendVerticalBackdrop($canvas, 0, $offsetY - 1, min($outH - 1, $offsetY + 1), $topBg[0], $topBg[1], $topBg[2]);
             }
             $bottomStart = $offsetY + $dstH;
-            if ($bottomStart < $size) {
-                $this->extendVerticalBackdrop($canvas, $bottomStart, $size - 1, max(0, $bottomStart - 2), $bgR, $bgG, $bgB);
+            if ($bottomStart < $outH) {
+                $this->extendVerticalBackdrop($canvas, $bottomStart, $outH - 1, max(0, $bottomStart - 2), $bgR, $bgG, $bgB);
             }
 
             imagedestroy($opaque);
             return $canvas;
         }
 
-        // Неоднородное альбомное фото: центрированный cover
-        $cropSide = $srcH;
-        $sx = intdiv($srcW - $cropSide, 2);
-        imagecopyresampled($canvas, $opaque, 0, 0, $sx, 0, $size, $size, $cropSide, $cropSide);
+        // Квадрат / нестудийный кадр: размещаем во всю ширину от y=0
+        imagecopyresampled($canvas, $opaque, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+
+        if ($dstH < $outH) {
+            if ($bottomBg !== null) {
+                // Студийный фон (Adidas и др.) -> бесшовное продолжение градиента под стекло
+                $this->extendVerticalBackdrop($canvas, $dstH, $outH - 1, max(0, $dstH - 2), $bottomBg[0], $bottomBg[1], $bottomBg[2]);
+            } else {
+                // Неоднородный кадр (LEGO и др.) -> мягкое зеркальное продолжение нижней кромки (исчезнет под blur)
+                $this->mirrorBottomAmbient($canvas, $dstH, $outH);
+            }
+        }
+
         imagedestroy($opaque);
 
         return $canvas;
     }
 
+    private function isMostlyWhiteBackground(\GdImage $img): bool
+    {
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $probes = [
+            [2, 2],
+            [$w - 3, 2],
+            [2, $h - 3],
+            [$w - 3, $h - 3],
+            [intdiv($w, 2), 2],
+            [intdiv($w, 2), $h - 3],
+            [2, intdiv($h, 2)],
+            [$w - 3, intdiv($h, 2)],
+        ];
+
+        $hits = 0;
+        foreach ($probes as [$px, $py]) {
+            $rgb = imagecolorat($img, max(0, min($w - 1, $px)), max(0, min($h - 1, $py)));
+            $r = ($rgb >> 16) & 0xFF;
+            $g = ($rgb >> 8) & 0xFF;
+            $b = $rgb & 0xFF;
+            if ($r >= 246 && $g >= 246 && $b >= 246) {
+                $hits++;
+            }
+        }
+
+        return $hits >= 6;
+    }
+
     /**
-     * Проверяет однородность левой+правой ('vertical') или верхней+нижней ('horizontal') границ.
-     * Возвращает медианный [R, G, B] студийного фона или null, если фон неоднородный.
+     * Проверяет однородность верхней ('top') или нижней ('bottom') кромки фото.
+     *
+     * @return array{0: int, 1: int, 2: int}|null
+     */
+    private function detectBandColor(\GdImage $img, string $edge): ?array
+    {
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $y = $edge === 'top' ? min($h - 1, 2) : max(0, $h - 3);
+        $steps = 14;
+        $samples = [];
+
+        for ($i = 0; $i < $steps; $i++) {
+            $x = (int) round(($w - 1) * (0.04 + 0.92 * ($i / ($steps - 1))));
+            $rgb = imagecolorat($img, $x, $y);
+            $samples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
+        }
+
+        $rs = array_column($samples, 0);
+        $gs = array_column($samples, 1);
+        $bs = array_column($samples, 2);
+        sort($rs);
+        sort($gs);
+        sort($bs);
+        $mid = intdiv($steps, 2);
+        $medR = $rs[$mid];
+        $medG = $gs[$mid];
+        $medB = $bs[$mid];
+
+        $matching = 0;
+        foreach ($samples as [$r, $g, $b]) {
+            if (max(abs($r - $medR), abs($g - $medG), abs($b - $medB)) <= 22) {
+                $matching++;
+            }
+        }
+
+        return $matching >= 11 ? [$medR, $medG, $medB] : null;
+    }
+
+    /**
+     * @return array{0: int, 1: int, 2: int}|null
      */
     private function detectUniformEdgeBackdrop(\GdImage $img, string $axis): ?array
     {
@@ -373,11 +442,9 @@ class ImageProxyService
             $r = ($rgb >> 16) & 0xFF;
             $g = ($rgb >> 8) & 0xFF;
             $b = $rgb & 0xFF;
-            if (max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26) {
-                $rows[$y] = [$bgR, $bgG, $bgB];
-            } else {
-                $rows[$y] = [$r, $g, $b];
-            }
+            $rows[$y] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26
+                ? [$bgR, $bgG, $bgB]
+                : [$r, $g, $b];
         }
 
         for ($y = 0; $y < $h; $y++) {
@@ -404,11 +471,9 @@ class ImageProxyService
             $r = ($rgb >> 16) & 0xFF;
             $g = ($rgb >> 8) & 0xFF;
             $b = $rgb & 0xFF;
-            if (max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26) {
-                $cols[$x] = [$bgR, $bgG, $bgB];
-            } else {
-                $cols[$x] = [$r, $g, $b];
-            }
+            $cols[$x] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26
+                ? [$bgR, $bgG, $bgB]
+                : [$r, $g, $b];
         }
 
         for ($x = 0; $x < $w; $x++) {
@@ -423,6 +488,17 @@ class ImageProxyService
             }
             $col = ((int) round($sumR / $cnt) << 16) | ((int) round($sumG / $cnt) << 8) | (int) round($sumB / $cnt);
             imageline($canvas, $x, $yStart, $x, $yEnd, $col);
+        }
+    }
+
+    private function mirrorBottomAmbient(\GdImage $canvas, int $dstH, int $outH): void
+    {
+        $w = imagesx($canvas);
+        $avail = max(1, $dstH - 1);
+        for ($y = $dstH; $y < $outH; $y++) {
+            $delta = $y - $dstH;
+            $srcY = max(0, $dstH - 1 - min($avail, $delta));
+            imagecopy($canvas, $canvas, 0, $y, 0, $srcY, $w, 1);
         }
     }
 
