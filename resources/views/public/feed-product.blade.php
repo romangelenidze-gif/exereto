@@ -22,6 +22,30 @@
 
 <div class="apple-pdp">
 
+    @if(!empty($breadcrumbs))
+        <nav aria-label="Breadcrumb" class="mb-4 sm:mb-5 flex items-center gap-1.5 app-text-xs text-[#6e6e73] overflow-x-auto no-scrollbar whitespace-nowrap">
+            @if(count($breadcrumbs) === 1)
+                <a href="{{ $breadcrumbs[0]['url'] }}" class="inline-flex items-center gap-1 hover:text-[#0066cc] transition-colors shrink-0">
+                    <span>&lsaquo;</span>
+                    <span>{{ $breadcrumbs[0]['label'] }}</span>
+                </a>
+            @else
+                @foreach($breadcrumbs as $crumb)
+                    @if(!$loop->first)
+                        <span class="shrink-0">&rsaquo;</span>
+                    @endif
+                    <a href="{{ $crumb['url'] }}" class="hover:text-[#0066cc] transition-colors shrink-0">
+                        {{ $crumb['label'] }}
+                    </a>
+                @endforeach
+            @endif
+        </nav>
+    @endif
+
+    @if(!empty($breadcrumbJsonLd))
+        <script type="application/ld+json">{!! json_encode($breadcrumbJsonLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) !!}</script>
+    @endif
+
     <div class="apple-pdp-grid">
 
         <!-- Галерея в стиле Skroutz: до 5 миниатюр слева (+N на 5-й), нативный PhotoSwipe на весь экран -->
@@ -335,7 +359,12 @@
                         <p class="apple-pdp-label">{{ __('Размеры в наличии') }}</p>
                         <div class="apple-pdp-sizes">
                             @foreach($product->sizes as $size)
-                                <span class="apple-pdp-size @if(isset($size['stock']) && $size['stock'] <= 0) is-out @endif">{{ $size['size'] }}</span>
+                                @php
+                                    $normSize = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) ($size['size'] ?? ''));
+                                @endphp
+                                @if($normSize !== null)
+                                    <span class="apple-pdp-size @if(isset($size['stock']) && $size['stock'] <= 0) is-out @endif">{{ $normSize }}</span>
+                                @endif
                             @endforeach
                         </div>
                     </div>

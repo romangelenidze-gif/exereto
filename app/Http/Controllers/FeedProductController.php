@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Services\CurrencyService;
 use App\Services\Feeds\FeedEntityLocalizer;
@@ -226,7 +227,11 @@ class FeedProductController extends Controller
             $priceHistory = [];
         }
 
+        [$breadcrumbs, $breadcrumbJsonLd] = $this->buildBreadcrumbs($product, $localized['title'], $canonicalUrl, $locale);
+
         return view('public.feed-product', [
+            'breadcrumbs' => $breadcrumbs,
+            'breadcrumbJsonLd' => $breadcrumbJsonLd,
             'product' => $product,
             'priceKey' => $priceKey,
             'priceHistory' => $priceHistory,
@@ -431,6 +436,70 @@ class FeedProductController extends Controller
         $axisLabel = FeedVariantGrouper::detectAxisLabel($labels);
 
         return [$colorways, $variantOptions, $axisLabel];
+    }
+
+    /**
+     * @return array{0: array<int, array{label: string, url: ?string}>, 1: ?array<string, mixed>}
+     */
+    protected function buildBreadcrumbs(FeedProduct $product, string $productTitle, string $canonicalUrl, string $locale): array
+    {
+        $crumbs = [
+            ['label' => __('Главная'), 'url' => route('home')],
+        ];
+
+        $categoryId = (int) ($product->category_id ?? 0);
+        if ($categoryId > 0) {
+            $slugs = Category::ancestorSlugsMap()[$categoryId] ?? [];
+            if ($slugs !== []) {
+                $catsBySlug = Category::query()
+                    ->whereIn('slug', $slugs)
+                    ->get(['slug', 'name_en', 'name_ru', 'name_ka'])
+                    ->keyBy('slug');
+
+                foreach ($slugs as $slug) {
+                    $cat = $catsBySlug->get($slug);
+                    if (!$cat) {
+                        continue;
+                    }
+                    $label = match ($locale) {
+                        'ru' => (string) ($cat->name_ru ?: $cat->name_en),
+                        'ka' => (string) ($cat->name_ka ?: $cat->name_en),
+                        default => (string) ($cat->name_en ?: $cat->name_ru),
+                    };
+                    if ($label !== '') {
+                        $crumbs[] = [
+                            'label' => $label,
+                            'url' => route('feed-category.show', ['slug' => $cat->slug]),
+                        ];
+                    }
+                }
+            }
+        }
+
+        $listItems = [];
+        $pos = 1;
+        foreach ($crumbs as $c) {
+            $listItems[] = [
+                '@type' => 'ListItem',
+                'position' => $pos++,
+                'name' => $c['label'],
+                'item' => $c['url'],
+            ];
+        }
+        $listItems[] = [
+            '@type' => 'ListItem',
+            'position' => $pos,
+            'name' => $productTitle,
+            'item' => $canonicalUrl,
+        ];
+
+        $jsonLd = [
+            '@context' => 'https://schema.org',
+            '@type' => 'BreadcrumbList',
+            'itemListElement' => $listItems,
+        ];
+
+        return [$crumbs, $jsonLd];
     }
 
     protected function normalizeColourKey(?string $colour): string

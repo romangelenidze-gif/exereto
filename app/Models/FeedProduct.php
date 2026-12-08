@@ -265,8 +265,8 @@ class FeedProduct extends Model
                 : $s;
 
             if (is_scalar($val)) {
-                $str = trim((string) $val);
-                if ($str !== '' && mb_strlen($str) <= 12) {
+                $str = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $val);
+                if ($str !== null && $str !== '' && mb_strlen($str) <= 16) {
                     $labels[$str] = true;
                 }
             }
@@ -330,8 +330,8 @@ class FeedProduct extends Model
             }
 
             if (is_scalar($val)) {
-                $str = trim((string) $val);
-                if ($str !== '' && mb_strlen($str) <= 12) {
+                $str = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $val);
+                if ($str !== null && $str !== '' && mb_strlen($str) <= 16) {
                     $labels[$str] = true;
                 }
             }
