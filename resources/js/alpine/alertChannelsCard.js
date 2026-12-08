@@ -15,9 +15,116 @@ export function alertChannelsCard(cfg) {
         statusMsg: '',
         busy: false,
 
+        // Pop-up modal state for individual favorite bell button
+        modalOpen: false,
+        modalItem: null,
+        modalSize: '',
+        modalPct: Number(cfg.minDropPercent || 5),
+        modalBusy: false,
+
         csrf() {
             const m = document.querySelector('meta[name=csrf-token]');
             return m ? m.getAttribute('content') : '';
+        },
+
+        openItemModal(detail) {
+            if (!detail || !detail.item) return;
+            this.modalItem = detail.item;
+            this.modalSize = detail.item.selected_size || '';
+            this.modalPct = this.minDropPercent;
+            this.statusMsg = '';
+            this.modalOpen = true;
+        },
+
+        closeItemModal() {
+            this.modalOpen = false;
+        },
+
+        modalActiveOffer() {
+            const item = this.modalItem;
+            if (!item) return null;
+            if (this.modalSize && item.size_pricing && item.size_pricing[this.modalSize]) {
+                return item.size_pricing[this.modalSize];
+            }
+            return item.any_pricing || {
+                price_eur: item.current_price_eur || 0,
+                price_formatted: item.current_price_formatted || '',
+                old_price_formatted: item.old_price_formatted || null,
+                show_from: (item.offers_count || 1) > 1,
+            };
+        },
+
+        modalDisplayPrice() {
+            const offer = this.modalActiveOffer();
+            if (!offer) return '';
+            if (!offer.show_from) return offer.price_formatted || '';
+            const prefix = this.labels.fromPrefix || '';
+            const suffix = this.labels.fromSuffix || '';
+            return prefix + (offer.price_formatted || '') + suffix;
+        },
+
+        isModalAlertActive() {
+            return Boolean(
+                this.modalItem
+                && this.$store.fav
+                && this.$store.fav.hasAlert(this.modalItem.price_key)
+            );
+        },
+
+        async saveItemModal() {
+            if (!this.modalItem || this.modalBusy) return;
+            this.modalBusy = true;
+            try {
+                const item = this.modalItem;
+                const offer = this.modalActiveOffer();
+                const nextPct = Number(this.modalPct || 5);
+                if (nextPct !== this.minDropPercent) {
+                    await this.setMinDropPercent(nextPct);
+                }
+
+                const nextSize = this.modalSize || null;
+                if (item.available_sizes && item.available_sizes.length >= 2 && nextSize !== (item.selected_size || null)) {
+                    item.selected_size = nextSize;
+                    if (this.$store.fav) {
+                        await this.$store.fav.updateSize(item.price_key, nextSize, offer ? offer.price_eur : null);
+                    }
+                }
+
+                if (this.$store.fav && !this.$store.fav.hasAlert(item.price_key)) {
+                    await this.$store.fav.toggleAlert(
+                        item.price_key,
+                        item.feed,
+                        item.sku,
+                        offer ? offer.price_eur : item.current_price_eur,
+                        item.selected_size
+                    );
+                }
+
+                this.modalOpen = false;
+            } finally {
+                this.modalBusy = false;
+            }
+        },
+
+        async disableItemModal() {
+            if (!this.modalItem || this.modalBusy) return;
+            this.modalBusy = true;
+            try {
+                const item = this.modalItem;
+                const offer = this.modalActiveOffer();
+                if (this.$store.fav && this.$store.fav.hasAlert(item.price_key)) {
+                    await this.$store.fav.toggleAlert(
+                        item.price_key,
+                        item.feed,
+                        item.sku,
+                        offer ? offer.price_eur : item.current_price_eur,
+                        item.selected_size
+                    );
+                }
+                this.modalOpen = false;
+            } finally {
+                this.modalBusy = false;
+            }
         },
 
         async toggleEmail() {

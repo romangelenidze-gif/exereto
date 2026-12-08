@@ -2,11 +2,13 @@
     $isAuth = auth()->check();
     $loginNextUrl = route('login', ['next' => route('favorites.index')]);
     $registerNextUrl = route('register', ['next' => route('favorites.index')]);
-    $fromPrefix = match (app()->getLocale()) {
-        'ka' => 'დან ',
+    $locale = app()->getLocale();
+    $fromPrefix = match ($locale) {
+        'ka' => '',
         'en' => 'from ',
         default => 'от ',
     };
+    $fromSuffix = $locale === 'ka' ? '-დან' : '';
 @endphp
 
 <x-layouts.public
@@ -19,8 +21,8 @@
          isAuth: @js($isAuth),
          items: @js($favoriteItems),
          loading: false,
-         deleteOpen: false,
          fromPrefix: @js($fromPrefix),
+         fromSuffix: @js($fromSuffix),
 
          async init() {
              if (this.isAuth) {
@@ -82,15 +84,9 @@
 
          formatDisplayPrice(offer) {
              if (!offer) return '';
-             return offer.show_from ? (this.fromPrefix + offer.price_formatted) : offer.price_formatted;
-         },
-
-         async onSizeChange(item, newSize) {
-             item.selected_size = newSize || null;
-             const offer = this.activeOffer(item);
-             if (this.$store.fav) {
-                 await this.$store.fav.updateSize(item.price_key, item.selected_size, offer ? offer.price_eur : null);
-             }
+             return offer.show_from
+                 ? (this.fromPrefix + offer.price_formatted + this.fromSuffix)
+                 : offer.price_formatted;
          },
 
          removeItem(item) {
@@ -107,24 +103,28 @@
              this.items = this.items.filter((x) => x.price_key !== item.price_key);
          },
 
-         toggleItemAlert(item) {
+         openAlertModal(item) {
              const offer = this.activeOffer(item);
-             if (this.$store.fav) {
-                 this.$store.fav.toggleAlert(
-                     item.price_key,
-                     item.feed,
-                     item.sku,
-                     offer ? offer.price_eur : item.current_price_eur,
-                     item.selected_size
-                 );
+             if (!this.isAuth) {
+                 if (this.$store.fav) {
+                     this.$store.fav.toggleAlert(
+                         item.price_key,
+                         item.feed,
+                         item.sku,
+                         offer ? offer.price_eur : item.current_price_eur,
+                         item.selected_size
+                     );
+                 }
+                 return;
              }
+             window.dispatchEvent(new CustomEvent('ex-open-fav-alert', { detail: { item } }));
          }
      }"
      @favorites-synced.window="if ($event.detail && Array.isArray($event.detail.items)) { items = $event.detail.items; } loading = false;"
      @favorites-sync-done.window="loading = false;">
 
-    {{-- Чистый заголовок без лишних кнопок (Выйти и Профиль находятся в меню аватара в шапке) --}}
-    <div class="flex items-baseline justify-between gap-4 mb-5 sm:mb-7">
+    {{-- Заголовок + компактная полоса каналов уведомлений (и встроенный pop-up колокольчика) --}}
+    <x-public-ui.alert-channels-card>
         <div class="flex items-baseline gap-2.5">
             <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-[#1d1d1f]">
                 {{ __('Избранное') }}
@@ -134,7 +134,7 @@
                   x-text="items.length"
                   class="text-sm font-semibold text-[#6e6e73] tabular-nums"></span>
         </div>
-    </div>
+    </x-public-ui.alert-channels-card>
 
     @if(session('success'))
         <div class="mb-6 rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-medium text-emerald-800">
@@ -142,9 +142,6 @@
         </div>
     @endif
 
-    <x-public-ui.alert-channels-card />
-
-    {{-- Баннер для гостей --}}
     @guest
         <div class="mb-6 rounded-3xl bg-white border border-black/[0.07] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
             <div class="space-y-1">
@@ -168,12 +165,10 @@
         </div>
     @endguest
 
-    {{-- Состояние синхронизации / загрузки --}}
     <div x-show="loading" class="py-16 text-center text-sm text-[#6e6e73]">
         {{ __('Загрузка...') }}
     </div>
 
-    {{-- Пустое состояние --}}
     <div x-show="!loading && items.length === 0"
          x-cloak
          class="rounded-3xl bg-white border border-black/[0.07] p-10 text-center space-y-3">
@@ -194,12 +189,12 @@
         </div>
     </div>
 
-    {{-- Единая сетка карточек в штатном стиле каталога (.adidas-product-card — без двойных рамок) --}}
+    {{-- Сетка и карточки 1-в-1 в едином стиле каталога и главной --}}
     <div x-show="!loading && items.length > 0"
          x-cloak
-         class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5">
+         class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-5">
         <template x-for="item in items" :key="item.price_key">
-            <div class="adidas-product-card group relative flex flex-col">
+            <div class="adidas-product-card group relative">
                 <a :href="activeOffer(item).detail_url || item.detail_url"
                    :aria-label="item.title"
                    class="absolute inset-0 z-10 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066cc] focus-visible:ring-offset-2"></a>
@@ -208,20 +203,21 @@
                     <template x-if="item.image_url">
                         <img :src="item.image_url"
                              :alt="item.title"
-                             width="400"
-                             height="400"
+                             width="480"
+                             height="480"
                              loading="lazy"
                              decoding="async"
-                             class="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500">
+                             class="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500 ease-out">
                     </template>
 
                     <span x-show="activeOffer(item).discount_percent > 0"
                           x-text="'-' + activeOffer(item).discount_percent + '%'"
-                          class="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-20 bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm"></span>
+                          class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 pointer-events-none bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm tabular-nums"></span>
 
                     <span x-show="item.price_dropped && item.drop_formatted"
-                          x-text="@js(__('Цена снизилась')) + ' -' + item.drop_formatted"
-                          class="absolute bottom-2 left-2 z-20 bg-emerald-600 text-white text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm"></span>
+                          x-text="'-' + item.drop_formatted"
+                          title="{{ __('Цена снизилась') }}"
+                          class="absolute bottom-2.5 left-2.5 z-20 pointer-events-none bg-emerald-600 text-white text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm tabular-nums"></span>
 
                     <button type="button"
                             @click.prevent.stop="removeItem(item)"
@@ -234,69 +230,58 @@
                     </button>
                 </div>
 
-                <div class="adidas-product-bottom flex-1 flex flex-col justify-between">
-                    <div class="space-y-0.5 sm:space-y-1 min-w-0">
+                <div class="adidas-product-bottom">
+                    <div class="min-w-0">
                         <div x-show="item.brand"
                              x-text="item.brand"
-                             class="text-[11px] sm:text-xs font-bold text-[#6e6e73] uppercase tracking-wider truncate"></div>
-                        <div class="font-semibold text-[#1d1d1f] text-[13px] sm:text-sm line-clamp-2 leading-snug"
+                             class="text-[10px] sm:text-[11px] font-semibold text-[#86868b] uppercase tracking-[0.04em] truncate"></div>
+
+                        <div class="mt-0.5 font-semibold text-[#1d1d1f] text-[13px] sm:text-[14px] leading-[1.35] tracking-[-0.01em] line-clamp-2"
                              x-text="item.title"></div>
+
+                        <div x-show="item.selected_size"
+                             class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full bg-[#f5f5f7] text-[10px] font-semibold text-[#515154]"
+                             x-text="@js(__('Размер')) + ': ' + item.selected_size"></div>
                     </div>
 
-                    <div class="mt-2 sm:mt-3 pt-2 border-t border-black/[0.06] space-y-2">
-                        {{-- Цена + старая цена + магазины (динамически под выбранный размер) --}}
-                        <div class="space-y-1">
+                    <div class="mt-3.5 sm:mt-4 flex items-end justify-between gap-2">
+                        <div class="min-w-0">
                             <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight">
-                                <span class="text-[15px] sm:text-base xl:text-[17px] font-bold text-[#1d1d1f] whitespace-nowrap tabular-nums"
+                                <span class="text-[14px] sm:text-[15px] font-semibold text-[#1d1d1f] whitespace-nowrap tabular-nums tracking-[-0.01em]"
                                       x-text="formatDisplayPrice(activeOffer(item))"></span>
                                 <span x-show="activeOffer(item).old_price_formatted"
                                       x-text="activeOffer(item).old_price_formatted"
-                                      class="text-[11px] sm:text-xs text-[#6e6e73] line-through whitespace-nowrap tabular-nums"></span>
+                                      class="text-[11px] text-[#86868b] line-through whitespace-nowrap tabular-nums"></span>
                             </div>
 
                             <div x-show="activeOffer(item).offers_count > 1"
-                                 class="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#1d1d1f]">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                                <span class="font-semibold truncate" x-text="activeOffer(item).multi_store_label"></span>
-                            </div>
+                                 class="mt-0.5 text-[11px] font-medium text-[#515154] truncate"
+                                 x-text="activeOffer(item).multi_store_label"></div>
 
                             <div x-show="activeOffer(item).offers_count <= 1 && activeOffer(item).merchant_name"
-                                 class="text-[11px] sm:text-xs text-[#515154] font-medium truncate"
+                                 class="mt-0.5 text-[11px] text-[#86868b] truncate"
                                  x-text="activeOffer(item).merchant_name"></div>
                         </div>
 
-                        {{-- Выбор размера + подписка на падение цены (кликабельны поверх ссылки карточки) --}}
-                        <div class="relative z-30 space-y-1.5 pt-1" @click.stop>
-                            <template x-if="item.available_sizes && item.available_sizes.length >= 2">
-                                <select :value="item.selected_size || ''"
-                                        @change="onSizeChange(item, $event.target.value)"
-                                        aria-label="{{ __('Размер') }}"
-                                        class="w-full rounded-xl bg-[#f5f5f7] hover:bg-[#ebebf0] border border-black/[0.07] px-2.5 py-1.5 text-[12px] font-medium text-[#1d1d1f] focus:border-[#0071e3] focus:outline-none cursor-pointer">
-                                    <option value="">{{ __('Размер') }}: {{ __('Любой') }}</option>
-                                    <template x-for="sz in item.available_sizes" :key="sz">
-                                        <option :value="sz"
-                                                :selected="item.selected_size === sz"
-                                                x-text="@js(__('Размер')) + ': ' + sz + (item.size_pricing && item.size_pricing[sz] ? ' — ' + item.size_pricing[sz].price_formatted : '')"></option>
-                                    </template>
-                                </select>
-                            </template>
-
-                            <button type="button"
-                                    @click.prevent.stop="toggleItemAlert(item)"
-                                    :class="($store.fav && $store.fav.hasAlert(item.price_key))
-                                        ? 'bg-[#0071e3]/10 text-[#0071e3] border-[#0071e3]/25'
-                                        : 'bg-[#f5f5f7] text-[#515154] border-transparent hover:bg-[#e8e8ed]'"
-                                    class="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer">
-                                <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24"
-                                     :fill="($store.fav && $store.fav.hasAlert(item.price_key)) ? 'currentColor' : 'none'"
-                                     stroke="currentColor" stroke-width="2" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
-                                </svg>
-                                <span class="truncate" x-text="($store.fav && $store.fav.hasAlert(item.price_key))
-                                    ? @js(__('Уведомление включено'))
-                                    : @js(__('Следить за ценой'))"></span>
-                            </button>
-                        </div>
+                        {{-- Стандартная круглая кнопка-колокольчик (открывает pop-up выбора порога и размера) --}}
+                        <button type="button"
+                                @click.prevent.stop="openAlertModal(item)"
+                                :aria-pressed="($store.fav && $store.fav.hasAlert(item.price_key)) ? 'true' : 'false'"
+                                :aria-label="($store.fav && $store.fav.hasAlert(item.price_key)) ? @js(__('Уведомление о цене включено')) : @js(__('Следить за ценой'))"
+                                :title="($store.fav && $store.fav.hasAlert(item.price_key)) ? @js(__('Уведомление о цене включено')) : @js(__('Следить за ценой'))"
+                                :class="($store.fav && $store.fav.hasAlert(item.price_key))
+                                    ? 'bg-[#0071e3] text-white hover:bg-[#0077ed]'
+                                    : 'bg-[#f5f5f7] text-[#1d1d1f] hover:bg-[#e8e8ed] hover:text-[#0071e3]'"
+                                class="relative z-30 w-8 h-8 rounded-full p-0 leading-none flex items-center justify-center shrink-0 transition-colors duration-150 active:scale-90 cursor-pointer">
+                            <svg class="w-[16px] h-[16px] block"
+                                 viewBox="0 0 24 24"
+                                 :fill="($store.fav && $store.fav.hasAlert(item.price_key)) ? 'currentColor' : 'none'"
+                                 stroke="currentColor"
+                                 stroke-width="2"
+                                 aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+                            </svg>
+                        </button>
                     </div>
                 </div>
             </div>

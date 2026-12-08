@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\FavoriteService;
+use App\Services\ImageProxyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,7 +18,7 @@ class FavoriteController extends Controller
     public function index(): View
     {
         $user = Auth::user();
-        $items = $user ? $this->favorites->getUserFavorites($user->id) : [];
+        $items = $user ? $this->proxyItemImages($this->favorites->getUserFavorites($user->id)) : [];
 
         return view('public.favorites', [
             'user' => $user,
@@ -37,7 +38,7 @@ class FavoriteController extends Controller
         ]);
 
         return response()->json([
-            'items' => $this->favorites->hydrateGuestItems($validated['items']),
+            'items' => $this->proxyItemImages($this->favorites->hydrateGuestItems($validated['items'])),
         ]);
     }
 
@@ -109,6 +110,25 @@ class FavoriteController extends Controller
             includeItems: $request->boolean('include_items'),
         );
 
+        if (isset($payload['items']) && is_array($payload['items'])) {
+            $payload['items'] = $this->proxyItemImages($payload['items']);
+        }
+
         return response()->json($payload);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function proxyItemImages(array $items): array
+    {
+        return array_map(static function (array $item): array {
+            if (!empty($item['image_url']) && is_string($item['image_url'])) {
+                $item['image_url'] = ImageProxyService::url($item['image_url'], 'card');
+            }
+
+            return $item;
+        }, $items);
     }
 }
