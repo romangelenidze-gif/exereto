@@ -41,3 +41,7 @@ Artisan::command('inspire', function () {
 Schedule::command('img-cache:prune --days=30 --max-mb=4096')
     ->dailyAt('03:30')
     ->withoutOverlapping();
+
+Schedule::command('img-cache:warm --limit=400 --preset=card')
+    ->dailyAt('04:00')
+    ->withoutOverlapping();

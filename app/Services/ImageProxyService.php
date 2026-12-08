@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -142,29 +143,65 @@ class ImageProxyService
             }
         }
 
+        $keyHash = sha1($preset . '|' . $sourceUrl);
+        $failKey = 'img_proxy:fail:' . $keyHash;
+
+        if (Cache::has($failKey)) {
+            return null;
+        }
+
         if (!$this->isSafeRemoteUrl($sourceUrl)) {
             return null;
         }
 
-        $binary = $this->downloadImage($sourceUrl);
-        if ($binary === null) {
-            return null;
+        $lock = Cache::lock('img_proxy:lock:' . $keyHash, 15);
+        $acquired = false;
+
+        try {
+            $acquired = $lock->block(4);
+        } catch (\Throwable) {
+            $acquired = false;
         }
 
-        $result = $this->processBinaryWithMeta($binary, $preset);
-        if ($result === null) {
-            return null;
-        }
+        try {
+            // Повторная проверка диска: другой воркер мог уже сохранить файл, пока мы ждали лок
+            if (is_file($destPath) && filesize($destPath) > 0) {
+                $cached = @file_get_contents($destPath);
+                if ($cached !== false && $cached !== '') {
+                    return $cached;
+                }
+            }
 
-        $this->writeAtomic($destPath, $result['webp']);
-        if ($preset === 'card' && $result['bg'] !== null) {
-            $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
-            if (is_string($bgPath)) {
-                $this->writeAtomic($bgPath, $result['bg']);
+            if (Cache::has($failKey)) {
+                return null;
+            }
+
+            $binary = $this->downloadImage($sourceUrl);
+            if ($binary === null) {
+                Cache::put($failKey, 1, 1800);
+                return null;
+            }
+
+            $result = $this->processBinaryWithMeta($binary, $preset);
+            if ($result === null) {
+                Cache::put($failKey, 1, 1800);
+                return null;
+            }
+
+            $this->writeAtomic($destPath, $result['webp']);
+            if ($preset === 'card' && $result['bg'] !== null) {
+                $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
+                if (is_string($bgPath)) {
+                    $this->writeAtomic($bgPath, $result['bg']);
+                }
+            }
+
+            return $result['webp'];
+        } finally {
+            if ($acquired) {
+                $lock->release();
             }
         }
-
-        return $result['webp'];
     }
 
     public function processBinary(string $binary, string $preset): ?string

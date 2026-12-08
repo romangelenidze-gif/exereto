@@ -198,6 +198,24 @@ class ImageProxyTest extends TestCase
         imagedestroy($out);
     }
 
+
+    public function test_caches_failed_remote_image_negatively_to_protect_workers(): void
+    {
+        $brokenUrl = 'https://cdn.example.com/broken-404-image.jpg';
+        Http::fake([
+            $brokenUrl => Http::response('Not Found', 404),
+        ]);
+
+        $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($brokenUrl, 'card'));
+
+        // Первый запрос: получает 404 от магазина и отдаёт 302 на оригинал
+        $this->get($proxyUrl)->assertRedirect($brokenUrl);
+        // Второй запрос: мгновенный 302 из негативного кэша без повторного HTTP-запроса
+        $this->get($proxyUrl)->assertRedirect($brokenUrl);
+
+        Http::assertSentCount(1);
+    }
+
     private function cleanupCachedFiles(string $proxyUrl): void
     {
         $pathPart = parse_url($proxyUrl, PHP_URL_PATH);
