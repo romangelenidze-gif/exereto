@@ -402,11 +402,9 @@ class PriceDropAlertService
             return false;
         }
 
-        $header = match ($locale) {
-            'en' => count($drops) === 1 ? '📉 <b>Price drop alert</b>' : '📉 <b>Price drops in your alerts</b>',
-            'ka' => count($drops) === 1 ? '📉 <b>ფასი დაიკლო</b>' : '📉 <b>ფასდაკლებები თქვენს შეტყობინებებში</b>',
-            default => count($drops) === 1 ? '📉 <b>Снизилась цена на товар</b>' : '📉 <b>Новые снижения цен по вашим фильтрам</b>',
-        };
+        $header = count($drops) === 1
+            ? __('📉 <b>Снизилась цена на товар</b>', [], $locale)
+            : __('📉 <b>Снижения цен по вашим фильтрам</b>', [], $locale);
 
         $lines = [$header, ''];
         foreach (array_slice($drops, 0, 8) as $item) {
@@ -427,11 +425,7 @@ class PriceDropAlertService
             );
         }
 
-        $moreLabel = match ($locale) {
-            'en' => 'Open favorites & alerts',
-            'ka' => 'რჩეულების გახსნა',
-            default => 'Открыть избранное и алерты',
-        };
+        $moreLabel = __('Открыть избранное и алерты', [], $locale);
         $lines[] = '';
         $lines[] = sprintf('🔗 <a href="%s">%s</a>', htmlspecialchars($favoritesUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $moreLabel);
 
@@ -478,19 +472,11 @@ class PriceDropAlertService
         $count = count($drops);
 
         if ($count === 1) {
-            $title = match ($locale) {
-                'en' => sprintf('Price dropped -%d%% · €%.2f', $first['drop_percent'], $first['new_price']),
-                'ka' => sprintf('ფასი დაიკლო -%d%% · €%.2f', $first['drop_percent'], $first['new_price']),
-                default => sprintf('Цена снизилась -%d%% · €%.2f', $first['drop_percent'], $first['new_price']),
-            };
+            $title = __('Цена снизилась -:pct% · €:price', ['pct' => (int) $first['drop_percent'], 'price' => number_format((float) $first['new_price'], 2, '.', '')], $locale);
             $body = $first['title'] . (!empty($first['selected_size']) ? ' (' . $first['selected_size'] . ')' : '');
             $targetUrl = $first['url'];
         } else {
-            $title = match ($locale) {
-                'en' => sprintf('Price drops on %d items', $count),
-                'ka' => sprintf('ფასი დაიკლო %d პროდუქტზე', $count),
-                default => sprintf('Снизились цены на %d товаров', $count),
-            };
+            $title = __('Снизились цены на :count товаров', ['count' => $count], $locale);
             $body = $first['title'];
             $targetUrl = $favoritesUrl;
         }
