@@ -67,7 +67,7 @@
                  loading="{{ $isFirst ? 'eager' : 'lazy' }}"
                  @if($isFirst) fetchpriority="high" @endif
                  decoding="async"
-                 class="w-full h-full object-contain object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out {{ !in_array($favFeed, ['adidas', 'hionidis'], true) ? 'ex-photo-multiply' : '' }}">
+                 class="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out">
         @endif
 
         @if($discount > 0 && (!$showFromPrefix || $displayPrice >= ($price - 0.01)))
