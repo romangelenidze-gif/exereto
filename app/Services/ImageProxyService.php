@@ -12,9 +12,12 @@ class ImageProxyService
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
 
-    private const CACHE_VERSION = 'v4';
+    private const CACHE_VERSION = 'v5';
     private const CACHE_ROOT = 'img-cache';
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
+
+    /** @var array<string, array{bg: ?string, dark: bool}> */
+    private static array $backdropMemo = [];
 
     /**
      * Синхронная генерация подписанного URL прокси (0 HTTP, 0 disk I/O — безопасно для Blade и тестов).
@@ -43,6 +46,56 @@ class ImageProxyService
         $sig = self::sign($preset, $raw);
 
         return '/' . self::CACHE_ROOT . "/{$preset}/{$s1}/{$s2}/{$hash}.webp?u={$encoded}&s={$sig}";
+    }
+
+    /**
+     * Быстро читает предвычисленный фоновый цвет карточки из sidecar-файла .bg (7 байт, 0 HTTP).
+     *
+     * @return array{bg: ?string, dark: bool}
+     */
+    public static function cardBackdrop(?string $proxyUrl): array
+    {
+        $url = (string) $proxyUrl;
+        if ($url === '') {
+            return ['bg' => null, 'dark' => false];
+        }
+
+        if (isset(self::$backdropMemo[$url])) {
+            return self::$backdropMemo[$url];
+        }
+
+        if (!preg_match('#^/' . self::CACHE_ROOT . '/(card)/([a-f0-9]{2})/([a-f0-9]{2})/([a-f0-9]{40})\.webp#', $url, $m)) {
+            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
+        }
+
+        $bgPath = public_path(self::CACHE_ROOT . "/{$m[1]}/{$m[2]}/{$m[3]}/{$m[4]}.bg");
+        if (!is_file($bgPath)) {
+            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
+        }
+
+        $hex = trim((string) @file_get_contents($bgPath));
+        if (!preg_match('/^#[a-f0-9]{6}$/i', $hex)) {
+            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
+        }
+
+        return self::$backdropMemo[$url] = [
+            'bg' => strtolower($hex),
+            'dark' => self::isDarkHex($hex),
+        ];
+    }
+
+    public static function isDarkHex(string $hex): bool
+    {
+        $clean = ltrim($hex, '#');
+        if (strlen($clean) !== 6) {
+            return false;
+        }
+        $r = hexdec(substr($clean, 0, 2));
+        $g = hexdec(substr($clean, 2, 2));
+        $b = hexdec(substr($clean, 4, 2));
+        $luma = (0.299 * $r) + (0.587 * $g) + (0.114 * $b);
+
+        return $luma < 148.0;
     }
 
     public static function sign(string $preset, string $sourceUrl): string
@@ -98,17 +151,33 @@ class ImageProxyService
             return null;
         }
 
-        $webp = $this->processBinary($binary, $preset);
-        if ($webp === null) {
+        $result = $this->processBinaryWithMeta($binary, $preset);
+        if ($result === null) {
             return null;
         }
 
-        $this->writeAtomic($destPath, $webp);
+        $this->writeAtomic($destPath, $result['webp']);
+        if ($preset === 'card' && $result['bg'] !== null) {
+            $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
+            if (is_string($bgPath)) {
+                $this->writeAtomic($bgPath, $result['bg']);
+            }
+        }
 
-        return $webp;
+        return $result['webp'];
     }
 
     public function processBinary(string $binary, string $preset): ?string
+    {
+        $res = $this->processBinaryWithMeta($binary, $preset);
+
+        return $res['webp'] ?? null;
+    }
+
+    /**
+     * @return array{webp: string, bg: ?string}|null
+     */
+    private function processBinaryWithMeta(string $binary, string $preset): ?array
     {
         if (!function_exists('imagecreatefromstring') || !function_exists('imagewebp')) {
             return null;
@@ -127,10 +196,14 @@ class ImageProxyService
         }
 
         $cfg = self::PRESETS[$preset] ?? self::PRESETS['card'];
+        $bgHex = null;
 
         if ($preset === 'card') {
             $canvas = $this->buildSmartCardCanvas($src, (int) $cfg['max']);
             imagedestroy($src);
+            if ($canvas !== false) {
+                $bgHex = $this->extractCardBackdropHex($canvas);
+            }
         } else {
             $scale = min(1.0, (int) $cfg['max'] / max($srcW, $srcH));
             $dstW = max(1, (int) round($srcW * $scale));
@@ -162,16 +235,11 @@ class ImageProxyService
             return null;
         }
 
-        return $webp;
+        return ['webp' => $webp, 'bg' => $bgHex];
     }
 
     /**
-     * Формирует квадрат 480x480 от верхнего края до текстового блока:
-     * - Белый фон -> чистый #ffffff Apple-стиль с 5% воздухом вокруг товара.
-     * - Квадратные студийные фото (Adidas и др.) -> ровно от края до края.
-     * - Портретные студийные фото (Epapoutsia, Hionidis, Modivo, Stradivarius) ->
-     *   бесшовное дотягивание боков + безопасный 4% нижний запас пола под мягкий градиент.
-     * - Неоднородные лайфстайл-фото -> top-weighted cover (15% сверху, чтобы не срезать голову).
+     * Формирует квадрат 480x480 для верхней зоны карточки (без обрезки товара и без блюра).
      */
     private function buildSmartCardCanvas(\GdImage $src, int $size): \GdImage|false
     {
@@ -193,7 +261,7 @@ class ImageProxyService
             return false;
         }
 
-        // 1. Белый фон -> чистая белая Apple-сцена с воздухом
+        // 1. Белый фон -> чистый #ffffff Apple-стиль с 5% воздухом вокруг товара
         if ($this->isMostlyWhiteBackground($opaque)) {
             $cWhite = imagecolorallocate($canvas, 255, 255, 255);
             imagefill($canvas, 0, 0, $cWhite);
@@ -231,9 +299,8 @@ class ImageProxyService
                 $bgColor = imagecolorallocate($canvas, $bgR, $bgG, $bgB);
                 imagefill($canvas, 0, 0, $bgColor);
 
-                $bottomBg = $this->detectBandColor($opaque, 'bottom');
-                $dstH = $bottomBg !== null ? (int) round($size * 0.96) : $size;
-                $dstW = max(1, (int) round($srcW * ($dstH / $srcH)));
+                $dstH = $size;
+                $dstW = max(1, (int) round($srcW * ($size / $srcH)));
                 $offsetX = intdiv($size - $dstW, 2);
 
                 imagecopyresampled($canvas, $opaque, $offsetX, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
@@ -244,9 +311,6 @@ class ImageProxyService
                 $rightStart = $offsetX + $dstW;
                 if ($rightStart < $size) {
                     $this->extendHorizontalBackdrop($canvas, $rightStart, $size - 1, max(0, $rightStart - 2), $bgR, $bgG, $bgB);
-                }
-                if ($dstH < $size && $bottomBg !== null) {
-                    $this->extendVerticalBackdrop($canvas, $dstH, $size - 1, max(0, $dstH - 2), $bottomBg[0], $bottomBg[1], $bottomBg[2]);
                 }
 
                 imagedestroy($opaque);
@@ -286,13 +350,93 @@ class ImageProxyService
             return $canvas;
         }
 
-        // Неоднородное альбомное фото: центрированный cover
         $cropSide = $srcH;
         $sx = intdiv($srcW - $cropSide, 2);
         imagecopyresampled($canvas, $opaque, 0, 0, $sx, 0, $size, $size, $cropSide, $cropSide);
         imagedestroy($opaque);
 
         return $canvas;
+    }
+
+    /**
+     * Определяет точный фоновый цвет фото для монолитной заливки нижней части карточки:
+     * 1) Если нижняя кромка однородная (Adidas, Epapoutsia, белые фото, тёмные студии) -> точная медиана нижней кромки.
+     * 2) Если в центре низа ноги/одежда модели (Stradivarius, Modivo, Notos) -> медиана нижних левого+правого студийных полей.
+     * 3) Иначе -> доминирующая медиана нижней кромки. Почти белый (>=247) приводится к #ffffff.
+     */
+    private function extractCardBackdropHex(\GdImage $canvas): string
+    {
+        $w = imagesx($canvas);
+        $h = imagesy($canvas);
+
+        // 1. Проверка нижней кромки (14 точек по ширине)
+        $bottomSamples = [];
+        $yBottom = max(0, $h - 4);
+        for ($i = 0; $i < 14; $i++) {
+            $x = (int) round(($w - 1) * (0.04 + 0.92 * ($i / 13)));
+            $rgb = imagecolorat($canvas, $x, $yBottom);
+            $bottomSamples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
+        }
+
+        [$bR, $bG, $bB, $bMatches] = $this->medianAndCohesion($bottomSamples, 22);
+        if ($bMatches >= 10) {
+            return $this->formatBackdropHex($bR, $bG, $bB);
+        }
+
+        // 2. Нижние левое и правое поля (обходим одежду/ноги модели в центре кадра)
+        $sideSamples = [];
+        $xs = [min($w - 1, 4), min($w - 1, 14), max(0, $w - 15), max(0, $w - 5)];
+        for ($i = 0; $i < 5; $i++) {
+            $y = (int) round(($h - 1) * (0.58 + 0.38 * ($i / 4)));
+            foreach ($xs as $x) {
+                $rgb = imagecolorat($canvas, $x, $y);
+                $sideSamples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
+            }
+        }
+
+        [$sR, $sG, $sB, $sMatches] = $this->medianAndCohesion($sideSamples, 24);
+        if ($sMatches >= 12) {
+            return $this->formatBackdropHex($sR, $sG, $sB);
+        }
+
+        // 3. Fallback — медиана нижней кромки
+        return $this->formatBackdropHex($bR, $bG, $bB);
+    }
+
+    /**
+     * @param  array<int, array{0: int, 1: int, 2: int}>  $samples
+     * @return array{0: int, 1: int, 2: int, 3: int}
+     */
+    private function medianAndCohesion(array $samples, int $tolerance): array
+    {
+        $rs = array_column($samples, 0);
+        $gs = array_column($samples, 1);
+        $bs = array_column($samples, 2);
+        sort($rs);
+        sort($gs);
+        sort($bs);
+        $mid = intdiv(count($samples), 2);
+        $medR = (int) $rs[$mid];
+        $medG = (int) $gs[$mid];
+        $medB = (int) $bs[$mid];
+
+        $matches = 0;
+        foreach ($samples as [$r, $g, $b]) {
+            if (max(abs($r - $medR), abs($g - $medG), abs($b - $medB)) <= $tolerance) {
+                $matches++;
+            }
+        }
+
+        return [$medR, $medG, $medB, $matches];
+    }
+
+    private function formatBackdropHex(int $r, int $g, int $b): string
+    {
+        if ($r >= 247 && $g >= 247 && $b >= 247) {
+            return '#ffffff';
+        }
+
+        return sprintf('#%02x%02x%02x', max(0, min(255, $r)), max(0, min(255, $g)), max(0, min(255, $b)));
     }
 
     private function isMostlyWhiteBackground(\GdImage $img): bool
@@ -327,44 +471,6 @@ class ImageProxyService
     /**
      * @return array{0: int, 1: int, 2: int}|null
      */
-    private function detectBandColor(\GdImage $img, string $edge): ?array
-    {
-        $w = imagesx($img);
-        $h = imagesy($img);
-        $y = $edge === 'top' ? min($h - 1, 2) : max(0, $h - 3);
-        $steps = 14;
-        $samples = [];
-
-        for ($i = 0; $i < $steps; $i++) {
-            $x = (int) round(($w - 1) * (0.04 + 0.92 * ($i / ($steps - 1))));
-            $rgb = imagecolorat($img, $x, $y);
-            $samples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
-        }
-
-        $rs = array_column($samples, 0);
-        $gs = array_column($samples, 1);
-        $bs = array_column($samples, 2);
-        sort($rs);
-        sort($gs);
-        sort($bs);
-        $mid = intdiv($steps, 2);
-        $medR = $rs[$mid];
-        $medG = $gs[$mid];
-        $medB = $bs[$mid];
-
-        $matching = 0;
-        foreach ($samples as [$r, $g, $b]) {
-            if (max(abs($r - $medR), abs($g - $medG), abs($b - $medB)) <= 22) {
-                $matching++;
-            }
-        }
-
-        return $matching >= 11 ? [$medR, $medG, $medB] : null;
-    }
-
-    /**
-     * @return array{0: int, 1: int, 2: int}|null
-     */
     private function detectUniformEdgeBackdrop(\GdImage $img, string $axis): ?array
     {
         $w = imagesx($img);
@@ -394,23 +500,7 @@ class ImageProxyService
             }
         }
 
-        $rs = array_column($samples, 0);
-        $gs = array_column($samples, 1);
-        $bs = array_column($samples, 2);
-        sort($rs);
-        sort($gs);
-        sort($bs);
-        $mid = intdiv(count($samples), 2);
-        $medR = $rs[$mid];
-        $medG = $gs[$mid];
-        $medB = $bs[$mid];
-
-        $matching = 0;
-        foreach ($samples as [$r, $g, $b]) {
-            if (max(abs($r - $medR), abs($g - $medG), abs($b - $medB)) <= 24) {
-                $matching++;
-            }
-        }
+        [$medR, $medG, $medB, $matching] = $this->medianAndCohesion($samples, 24);
 
         return $matching >= 17 ? [$medR, $medG, $medB] : null;
     }
