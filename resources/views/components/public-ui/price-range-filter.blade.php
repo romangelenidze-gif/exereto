@@ -264,6 +264,37 @@
     .ex-price-num {
         -moz-appearance: textfield;
     }
+    /* Точное выравнивание ползунков ровно по центру оси (Chrome / Safari / Firefox) */
+    .ex-slider-wrap {
+        position: relative;
+        height: 18px;
+    }
+    .ex-slider-track {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+    .ex-range-input {
+        position: absolute;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 100%;
+        height: 18px;
+    }
+    .ex-range-input::-webkit-slider-runnable-track {
+        height: 18px;
+        background: transparent;
+    }
+    .ex-range-input::-webkit-slider-thumb {
+        margin-top: 0;
+    }
+    .ex-range-input::-moz-range-track {
+        height: 18px;
+        background: transparent;
+    }
 </style>
 @endonce
 
