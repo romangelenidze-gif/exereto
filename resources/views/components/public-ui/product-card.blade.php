@@ -35,6 +35,15 @@
         ? route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']])
         : ($card['detail_url'] ?? $card['url'] ?? $card['product_url'] ?? '#');
     $brand = $card['brand'] ?? null;
+    $displayName = trim((string) $name);
+    $brandClean = trim((string) ($brand ?? ''));
+    if ($brandClean !== '' && $displayName !== '') {
+        $pattern = '/^' . preg_quote($brandClean, '/') . '(?![\p{L}\p{N}])[\s\-–—:\/|,]*/iu';
+        $stripped = trim((string) preg_replace($pattern, '', $displayName, 1));
+        if ($stripped !== '') {
+            $displayName = $stripped;
+        }
+    }
     $merchant = trim((string) ($card['merchant_name'] ?? ''));
     $favFeed = (string) ($card['feed'] ?? '');
     $favSku = (string) ($card['sku'] ?? '');
@@ -104,7 +113,7 @@
             @endif
 
             <div class="mt-0.5 font-semibold text-[#1d1d1f] text-[13px] sm:text-[14px] leading-[1.35] tracking-[-0.01em] line-clamp-2">
-                {{ $name }}
+                {{ $displayName }}
             </div>
         </div>
 
@@ -128,10 +137,6 @@
                 @if($offersCount > 1)
                     <div class="mt-0.5 text-[11px] font-medium text-[#515154] truncate">
                         {{ $multiStoreLabel }}
-                    </div>
-                @elseif($merchant !== '')
-                    <div class="mt-0.5 text-[11px] text-[#86868b] truncate">
-                        {{ $merchant }}
                     </div>
                 @endif
             </div>
