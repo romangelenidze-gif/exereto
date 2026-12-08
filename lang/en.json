@@ -819,7 +819,7 @@
     "Уведомления придут при снижении от :pct% и выше.": "Alerts trigger on drops of :pct% or more.",
     "Уведомление о снижении цены": "Price drop alert",
     "Минимальный порог снижения": "Minimum price drop",
-    "Применяется ко всем отслеживаемым товарам (без спама)": "Applies to tracked favorites (anti-spam)",
+    "Применяется ко всем отслеживаемым товарам": "Applies to tracked favorites",
     "Любой размер": "Any size",
     "Куда присылать": "Notify via",
     "Включить уведомление": "Enable price alert",
