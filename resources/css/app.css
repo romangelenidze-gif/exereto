@@ -2199,3 +2199,25 @@ html .pswp {
         min-width: 0;
     }
 }
+
+/* Hover без подчёркивания: лёгкое затемнение + сдвиг стрелки вправо */
+.home-section-link {
+    text-decoration: none;
+    transition: color 0.2s ease;
+}
+
+.home-section-link span[aria-hidden="true"] {
+    display: inline-block;
+    transition: transform 0.2s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.home-section-link:hover,
+.group:hover .home-section-link {
+    text-decoration: none !important;
+    color: #004499;
+}
+
+.home-section-link:hover span[aria-hidden="true"],
+.group:hover .home-section-link span[aria-hidden="true"] {
+    transform: translateX(4px);
+}
