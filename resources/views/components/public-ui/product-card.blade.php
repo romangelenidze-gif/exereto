@@ -67,11 +67,11 @@
                  loading="{{ $isFirst ? 'eager' : 'lazy' }}"
                  @if($isFirst) fetchpriority="high" @endif
                  decoding="async"
-                 class="w-full h-full object-contain object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out {{ in_array($favFeed, ['adidas'], true) ? 'ex-dissolve-grey' : '' }}">
+                 class="w-full h-full object-contain object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out {{ in_array($favFeed, ['adidas', 'hionidis'], true) ? 'ex-dissolve-grey' : '' }}">
         @endif
 
         @if($discount > 0 && (!$showFromPrefix || $displayPrice >= ($price - 0.01)))
-            <span class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 text-[#b42318] bg-[#b42318]/[0.07] text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums">
+            <span class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm tabular-nums">
                 -{{ $discount }}%
             </span>
         @endif
