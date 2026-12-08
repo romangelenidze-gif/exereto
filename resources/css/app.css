@@ -898,9 +898,6 @@ body.overflow-hidden {
     filter: none;
 }
 
-.ex-dissolve-grey {
-    filter: url(#ex-grey-dissolve);
-}
 
 .apple-pdp {
     max-width: 105rem;

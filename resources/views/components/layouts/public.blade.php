@@ -127,18 +127,6 @@
       @open-categories.window="searchOpen = false; localeSheetOpen = false; categoriesDrawerOpen = true"
       @open-search.window="categoriesDrawerOpen = false; localeSheetOpen = false; searchOpen = true"
 >
-    {{-- sRGB highlight-only dissolve strictly for .ex-dissolve-grey (0..224 untouched, #eaeced..#ffffff -> #ffffff) --}}
-    <svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
-        <defs>
-            <filter id="ex-grey-dissolve" color-interpolation-filters="sRGB">
-                <feComponentTransfer>
-                    <feFuncR type="table" tableValues="0.00 0.02 0.04 0.06 0.08 0.10 0.12 0.14 0.16 0.18 0.20 0.22 0.24 0.26 0.28 0.30 0.32 0.34 0.36 0.38 0.40 0.42 0.44 0.46 0.48 0.50 0.52 0.54 0.56 0.58 0.60 0.62 0.64 0.66 0.68 0.70 0.72 0.74 0.76 0.78 0.80 0.82 0.84 0.86 0.93 1.00 1.00 1.00 1.00 1.00 1.00" />
-                    <feFuncG type="table" tableValues="0.00 0.02 0.04 0.06 0.08 0.10 0.12 0.14 0.16 0.18 0.20 0.22 0.24 0.26 0.28 0.30 0.32 0.34 0.36 0.38 0.40 0.42 0.44 0.46 0.48 0.50 0.52 0.54 0.56 0.58 0.60 0.62 0.64 0.66 0.68 0.70 0.72 0.74 0.76 0.78 0.80 0.82 0.84 0.86 0.93 1.00 1.00 1.00 1.00 1.00 1.00" />
-                    <feFuncB type="table" tableValues="0.00 0.02 0.04 0.06 0.08 0.10 0.12 0.14 0.16 0.18 0.20 0.22 0.24 0.26 0.28 0.30 0.32 0.34 0.36 0.38 0.40 0.42 0.44 0.46 0.48 0.50 0.52 0.54 0.56 0.58 0.60 0.62 0.64 0.66 0.68 0.70 0.72 0.74 0.76 0.78 0.80 0.82 0.84 0.86 0.93 1.00 1.00 1.00 1.00 1.00 1.00" />
-                </feComponentTransfer>
-            </filter>
-        </defs>
-    </svg>
 
     <script>
         window.ExeretoRecent = (() => {
