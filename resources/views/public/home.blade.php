@@ -167,12 +167,6 @@
                             {{ __('Оригинальные коллекции из официальных греческих магазинов и универмагов') }}
                         </p>
                     </div>
-                    <button type="button"
-                            @click="$dispatch('open-brands')"
-                            class="home-section-link shrink-0 cursor-pointer">
-                        <span>{{ __('Все бренды') }} ({{ $brandsDisplay }}+)</span>
-                        <span aria-hidden="true">&rarr;</span>
-                    </button>
                 </div>
 
                 <div class="home-brands-band"
@@ -264,6 +258,25 @@
                                 <span class="home-brand-card__name">{{ $brand['name'] }}</span>
                             </a>
                         @endforeach
+
+                        <button type="button"
+                                @click="if (dragged) { return; } $dispatch('open-brands')"
+                                style="background: linear-gradient(135deg, #1d1d1f 0%, #2c2c2e 55%, #0066cc 100%);"
+                                class="home-brand-card home-brand-card--dark group cursor-pointer border-0 p-0 text-white">
+                            <span class="w-full h-full flex flex-col items-center justify-center gap-1.5 sm:gap-2 px-4 text-center">
+                                <span class="text-[26px] sm:text-[34px] font-bold tracking-tight leading-none tabular-nums">
+                                    {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
+                                </span>
+                                <span class="text-[13px] sm:text-[15px] font-semibold text-white/90 leading-tight">
+                                    {{ __('Все бренды') }}
+                                </span>
+                                <span class="mt-1 inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/15 group-hover:bg-white/25 transition-colors">
+                                    <svg class="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                                    </svg>
+                                </span>
+                            </span>
+                        </button>
                     </div>
 
                     <button type="button"

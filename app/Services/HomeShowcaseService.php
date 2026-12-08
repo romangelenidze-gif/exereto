@@ -270,13 +270,50 @@ class HomeShowcaseService
                     ? route($categoryRoute, ['slug' => 'tech'])
                     : $catalogUrl;
 
+                $tileCount = static function (string $slug) use ($tilesCol): int {
+                    $tile = $tilesCol->firstWhere('slug', $slug);
+                    return is_array($tile) ? (int) ($tile['count'] ?? 0) : 0;
+                };
+
+                $trendingTotal = count((array) ($payload['trending_pool'] ?? []));
+                $compareTotal = (int) DB::table('feed_products')
+                    ->where('is_active', 1)
+                    ->where('in_stock', 1)
+                    ->where('cascade_hidden', 0)
+                    ->where('offers_count', '>=', 2)
+                    ->count();
+                $dealsTotal = $tileCount('sales-offers');
+                if ($dealsTotal <= 0) {
+                    $dealsTotal = (int) DB::table('feed_products')
+                        ->where('is_active', 1)
+                        ->where('in_stock', 1)
+                        ->where('cascade_hidden', 0)
+                        ->where('discount_percent', '>', 0)
+                        ->count();
+                }
+                $kidsTotal = $tileCount('kids');
+                if ($kidsTotal <= 0) {
+                    $kidsTotal = (int) DB::table('feed_products')
+                        ->where('is_active', 1)
+                        ->where('in_stock', 1)
+                        ->where('cascade_hidden', 0)
+                        ->where('gender', 'kids')
+                        ->count();
+                }
+                $toysTotal = $tileCount('toys');
+                $techTotal = $tileCount('tech');
+
+                $formatCta = static fn (int $cnt): string => $cnt > 0
+                    ? __('Все') . ' (' . number_format($cnt, 0, '.', ' ') . ')'
+                    : __('Все');
+
                 $meta = [
                     'trending' => [
                         'key' => 'trending',
                         'layout' => 'strip',
                         'title' => __('В тренде сейчас'),
                         'subtitle' => __('Популярные и сезонные модели ведущих мировых брендов'),
-                        'cta' => __('Смотреть каталог'),
+                        'cta' => $formatCta($trendingTotal),
                         'url' => $trendingUrl,
                     ],
                     'compare' => [
@@ -284,7 +321,7 @@ class HomeShowcaseService
                         'layout' => 'strip',
                         'title' => __('Сравни цены'),
                         'subtitle' => __('Один товар — предложения из разных официальных магазинов'),
-                        'cta' => __('Все предложения'),
+                        'cta' => $formatCta($compareTotal),
                         'url' => $compareUrl,
                     ],
                     'deals' => [
@@ -292,7 +329,7 @@ class HomeShowcaseService
                         'layout' => 'strip',
                         'title' => __('Лучшие скидки'),
                         'subtitle' => __('Проверенные предложения с максимальной выгодой и выбором размеров'),
-                        'cta' => __('Все скидки'),
+                        'cta' => $formatCta($dealsTotal),
                         'url' => $salesUrl,
                     ],
                     'kids_fashion' => [
@@ -300,7 +337,7 @@ class HomeShowcaseService
                         'layout' => 'strip',
                         'title' => __('Детская мода'),
                         'subtitle' => __('Популярная детская одежда и обувь от проверенных брендов'),
-                        'cta' => __('Всё детское'),
+                        'cta' => $formatCta($kidsTotal),
                         'url' => $kidsUrl,
                     ],
                     'toys' => [
@@ -308,7 +345,7 @@ class HomeShowcaseService
                         'layout' => 'strip',
                         'title' => __('Игрушки'),
                         'subtitle' => __('Популярные конструкторы, куклы, фигурки и развивающие наборы'),
-                        'cta' => __('Все игрушки'),
+                        'cta' => $formatCta($toysTotal),
                         'url' => $toysUrl,
                     ],
                     'tech' => [
@@ -316,7 +353,7 @@ class HomeShowcaseService
                         'layout' => 'strip',
                         'title' => __('Техника'),
                         'subtitle' => __('Смартфоны, гаджеты, аудио и гейминг от ведущих брендов'),
-                        'cta' => __('Вся техника'),
+                        'cta' => $formatCta($techTotal),
                         'url' => $techUrl,
                     ],
                 ];
