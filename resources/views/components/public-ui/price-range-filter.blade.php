@@ -268,6 +268,7 @@
     .ex-slider-wrap {
         position: relative;
         height: 18px;
+        margin-top: -7px;
     }
     .ex-slider-track {
         position: absolute;
