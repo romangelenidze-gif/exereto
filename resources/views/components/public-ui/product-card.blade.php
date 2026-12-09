@@ -74,7 +74,7 @@
                  @if($isFirst) fetchpriority="high" @endif
                  decoding="async"
                  referrerpolicy="no-referrer"
-                 @if(!$isCachedImg) style="object-fit: contain; background-color: #ffffff; padding: 8px;" @endif
+                 @if(!$isCachedImg) style="position: absolute; inset: 0; margin: auto; width: auto; height: auto; max-width: calc(100% - 16px); max-height: calc(100% - 16px); border-radius: 12px;" @endif
                  class="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500 ease-out">
         @endif
 
