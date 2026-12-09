@@ -14,7 +14,7 @@ class ImageProxyService
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
 
-    private const CACHE_VERSION = 'v7';
+    private const CACHE_VERSION = 'v8';
     private const CACHE_ROOT = 'img-cache';
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
@@ -934,25 +934,27 @@ class ImageProxyService
     private function extendHorizontalBackdrop(\GdImage $canvas, int $xStart, int $xEnd, int $sampleX, int $bgR, int $bgG, int $bgB): void
     {
         $h = imagesy($canvas);
-        $rows = [];
+        $rawRows = [];
         for ($y = 0; $y < $h; $y++) {
             $rgb = imagecolorat($canvas, $sampleX, $y);
             $r = ($rgb >> 16) & 0xFF;
             $g = ($rgb >> 8) & 0xFF;
             $b = $rgb & 0xFF;
-            $rows[$y] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26
-                ? [$bgR, $bgG, $bgB]
+            $rawRows[$y] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 65
+                ? null
                 : [$r, $g, $b];
         }
 
+        $rows = $this->interpolateBackdropSamples($rawRows, $bgR, $bgG, $bgB);
+        $radius = 6;
         for ($y = 0; $y < $h; $y++) {
             $sumR = $sumG = $sumB = $cnt = 0;
-            $yMin = max(0, $y - 3);
-            $yMax = min($h - 1, $y + 3);
-            for ($yy = $yMin; $yy <= $yMax; $yy++) {
-                $sumR += $rows[$yy][0];
-                $sumG += $rows[$yy][1];
-                $sumB += $rows[$yy][2];
+            $from = max(0, $y - $radius);
+            $to = min($h - 1, $y + $radius);
+            for ($k = $from; $k <= $to; $k++) {
+                $sumR += $rows[$k][0];
+                $sumG += $rows[$k][1];
+                $sumB += $rows[$k][2];
                 $cnt++;
             }
             $col = ((int) round($sumR / $cnt) << 16) | ((int) round($sumG / $cnt) << 8) | (int) round($sumB / $cnt);
@@ -963,30 +965,87 @@ class ImageProxyService
     private function extendVerticalBackdrop(\GdImage $canvas, int $yStart, int $yEnd, int $sampleY, int $bgR, int $bgG, int $bgB): void
     {
         $w = imagesx($canvas);
-        $cols = [];
+        $rawCols = [];
         for ($x = 0; $x < $w; $x++) {
             $rgb = imagecolorat($canvas, $x, $sampleY);
             $r = ($rgb >> 16) & 0xFF;
             $g = ($rgb >> 8) & 0xFF;
             $b = $rgb & 0xFF;
-            $cols[$x] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 26
-                ? [$bgR, $bgG, $bgB]
+            $rawCols[$x] = max(abs($r - $bgR), abs($g - $bgG), abs($b - $bgB)) > 65
+                ? null
                 : [$r, $g, $b];
         }
 
+        $cols = $this->interpolateBackdropSamples($rawCols, $bgR, $bgG, $bgB);
+        $radius = 6;
         for ($x = 0; $x < $w; $x++) {
             $sumR = $sumG = $sumB = $cnt = 0;
-            $xMin = max(0, $x - 3);
-            $xMax = min($w - 1, $x + 3);
-            for ($xx = $xMin; $xx <= $xMax; $xx++) {
-                $sumR += $cols[$xx][0];
-                $sumG += $cols[$xx][1];
-                $sumB += $cols[$xx][2];
+            $from = max(0, $x - $radius);
+            $to = min($w - 1, $x + $radius);
+            for ($k = $from; $k <= $to; $k++) {
+                $sumR += $cols[$k][0];
+                $sumG += $cols[$k][1];
+                $sumB += $cols[$k][2];
                 $cnt++;
             }
             $col = ((int) round($sumR / $cnt) << 16) | ((int) round($sumG / $cnt) << 8) | (int) round($sumB / $cnt);
             imageline($canvas, $x, $yStart, $x, $yEnd, $col);
         }
+    }
+
+    /**
+     * @param  array<int, array{0: int, 1: int, 2: int}|null>  $samples
+     * @return array<int, array{0: int, 1: int, 2: int}>
+     */
+    private function interpolateBackdropSamples(array $samples, int $bgR, int $bgG, int $bgB): array
+    {
+        $n = count($samples);
+        $validIdx = [];
+        for ($i = 0; $i < $n; $i++) {
+            if ($samples[$i] !== null) {
+                $validIdx[] = $i;
+            }
+        }
+
+        if ($validIdx === []) {
+            return array_fill(0, $n, [$bgR, $bgG, $bgB]);
+        }
+
+        $out = [];
+        $vCount = count($validIdx);
+        $vPos = 0;
+        for ($i = 0; $i < $n; $i++) {
+            if ($samples[$i] !== null) {
+                $out[$i] = $samples[$i];
+                while ($vPos + 1 < $vCount && $validIdx[$vPos] < $i) {
+                    $vPos++;
+                }
+                continue;
+            }
+
+            while ($vPos < $vCount && $validIdx[$vPos] < $i) {
+                $vPos++;
+            }
+
+            if ($vPos === 0) {
+                $out[$i] = $samples[$validIdx[0]];
+            } elseif ($vPos >= $vCount) {
+                $out[$i] = $samples[$validIdx[$vCount - 1]];
+            } else {
+                $prev = $validIdx[$vPos - 1];
+                $next = $validIdx[$vPos];
+                $t = ($i - $prev) / max(1, $next - $prev);
+                $p = $samples[$prev];
+                $q = $samples[$next];
+                $out[$i] = [
+                    (int) round($p[0] + ($q[0] - $p[0]) * $t),
+                    (int) round($p[1] + ($q[1] - $p[1]) * $t),
+                    (int) round($p[2] + ($q[2] - $p[2]) * $t),
+                ];
+            }
+        }
+
+        return $out;
     }
 
     private function isSafeRemoteUrl(string $url): bool
