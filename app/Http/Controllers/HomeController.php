@@ -2,78 +2,161 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\FeedProduct;
+use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\HomeShowcaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class HomeController extends Controller
 {
-    private const RECOMMENDED_LIMIT = 12;
+    public const HTML_CACHE_TTL_MINUTES = 15;
+    private const TOP_SECTION_KEYS = ['trending', 'deals'];
 
-    public function index(Request $request, FeedCategoryTiles $categoryTiles, FeedEntityLocalizer $localizer, HomeShowcaseService $showcase): View
-    {
+    public function index(
+        Request $request,
+        FeedCategoryTiles $categoryTiles,
+        FeedEntityLocalizer $localizer,
+        HomeShowcaseService $showcase,
+        CurrencyService $currency
+    ): View {
         $locale = app()->getLocale();
-        $tiles = $categoryTiles->get();
+        $currencyCode = $currency->code();
 
-        // 1. Управляемая 3-секционная витрина (В тренде сейчас / Сравни цены / Лучшие скидки)
-        $showcaseBlocks = $showcase->getLocalizedBlocks(
+        $heroMeta = $this->getHeroMeta($locale, $categoryTiles, $showcase);
+        $topShowcaseHtml = $this->renderShowcaseSlice(
+            'top',
             $locale,
-            $tiles,
+            $currencyCode,
+            $categoryTiles,
             $localizer,
-            fn (array $card) => $this->localizeCardUrl($card)
+            $showcase
         );
-        $recommendedBlock = collect($showcaseBlocks)->firstWhere('key', 'deals') ?? ($showcaseBlocks[0] ?? null);
 
-        // 2. Индекс активных брендов в Redis (в HTML главной передаём только счётчик, сам список грузится лениво по клику)
-        $allBrandsIndex = $showcase->getAllBrandsIndex();
+        return view('public.home', [
+            'topShowcaseHtml' => $topShowcaseHtml,
+            'thematicUrl' => route('home.thematic-blocks'),
+            'popularBrands' => $heroMeta['popularBrands'],
+            'totalBrandsCount' => $heroMeta['totalBrandsCount'],
+            'maxCatalogDiscount' => $heroMeta['maxCatalogDiscount'],
+        ]);
+    }
 
-        $totalBrandsCount = count($allBrandsIndex);
+    public function thematicBlocks(
+        FeedCategoryTiles $categoryTiles,
+        FeedEntityLocalizer $localizer,
+        HomeShowcaseService $showcase,
+        CurrencyService $currency
+    ): Response {
+        $locale = app()->getLocale();
+        $currencyCode = $currency->code();
 
-        $maxCatalogDiscount = 70;
-        if ($allBrandsIndex !== []) {
-            $maxDisc = (int) max(array_column($allBrandsIndex, 'd'));
-            if ($maxDisc >= 20) {
-                $maxCatalogDiscount = min(90, $maxDisc);
-            }
-        }
-
-        // 3. Пилюли популярных брендов (ровно 8 брендов + кнопка "...")
-        $popularBrands = $this->buildPopularBrandPills($categoryTiles, $allBrandsIndex);
-
-        // 4. Ровно 8 категорий на главной: Скидки + 7 департаментов L1 (без дубля kids)
-        $tilesCollection = collect($tiles);
-        $salesTile = $tilesCollection->firstWhere('slug', 'sales-offers');
-        $l1Tiles = $tilesCollection->reject(
-            fn ($t) => in_array($t['slug'] ?? '', ['sales-offers', 'kids'], true)
+        $html = $this->renderShowcaseSlice(
+            'thematic',
+            $locale,
+            $currencyCode,
+            $categoryTiles,
+            $localizer,
+            $showcase
         );
-        $homeCategories = collect($salesTile ? [$salesTile] : [])
-            ->merge($l1Tiles)
-            ->take(8)
-            ->values()
-            ->all();
 
-        return view('public.home', compact(
-            'showcaseBlocks',
-            'recommendedBlock',
-            'popularBrands',
-            'totalBrandsCount',
-            'maxCatalogDiscount',
-            'homeCategories',
-            'tiles'
-        ));
+        return response($html, 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'public, max-age=120',
+        ]);
     }
 
     /**
-     * Формирует список из 8 топовых брендов для пилюль, проверяя их наличие в каталоге.
-     *
+     * @return array{popularBrands: array<int, array<string, mixed>>, totalBrandsCount: int, maxCatalogDiscount: int}
+     */
+    private function getHeroMeta(string $locale, FeedCategoryTiles $categoryTiles, HomeShowcaseService $showcase): array
+    {
+        return Cache::remember(
+            "home.hero_meta.v1.{$locale}",
+            now()->addMinutes(self::HTML_CACHE_TTL_MINUTES),
+            function () use ($categoryTiles, $showcase): array {
+                $allBrandsIndex = $showcase->getAllBrandsIndex();
+                $totalBrandsCount = count($allBrandsIndex);
+
+                $maxCatalogDiscount = 70;
+                if ($allBrandsIndex !== []) {
+                    $maxDisc = (int) max(array_column($allBrandsIndex, 'd'));
+                    if ($maxDisc >= 20) {
+                        $maxCatalogDiscount = min(90, $maxDisc);
+                    }
+                }
+
+                return [
+                    'popularBrands' => $this->buildPopularBrandPills($categoryTiles, $allBrandsIndex),
+                    'totalBrandsCount' => $totalBrandsCount,
+                    'maxCatalogDiscount' => $maxCatalogDiscount,
+                ];
+            }
+        );
+    }
+
+    private function renderShowcaseSlice(
+        string $slice,
+        string $locale,
+        string $currencyCode,
+        FeedCategoryTiles $categoryTiles,
+        FeedEntityLocalizer $localizer,
+        HomeShowcaseService $showcase
+    ): string {
+        $cacheKey = "home.html.{$slice}.v1.{$locale}.{$currencyCode}";
+
+        return (string) Cache::remember(
+            $cacheKey,
+            now()->addMinutes(self::HTML_CACHE_TTL_MINUTES),
+            function () use ($slice, $locale, $categoryTiles, $localizer, $showcase): string {
+                $tiles = $categoryTiles->get();
+                $allBlocks = $showcase->getLocalizedBlocks(
+                    $locale,
+                    $tiles,
+                    $localizer,
+                    fn (array $card) => $this->localizeCardUrl($card)
+                );
+
+                // Исключаем блок "Сравни цены" с главной (/product-search?compare=1 остаётся активным)
+                $activeBlocks = array_values(array_filter(
+                    $allBlocks,
+                    static fn (array $b): bool => ($b['key'] ?? '') !== 'compare' && !empty($b['products'])
+                ));
+
+                if ($slice === 'top') {
+                    $selected = array_values(array_filter(
+                        $activeBlocks,
+                        static fn (array $b): bool => in_array((string) ($b['key'] ?? ''), self::TOP_SECTION_KEYS, true)
+                    ));
+                    if ($selected === [] && $activeBlocks !== []) {
+                        $selected = array_slice($activeBlocks, 0, 2);
+                    }
+                } else {
+                    $selected = array_values(array_filter(
+                        $activeBlocks,
+                        static fn (array $b): bool => !in_array((string) ($b['key'] ?? ''), self::TOP_SECTION_KEYS, true)
+                    ));
+                }
+
+                if ($selected === []) {
+                    return '';
+                }
+
+                return view('public.partials.home-showcase-sections', [
+                    'blocks' => $selected,
+                    'isTopSlice' => $slice === 'top',
+                ])->render();
+            }
+        );
+    }
+
+    /**
      * @param  array<int, array{n: string, c: int, d: int}>  $allBrandsIndex
-     * @return array<int, array{name: string, url: string}>
+     * @return array<int, array{name: string, url: string, image: string, dark: bool}>
      */
     private function buildPopularBrandPills(FeedCategoryTiles $categoryTiles, array $allBrandsIndex): array
     {
@@ -122,37 +205,6 @@ class HomeController extends Controller
     }
 
     /**
-     * @param  iterable<int, mixed>  $tiles
-     * @param  string[]  $candidateSlugs
-     * @return array{url: string, count: int}
-     */
-    private function resolveBlockTarget(iterable $tiles, array $candidateSlugs, string $fallbackQuery): array
-    {
-        $available = [];
-        foreach ($tiles as $tile) {
-            $slug = is_array($tile) ? ($tile['slug'] ?? null) : ($tile->slug ?? null);
-            $count = is_array($tile) ? (int) ($tile['count'] ?? 0) : (int) ($tile->count ?? 0);
-            if (!empty($slug)) {
-                $available[(string) $slug] = $count;
-            }
-        }
-
-        foreach ($candidateSlugs as $slug) {
-            if (isset($available[$slug])) {
-                return [
-                    'url' => route('feed-category.show', ['slug' => $slug]),
-                    'count' => $available[$slug],
-                ];
-            }
-        }
-
-        return [
-            'url' => route('product-search', ['q' => $fallbackQuery]),
-            'count' => 0,
-        ];
-    }
-
-    /**
      * @param  array<string, mixed>  $card
      * @return array<string, mixed>
      */
@@ -168,146 +220,7 @@ class HomeController extends Controller
         return $card;
     }
 
-    /**
-     * Отбирает презентабельную витрину для главной:
-     * видимые скидки (>= 20%), без дешёвой мелочёвки (носки, брелоки и т.п.),
-     * максимум 1 товар на бренд и равномерный микс магазинов.
-     *
-     * @param  string[]  $feeds
-     * @return array<int, array<string, mixed>>
-     */
-    private function fetchBlockCards(array $feeds, int $limit): array
-    {
-        $idsByFeed = [];
-        $allIds = [];
-
-        foreach ($feeds as $feed) {
-            $ids = DB::table('feed_products')
-                ->where('feed', $feed)
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->whereNotNull('image_url')
-                ->where('image_url', '!=', '')
-                ->where('discount_percent', '>=', 20)
-                ->where('price', '>=', 29)
-                ->whereColumn('old_price', '>', 'price')
-                ->orderByDesc('priority_score')
-                ->orderByDesc('discount_percent')
-                ->limit(36)
-                ->pluck('id')
-                ->all();
-
-            // Мягкий фолбэк для фидов с более умеренными скидками
-            if (count($ids) < 6) {
-                $ids = DB::table('feed_products')
-                    ->where('feed', $feed)
-                    ->where('is_active', true)
-                    ->where('in_stock', true)
-                    ->whereNotNull('image_url')
-                    ->where('image_url', '!=', '')
-                    ->where('discount_percent', '>=', 10)
-                    ->where('price', '>=', 20)
-                    ->orderByDesc('priority_score')
-                    ->orderByDesc('discount_percent')
-                    ->limit(24)
-                    ->pluck('id')
-                    ->all();
-            }
-
-            if ($ids !== []) {
-                $idsByFeed[$feed] = $ids;
-                foreach ($ids as $id) {
-                    $allIds[] = $id;
-                }
-            }
-        }
-
-        if ($allIds === []) {
-            return [];
-        }
-
-        $modelsById = FeedProduct::query()
-            ->whereIn('id', $allIds)
-            ->get()
-            ->keyBy('id');
-
-        // Отсеиваем не-витринную мелочёвку, чтобы после hero-баннера не выпадали носки и брелоки
-        $excludePattern = '/\b(socks?|anklet|briefs?|boxers?|panties|thong|keychain|keyring|lanyard|shoelace|laces|insole|soap|cotton\s*pad|sharpener|cable|adapter|screen\s*protector)\b|носк|трус|брелок|шнурк|стельк|мыло|καλτσ|κάλτσ|μπρελόκ|κορδόν|πάτοι|σαπούν/iu';
-
-        $queuesByFeed = [];
-        foreach ($idsByFeed as $feed => $ids) {
-            $items = collect($ids)
-                ->map(fn ($id) => $modelsById->get($id))
-                ->filter(function (?FeedProduct $p) use ($excludePattern): bool {
-                    if (!$p) {
-                        return false;
-                    }
-                    $name = (string) $p->name;
-                    if ($name === '' || preg_match($excludePattern, $name) === 1) {
-                        return false;
-                    }
-                    return true;
-                })
-                ->unique(fn (FeedProduct $p) => $p->model_code ?: $p->sku)
-                ->values();
-
-            if ($items->isNotEmpty()) {
-                $queuesByFeed[$feed] = $items;
-            }
-        }
-
-        $balanced = [];
-        $usedBrands = [];
-        $usedModels = [];
-
-        // Раунд-робин по магазинам с лимитом 1 товар = 1 бренд
-        while (count($balanced) < $limit && $queuesByFeed !== []) {
-            $progressed = false;
-
-            foreach (array_keys($queuesByFeed) as $feed) {
-                $queue = $queuesByFeed[$feed];
-                $picked = null;
-
-                while ($queue->isNotEmpty()) {
-                    /** @var FeedProduct $candidate */
-                    $candidate = $queue->shift();
-                    $brandKey = mb_strtolower(trim((string) ($candidate->brand ?: $candidate->feed)));
-                    $modelKey = mb_strtolower(trim((string) ($candidate->model_code ?: $candidate->name)));
-
-                    if (isset($usedBrands[$brandKey]) || isset($usedModels[$modelKey])) {
-                        continue;
-                    }
-
-                    $usedBrands[$brandKey] = true;
-                    $usedModels[$modelKey] = true;
-                    $picked = $candidate;
-                    break;
-                }
-
-                if ($queue->isEmpty()) {
-                    unset($queuesByFeed[$feed]);
-                } else {
-                    $queuesByFeed[$feed] = $queue;
-                }
-
-                if ($picked !== null) {
-                    $balanced[] = $picked->toCard();
-                    $progressed = true;
-                    if (count($balanced) >= $limit) {
-                        break;
-                    }
-                }
-            }
-
-            if (!$progressed) {
-                break;
-            }
-        }
-
-        return $balanced;
-    }
-
-    public function brandsIndex(\App\Services\HomeShowcaseService $showcase): \Illuminate\Http\JsonResponse
+    public function brandsIndex(HomeShowcaseService $showcase): JsonResponse
     {
         return response()
             ->json($showcase->getAllBrandsIndex())

@@ -297,158 +297,55 @@
             <x-public-ui.brands-drawer :total-count="$totalBrandsCount ?? 0" />
         @endif
 
-        <!-- 3. ДИНАМИЧЕСКАЯ ВИТРИНА: В ТРЕНДЕ / СРАВНИ ЦЕНЫ / ЛУЧШИЕ СКИДКИ -->
-        @foreach(($showcaseBlocks ?? []) as $blockIndex => $block)
-            @if(!empty($block['products']))
-                @php
-                    $layout = $block['layout'] ?? 'grid';
-                    $isStripDesktop = $layout === 'strip';
-                    $isMobileStrip = in_array($layout, ['strip', 'grid_mobile_strip'], true);
-                @endphp
+        <!-- 3. ВЕРХНИЕ СЕКЦИИ ВИТРИНЫ (В ТРЕНДЕ / ЛУЧШИЕ СКИДКИ — кэшированный HTML) -->
+        {!! $topShowcaseHtml ?? '' !!}
 
-                <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3.5 lg:space-y-5">
-                    <div class="flex items-end justify-between gap-4">
-                        <div>
-                            <h2 class="text-[20px] sm:text-[24px] lg:text-[26px] font-bold tracking-tight text-[#1d1d1f]">
-                                {{ $block['title'] }}
-                            </h2>
-                            <p class="hidden sm:block apple-section-subtitle mt-0.5">{{ $block['subtitle'] }}</p>
-                        </div>
-                        <a href="{{ $block['url'] }}"
-                           @click="loading = true"
-                           class="home-section-link shrink-0">
-                            <span>{{ $block['cta'] }}</span>
-                            <span aria-hidden="true">&rarr;</span>
-                        </a>
-                    </div>
-
-                    @if($isStripDesktop)
-                        <!-- Горизонтальная лента с drag-scroll и стрелками (ПК + Моб) -->
-                        <div class="relative -mx-4 sm:-mx-6 lg:mx-0"
-                             x-data="{
-                                dragging: false,
-                                dragged: false,
-                                lastDragAt: 0,
-                                startX: 0,
-                                startScroll: 0,
-                                canLeft: false,
-                                canRight: false,
-                                init() { this.$nextTick(() => this.updateArrows()); },
-                                updateArrows() {
-                                    const el = this.$refs.track;
-                                    if (!el) return;
-                                    this.canLeft = el.scrollLeft > 4;
-                                    this.canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-                                },
-                                scrollCards(dir) {
-                                    const el = this.$refs.track;
-                                    if (!el) return;
-                                    el.scrollBy({ left: dir * Math.max(320, el.clientWidth * 0.75), behavior: 'smooth' });
-                                },
-                                startDrag(e) {
-                                    if (e.button !== 0) return;
-                                    if (e.target && e.target.closest('button, input, select, textarea')) return;
-                                    const el = this.$refs.track;
-                                    if (!el) return;
-                                    e.preventDefault();
-                                    this.dragging = true;
-                                    this.dragged = false;
-                                    this.startX = e.clientX;
-                                    this.startScroll = el.scrollLeft;
-                                },
-                                moveDrag(e) {
-                                    if (!this.dragging) return;
-                                    if (e.buttons === 0) {
-                                        this.endDrag();
-                                        return;
-                                    }
-                                    const el = this.$refs.track;
-                                    if (!el) return;
-                                    const dx = e.clientX - this.startX;
-                                    if (Math.abs(dx) > 6) this.dragged = true;
-                                    if (this.dragged) {
-                                        el.scrollLeft = this.startScroll - dx;
-                                    }
-                                },
-                                endDrag() {
-                                    if (!this.dragging) return;
-                                    this.dragging = false;
-                                    if (this.dragged) {
-                                        this.lastDragAt = Date.now();
-                                        setTimeout(() => { this.dragged = false; }, 120);
-                                    }
+        <!-- 4. НИЖНИЕ ТЕМАТИЧЕСКИЕ СЕКЦИИ (ЛЕНИВАЯ ПОДГРУЗКА ПРИ ПРОКРУТКЕ) -->
+        @if(!empty($thematicUrl))
+            <div class="space-y-6 lg:space-y-11"
+                 x-data="{
+                    html: '',
+                    loaded: false,
+                    loadingBlocks: false,
+                    init() {
+                        const load = () => {
+                            if (this.loaded || this.loadingBlocks) return;
+                            this.loadingBlocks = true;
+                            fetch(@js($thematicUrl), { headers: { 'Accept': 'text/html' }, credentials: 'same-origin' })
+                                .then((r) => r.ok ? r.text() : '')
+                                .then((txt) => { this.html = txt; this.loaded = true; })
+                                .catch(() => { this.loaded = true; })
+                                .finally(() => { this.loadingBlocks = false; });
+                        };
+                        if ('IntersectionObserver' in window) {
+                            const io = new IntersectionObserver((entries) => {
+                                if (entries.some((e) => e.isIntersecting)) {
+                                    io.disconnect();
+                                    load();
                                 }
-                             }"
-                             @mousemove.window="moveDrag($event)"
-                             @mouseup.window="endDrag()"
-                             @blur.window="endDrag()"
-                             @resize.window.debounce.150ms="updateArrows()"
-                        >
-                            <button type="button"
-                                    x-show="canLeft"
-                                    x-cloak
-                                    @click="scrollCards(-1)"
-                                    aria-label="Previous"
-                                    class="home-brands-nav home-brands-nav--left hidden lg:flex">
-                                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
-                                </svg>
-                            </button>
-
-                            <div x-ref="track"
-                                 @mousedown="startDrag($event)"
-                                 @dragstart.prevent
-                                 @click.capture="if (dragged || (Date.now() - lastDragAt < 180)) { $event.preventDefault(); $event.stopPropagation(); }"
-                                 @scroll.passive="updateArrows()"
-                                 :class="{ 'is-dragging': dragging && dragged }"
-                                 class="home-showcase-track">
-                                @foreach($block['products'] as $index => $product)
-                                    <div class="home-showcase-card-slot">
-                                        <x-public-ui.product-card :product="$product" :is-first="$blockIndex === 0 && $index === 0" />
-                                    </div>
-                                @endforeach
+                            }, { rootMargin: '500px 0px' });
+                            io.observe(this.$el);
+                        } else {
+                            load();
+                        }
+                    }
+                 }">
+                <div x-show="!loaded" class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+                    <div class="h-7 w-48 rounded-lg bg-black/[0.06] animate-pulse"></div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 lg:gap-4">
+                        @for($sk = 0; $sk < 6; $sk++)
+                            <div class="rounded-2xl bg-white p-2.5 space-y-2.5">
+                                <div class="aspect-square rounded-xl bg-black/[0.05] animate-pulse"></div>
+                                <div class="h-3 w-16 rounded bg-black/[0.06] animate-pulse"></div>
+                                <div class="h-4 w-full rounded bg-black/[0.06] animate-pulse"></div>
+                                <div class="h-4 w-20 rounded bg-black/[0.08] animate-pulse"></div>
                             </div>
-
-                            <button type="button"
-                                    x-show="canRight"
-                                    x-cloak
-                                    @click="scrollCards(1)"
-                                    aria-label="Next"
-                                    class="home-brands-nav home-brands-nav--right hidden lg:flex">
-                                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                                </svg>
-                            </button>
-                        </div>
-                    @elseif($isMobileStrip)
-                        <!-- Моб: горизонтальный свайп, ПК: сетка 6×2 -->
-                        <div class="home-showcase-mobile-strip -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 lg:grid lg:grid-cols-6 lg:gap-4">
-                            @foreach($block['products'] as $index => $product)
-                                <div class="home-showcase-mobile-slot">
-                                    <x-public-ui.product-card :product="$product" :is-first="$blockIndex === 0 && $index === 0" />
-                                </div>
-                            @endforeach
-                        </div>
-                    @else
-                        <!-- Классическая сетка (ПК: 6 колонок, Моб: 2 колонки) -->
-                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 lg:gap-4">
-                            @foreach($block['products'] as $index => $product)
-                                <x-public-ui.product-card :product="$product" :is-first="$blockIndex === 0 && $index === 0" />
-                            @endforeach
-                        </div>
-                    @endif
-
-                    <div class="lg:hidden pt-1">
-                        <a href="{{ $block['url'] }}"
-                           @click="loading = true"
-                           class="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-white border border-black/[0.1] text-[14px] font-semibold text-[#1d1d1f] active:bg-[#f0f7ff]">
-                            <span>{{ $block['cta'] }}</span>
-                            <span aria-hidden="true">&rarr;</span>
-                        </a>
+                        @endfor
                     </div>
-                </section>
-            @endif
-        @endforeach
+                </div>
+                <div x-show="loaded && html !== ''" x-cloak x-html="html" class="space-y-6 lg:space-y-11"></div>
+            </div>
+        @endif
 
     </div>
 </x-layouts.public>

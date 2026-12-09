@@ -15,7 +15,7 @@ class WarmSiteCache extends Command
         {--skip-tiles : Skip FeedCategoryTiles::warmAll()}
         {--keep-existing : Keep existing home thematic block cache keys without forgetting}';
 
-    protected $description = 'Warm homepage showcase blocks and category tiles without flushing Redis or image cache';
+    protected $description = 'Warm homepage showcase blocks, HTML fragments and category tiles without flushing Redis or image cache';
 
     public function handle(): int
     {
@@ -49,6 +49,11 @@ class WarmSiteCache extends Command
                 $t0 = microtime(true);
                 if (!$keepExisting) {
                     Cache::forget("home.thematic_blocks.v1.{$locale}");
+                    Cache::forget("home.hero_meta.v1.{$locale}");
+                    foreach (['EUR', 'GEL'] as $curr) {
+                        Cache::forget("home.html.top.v1.{$locale}.{$curr}");
+                        Cache::forget("home.html.thematic.v1.{$locale}.{$curr}");
+                    }
                 }
 
                 app()->setLocale($locale);
@@ -56,6 +61,7 @@ class WarmSiteCache extends Command
                 if ($response instanceof View) {
                     $response->render();
                 }
+                app()->call([$controller, 'thematicBlocks']);
 
                 $this->line(sprintf('  [home:%s] warmed in %.2fs', $locale, microtime(true) - $t0));
             }

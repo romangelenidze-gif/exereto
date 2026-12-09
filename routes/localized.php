@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Route;
 
 // --- Публичные маршруты ---
 Route::get('/', [HomeController::class, 'index'])->name('home');
+Route::get('/home/thematic-blocks', [HomeController::class, 'thematicBlocks'])->name('home.thematic-blocks');
 Route::view('/how-it-works', 'public.how-it-works')->name('how-it-works');
 Route::get('/buy-for-me', [OrderController::class, 'create'])->name('buy-for-me');
 Route::view('/forwarding', 'public.forwarding')->name('forwarding');
