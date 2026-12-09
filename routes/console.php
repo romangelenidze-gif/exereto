@@ -45,3 +45,7 @@ Schedule::command('img-cache:prune --days=30 --max-mb=4096')
 Schedule::command('img-cache:warm --limit=400 --preset=card')
     ->dailyAt('04:00')
     ->withoutOverlapping();
+
+Schedule::command('img-cache:warm-queue --limit=120 --max-per-host=24 --concurrency=8')
+    ->everyMinute()
+    ->withoutOverlapping(5);

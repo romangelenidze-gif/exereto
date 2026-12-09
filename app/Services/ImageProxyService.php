@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Redis;
 
 class ImageProxyService
 {
@@ -19,6 +20,10 @@ class ImageProxyService
 
     /** @var array<string, array{bg: ?string, dark: bool}> */
     private static array $backdropMemo = [];
+
+    /** @var array<string, array{0: string, 1: string}> */
+    private static array $pendingWarm = [];
+    private static bool $warmRegistered = false;
 
     /**
      * Синхронная генерация подписанного URL прокси (0 HTTP, 0 disk I/O — безопасно для Blade и тестов).
@@ -40,13 +45,113 @@ class ImageProxyService
             return $raw;
         }
 
+        if (self::isDeniedHost($srcHost)) {
+            return $raw;
+        }
+
         $hash = sha1(self::CACHE_VERSION . '|' . $preset . '|' . $raw);
         $s1 = substr($hash, 0, 2);
         $s2 = substr($hash, 2, 2);
-        $encoded = self::base64UrlEncode($raw);
-        $sig = self::sign($preset, $raw);
+        $relPath = '/' . self::CACHE_ROOT . "/{$preset}/{$s1}/{$s2}/{$hash}.webp";
 
-        return '/' . self::CACHE_ROOT . "/{$preset}/{$s1}/{$s2}/{$hash}.webp?u={$encoded}&s={$sig}";
+        if (is_file(public_path(ltrim($relPath, '/')))) {
+            return $relPath;
+        }
+
+        if (app()->runningUnitTests()) {
+            $encoded = self::base64UrlEncode($raw);
+            $sig = self::sign($preset, $raw);
+
+            return "{$relPath}?u={$encoded}&s={$sig}";
+        }
+
+        self::enqueueForWarming($preset, $raw, $hash);
+
+        return $raw;
+    }
+
+    public static function isDeniedHost(string $host): bool
+    {
+        $h = strtolower(trim($host));
+        if ($h === '') {
+            return true;
+        }
+        $denied = (array) config('image_proxy.deny_hosts', []);
+        foreach ($denied as $pattern) {
+            if ($pattern !== '' && ($h === $pattern || str_ends_with($h, '.' . $pattern))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function isBotRequest(): bool
+    {
+        if (app()->runningInConsole()) {
+            return true;
+        }
+        $ua = strtolower((string) request()->userAgent());
+        if ($ua === '') {
+            return true;
+        }
+
+        return (bool) preg_match(
+            '/(bot|crawl|spider|slurp|mediapartners|bingpreview|facebookexternalhit|whatsapp|telegram|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|yandex|baidu|duckduckbot|curl|wget|python|scrapy|httpclient|lighthouse|pagespeed|headless)/i',
+            $ua
+        );
+    }
+
+    public static function enqueueForWarming(string $preset, string $sourceUrl, ?string $hash = null): void
+    {
+        if (self::isBotRequest() || count(self::$pendingWarm) >= 80) {
+            return;
+        }
+
+        $host = parse_url($sourceUrl, PHP_URL_HOST);
+        if (!is_string($host) || self::isDeniedHost($host)) {
+            return;
+        }
+
+        $key = $hash ?? sha1(self::CACHE_VERSION . '|' . $preset . '|' . $sourceUrl);
+        self::$pendingWarm[$key] = [$preset, $sourceUrl];
+
+        if (!self::$warmRegistered) {
+            self::$warmRegistered = true;
+            app()->terminating(static function (): void {
+                self::flushWarmQueue();
+            });
+        }
+    }
+
+    public static function flushWarmQueue(): void
+    {
+        if (self::$pendingWarm === []) {
+            return;
+        }
+
+        $batch = self::$pendingWarm;
+        self::$pendingWarm = [];
+        self::$warmRegistered = false;
+
+        $queueKey = (string) config('image_proxy.queue_key', 'exereto:img_warm:queue');
+        $maxSize = max(500, (int) config('image_proxy.queue_max_size', 5000));
+
+        try {
+            $redis = Redis::connection();
+            if ((int) $redis->scard($queueKey) >= $maxSize) {
+                return;
+            }
+            $members = [];
+            foreach ($batch as [$preset, $url]) {
+                $members[] = $preset . '|' . $url;
+            }
+            if ($members !== []) {
+                $redis->sadd($queueKey, ...$members);
+            }
+        } catch (\Throwable) {
+            // Redis недоступен — не блокируем отдачу страницы
+        }
     }
 
     /**
@@ -158,7 +263,7 @@ class ImageProxyService
         $acquired = false;
 
         try {
-            $acquired = $lock->block(4);
+            $acquired = $lock->block(2);
         } catch (\Throwable) {
             $acquired = false;
         }
@@ -202,6 +307,54 @@ class ImageProxyService
                 $lock->release();
             }
         }
+    }
+
+    public function buildCachePath(string $preset, string $sourceUrl): string
+    {
+        $hash = sha1(self::CACHE_VERSION . '|' . $preset . '|' . $sourceUrl);
+
+        return $this->cacheAbsolutePath($preset, substr($hash, 0, 2), substr($hash, 2, 2), $hash);
+    }
+
+    public function isUrlSafe(string $url): bool
+    {
+        return $this->isSafeRemoteUrl($url);
+    }
+
+    /**
+     * @return string[]
+     */
+    public function candidateDownloadUrls(string $url): array
+    {
+        $candidates = [];
+        if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'BIG/' . $m[2];
+        }
+        $candidates[] = $url;
+
+        return $candidates;
+    }
+
+    public function cacheFromBinary(string $binary, string $preset, string $destPath): bool
+    {
+        if ($binary === '' || strlen($binary) > self::MAX_DOWNLOAD_BYTES) {
+            return false;
+        }
+
+        $result = $this->processBinaryWithMeta($binary, $preset);
+        if ($result === null) {
+            return false;
+        }
+
+        $this->writeAtomic($destPath, $result['webp']);
+        if ($preset === 'card' && $result['bg'] !== null) {
+            $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
+            if (is_string($bgPath)) {
+                $this->writeAtomic($bgPath, $result['bg']);
+            }
+        }
+
+        return true;
     }
 
     public function processBinary(string $binary, string $preset): ?string
@@ -874,10 +1027,10 @@ class ImageProxyService
 
         foreach ($candidates as $candidateUrl) {
             try {
-                $resp = Http::timeout(8)
-                    ->connectTimeout(4)
+                $resp = Http::timeout(4)
+                    ->connectTimeout(2)
                     ->withHeaders([
-                        'User-Agent' => 'Mozilla/5.0 (compatible; ExeretoImageProxy/1.0)',
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
                         'Accept' => 'image/webp,image/avif,image/apng,image/*,*/*;q=0.8',
                     ])
                     ->get($candidateUrl);

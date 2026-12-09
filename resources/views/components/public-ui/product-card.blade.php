@@ -11,6 +11,7 @@
 
     $name = $card['title'] ?? $card['name'] ?? '';
     $imgUrl = \App\Services\ImageProxyService::url($card['image_url'] ?? $card['image'] ?? '', 'card');
+    $isCachedImg = str_starts_with($imgUrl, '/img-cache/');
 
     $price = (float) ($card['price'] ?? $card['price_amount'] ?? 0);
     $hasPriceRange = (bool) ($card['has_price_range'] ?? false);
@@ -72,6 +73,8 @@
                  loading="{{ $isFirst ? 'eager' : 'lazy' }}"
                  @if($isFirst) fetchpriority="high" @endif
                  decoding="async"
+                 referrerpolicy="no-referrer"
+                 @if(!$isCachedImg) style="object-fit: contain; background-color: #ffffff; padding: 8px;" @endif
                  class="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500 ease-out">
         @endif
 
