@@ -14,6 +14,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->encryptCookies(except: ['exereto_currency', 'exereto_logged_in']);
+        $middleware->appendToGroup('web', \App\Http\Middleware\SyncAuthCookie::class);
         $middleware->trustProxies(at: '*');
 
         $middleware->web(prepend: [
