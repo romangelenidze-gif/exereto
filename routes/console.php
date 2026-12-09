@@ -49,3 +49,7 @@ Schedule::command('img-cache:warm --limit=400 --preset=card')
 Schedule::command('img-cache:warm-queue --limit=120 --max-per-host=24 --concurrency=8')
     ->everyMinute()
     ->withoutOverlapping(5);
+
+Schedule::command('site:warm --keep-existing')
+    ->hourlyAt(15)
+    ->withoutOverlapping(10);
