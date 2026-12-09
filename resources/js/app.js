@@ -174,6 +174,8 @@ Alpine.data('priceHistoryModal', priceHistoryModal);
 Alpine.data('alertChannelsCard', alertChannelsCard);
 
 window.Alpine = Alpine;
+import './alpine/favoriteButton';
+
 Alpine.start();
 
 if (Alpine.store('fav')) {
