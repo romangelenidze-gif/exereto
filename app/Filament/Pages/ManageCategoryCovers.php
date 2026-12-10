@@ -256,6 +256,7 @@ class ManageCategoryCovers extends Page
         $this->candidateSearch = '';
         $this->candidateLimit = 24;
         $this->manualUrl = '';
+        unset($this->selectedCategory);
     }
 
     public function updatedCandidateSearch(): void
@@ -272,7 +273,7 @@ class ManageCategoryCovers extends Page
 
     public function loadCandidates(): void
     {
-        $cat = $this->selectedCategory;
+        $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
         if (!$cat) {
             $this->candidates = [];
             return;
@@ -312,7 +313,7 @@ class ManageCategoryCovers extends Page
 
     public function pickCover(string $imageUrl): void
     {
-        $cat = $this->selectedCategory;
+        $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
         if (!$cat) {
             return;
         }
@@ -347,7 +348,7 @@ class ManageCategoryCovers extends Page
 
         $cat->update(['custom_image_url' => null]);
         if ($this->selectedCategoryId === $categoryId) {
-            $this->manualUrl = '';
+            $this->closePicker();
         }
 
         $this->flushCategoryCaches();

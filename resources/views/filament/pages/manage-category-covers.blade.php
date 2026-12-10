@@ -327,7 +327,7 @@
     </div>
 
     {{-- Модальное окно выбора фото из реальных товаров категории --}}
-    @if($this->selectedCategory)
+    @if($selectedCategoryId && $this->selectedCategory)
         <div class="ex-cov-modal-bg" wire:click.self="closePicker">
             <div class="ex-cov-modal">
                 <div class="ex-cov-modal-hd">
