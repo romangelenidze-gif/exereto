@@ -119,20 +119,92 @@ class ProductSearchController extends Controller
             $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         } elseif ($mode === 'trending') {
             $trendingIds = $showcase->getTrendingPoolIds();
-            $base = $trendingIds !== []
-                ? $tiles->trendingBaseQuery($trendingIds)
-                : $tiles->searchBaseQuery('');
 
-            $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'catalog_trending:' . md5(implode(',', array_slice($trendingIds, 0, 20)) . ':' . json_encode($filters));
+            if ($trendingIds === []) {
+                $filteredBase = $tiles->applyUserFilters($tiles->searchBaseQuery(''), $filters);
+                $cachePrefix = 'catalog_all:' . md5(json_encode($filters));
 
-            [$rawCards, $total] = $tiles->paginateGroupedCards(
-                $filteredBase,
-                $filters['sort'],
-                $page,
-                $perPage,
-                $cachePrefix
-            );
+                [$rawCards, $total] = $tiles->paginateGroupedCards(
+                    $filteredBase,
+                    $filters['sort'],
+                    $page,
+                    $perPage,
+                    $cachePrefix
+                );
+            } else {
+                $poolSig = md5(implode(',', array_slice($trendingIds, 0, 20)) . ':' . count($trendingIds) . ':' . json_encode($filters));
+                $trendingPrefix = 'catalog_trending_v2:' . $poolSig;
+                $regularPrefix = 'catalog_trending_rest_v2:' . $poolSig;
+
+                $makeTrendingBase = fn () => $tiles->applyUserFilters($tiles->trendingBaseQuery($trendingIds), $filters);
+                $makeRegularBase = fn () => $tiles->applyUserFilters($tiles->searchBaseQuery('')->whereNotIn('id', $trendingIds), $filters);
+
+                $offset = ($page - 1) * $perPage;
+                [$tCards, $trendingTotal] = $tiles->paginateGroupedCards(
+                    $makeTrendingBase(),
+                    $filters['sort'],
+                    $page,
+                    $perPage,
+                    $trendingPrefix
+                );
+
+                if ($offset < $trendingTotal) {
+                    [$rPage1, $regularTotal] = $tiles->paginateGroupedCards(
+                        $makeRegularBase(),
+                        $filters['sort'],
+                        1,
+                        $perPage,
+                        $regularPrefix
+                    );
+
+                    $rawCards = $tCards;
+                    if (count($rawCards) < $perPage && $rPage1 !== []) {
+                        $seen = [];
+                        foreach ($rawCards as $c) {
+                            $k = ($c['feed'] ?? '') . ':' . ($c['sku'] ?? ($c['id'] ?? ''));
+                            if ($k !== ':') {
+                                $seen[$k] = true;
+                            }
+                        }
+                        foreach ($rPage1 as $c) {
+                            if (count($rawCards) >= $perPage) {
+                                break;
+                            }
+                            $k = ($c['feed'] ?? '') . ':' . ($c['sku'] ?? ($c['id'] ?? ''));
+                            if ($k !== ':' && isset($seen[$k])) {
+                                continue;
+                            }
+                            $rawCards[] = $c;
+                        }
+                    }
+                    $total = $trendingTotal + $regularTotal;
+                } else {
+                    $regOffset = $offset - $trendingTotal;
+                    $firstRegPage = intdiv($regOffset, $perPage) + 1;
+                    $skipInFirst = $regOffset % $perPage;
+
+                    [$r1, $regularTotal] = $tiles->paginateGroupedCards(
+                        $makeRegularBase(),
+                        $filters['sort'],
+                        $firstRegPage,
+                        $perPage,
+                        $regularPrefix
+                    );
+
+                    $rawCards = array_slice($r1, $skipInFirst, $perPage);
+                    if (count($rawCards) < $perPage && ($firstRegPage * $perPage) < $regularTotal) {
+                        [$r2] = $tiles->paginateGroupedCards(
+                            $makeRegularBase(),
+                            $filters['sort'],
+                            $firstRegPage + 1,
+                            $perPage,
+                            $regularPrefix
+                        );
+                        $rawCards = array_merge($rawCards, array_slice($r2, 0, $perPage - count($rawCards)));
+                    }
+                    $total = $trendingTotal + $regularTotal;
+                }
+            }
 
             $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         } else {
@@ -179,7 +251,7 @@ class ProductSearchController extends Controller
         // Плитки категорий бренда с реальными фото товаров этого бренда и учётом выбранного пола
         $sourceTiles = $query !== ''
             ? $tiles->getForBrand($query, $filters['genders'])
-            : $allCategories->take(12);
+            : $allCategories;
 
         $subcategories = $sourceTiles->values()->map(fn ($cat, $idx) => [
             'index' => $idx,

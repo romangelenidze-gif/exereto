@@ -22,7 +22,7 @@ trait BuildsCatalogFacets
         $v = $targetVersion ?? $this->catalogVersion();
         $slug = (string) ($tile['slug'] ?? '');
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "category.facets.v7.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
+        $cacheKey = "category.facets.v8.{$v}.{$slug}." . md5(json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
             $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
@@ -45,10 +45,10 @@ trait BuildsCatalogFacets
         $q = trim($query);
         $v = $this->catalogVersion();
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v8.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
+        $cacheKey = "search.facets.v9.{$v}." . md5(mb_strtolower($q) . ':' . json_encode($normalizedFilters));
 
         return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
-            $profile = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+            $profile = ['show_size' => false, 'show_gender' => true, 'show_context_groups' => false, 'size_mode' => 'none', 'root_slug' => '', 'chain_slugs' => []];
 
             if ($q === '') {
                 return $this->computeMeiliFacets(
@@ -94,9 +94,9 @@ trait BuildsCatalogFacets
      */
     private function resolveCategoryFilterProfile(?array $tile): array
     {
-        $default = ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+        $default = ['show_size' => true, 'show_gender' => true, 'show_context_groups' => true, 'size_mode' => 'all'];
         if (!$tile) {
-            return $default;
+            return ['show_size' => false, 'show_gender' => true, 'show_context_groups' => false, 'size_mode' => 'none'];
         }
 
         $mode = (string) ($tile['mode'] ?? '');
@@ -104,10 +104,10 @@ trait BuildsCatalogFacets
 
         if ($mode === 'virtual') {
             if (($tile['virtual_type'] ?? '') === 'kids') {
-                return ['show_size' => true, 'show_gender' => false, 'size_mode' => 'all'];
+                return ['show_size' => true, 'show_gender' => false, 'show_context_groups' => false, 'size_mode' => 'all'];
             }
 
-            return $default;
+            return ['show_size' => false, 'show_gender' => true, 'show_context_groups' => false, 'size_mode' => 'none'];
         }
 
         if ($mode !== 'category') {
@@ -129,7 +129,7 @@ trait BuildsCatalogFacets
         $rootSlug = $chainSlugs[0] ?? $slug;
 
         if (in_array($rootSlug, ['tech', 'toys'], true)) {
-            return ['show_size' => false, 'show_gender' => false, 'size_mode' => 'none'];
+            return ['show_size' => false, 'show_gender' => false, 'show_context_groups' => true, 'size_mode' => 'none'];
         }
 
         if ($rootSlug === 'beauty') {
@@ -141,25 +141,25 @@ trait BuildsCatalogFacets
                 }
             }
 
-            return ['show_size' => false, 'show_gender' => $isPerfume, 'size_mode' => 'none'];
+            return ['show_size' => false, 'show_gender' => $isPerfume, 'show_context_groups' => true, 'size_mode' => 'none'];
         }
 
         if ($rootSlug === 'baby-mom') {
-            return ['show_size' => true, 'show_gender' => false, 'size_mode' => 'all'];
+            return ['show_size' => true, 'show_gender' => false, 'show_context_groups' => true, 'size_mode' => 'all'];
         }
 
         if ($rootSlug === 'shoes') {
-            return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'shoes'];
+            return ['show_size' => true, 'show_gender' => true, 'show_context_groups' => true, 'size_mode' => 'shoes'];
         }
 
         if ($rootSlug === 'clothing') {
-            return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'clothing'];
+            return ['show_size' => true, 'show_gender' => true, 'show_context_groups' => true, 'size_mode' => 'clothing'];
         }
 
         if ($rootSlug === 'accessories') {
             foreach ($chainSlugs as $s) {
                 if (str_contains($s, 'belt') || str_contains($s, 'hat') || str_contains($s, 'cap') || str_contains($s, 'glove')) {
-                    return ['show_size' => true, 'show_gender' => true, 'size_mode' => 'all'];
+                    return ['show_size' => true, 'show_gender' => true, 'show_context_groups' => true, 'size_mode' => 'all'];
                 }
                 if (
                     str_contains($s, 'bag')
@@ -173,7 +173,7 @@ trait BuildsCatalogFacets
                     || str_contains($s, 'clutch')
                     || str_contains($s, 'wallet')
                 ) {
-                    return ['show_size' => false, 'show_gender' => true, 'size_mode' => 'none'];
+                    return ['show_size' => false, 'show_gender' => true, 'show_context_groups' => true, 'size_mode' => 'none'];
                 }
             }
         }
@@ -259,9 +259,13 @@ trait BuildsCatalogFacets
             $hasPriceFilter = !empty($filters['min_price']) || !empty($filters['max_price']);
             $needGender = $profile['show_gender'] || !empty($filters['genders']);
             $needSize = $profile['show_size'] || !empty($filters['size']);
+            $needContextGroups = (bool) ($profile['show_context_groups'] ?? false) || !empty($filters['tags']);
 
             if (!$hasFacetFilters) {
-                $facetsToRequest = ['brand', 'feed', 'colour_main', 'spec_tags'];
+                $facetsToRequest = ['brand', 'feed', 'colour_main'];
+                if ($needContextGroups) {
+                    $facetsToRequest[] = 'spec_tags';
+                }
                 if (!$hasPriceFilter) {
                     $facetsToRequest[] = 'price';
                 }
@@ -293,12 +297,14 @@ trait BuildsCatalogFacets
                     $dist['feed'] ?? []
                 );
 
-                $formatted['context_groups'] = \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
-                    $dist['spec_tags'] ?? [],
-                    (array) ($filters['tags'] ?? []),
-                    (string) ($profile['root_slug'] ?? ''),
-                    (array) ($profile['chain_slugs'] ?? [])
-                );
+                $formatted['context_groups'] = $needContextGroups
+                    ? \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
+                        $dist['spec_tags'] ?? [],
+                        (array) ($filters['tags'] ?? []),
+                        (string) ($profile['root_slug'] ?? ''),
+                        (array) ($profile['chain_slugs'] ?? [])
+                    )
+                    : [];
                 $formatted['price_range'] = $this->computePriceHistogram(
                     $searchQuery,
                     $baseClauses,
@@ -317,13 +323,17 @@ trait BuildsCatalogFacets
             $sizeDist = $needSize ? $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'size', 'sizes_list') : [];
 
             $formatted = $this->formatFacetDistribution($brandDist, $genderDist, $colorDist, $sizeDist, $filters, $profile, $storeDist);
-            $specTagsDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'tags', 'spec_tags');
-            $formatted['context_groups'] = \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
-                $specTagsDist,
-                (array) ($filters['tags'] ?? []),
-                (string) ($profile['root_slug'] ?? ''),
-                (array) ($profile['chain_slugs'] ?? [])
-            );
+            if ($needContextGroups) {
+                $specTagsDist = $this->fetchSingleFacet($searchQuery, $baseClauses, $filters, 'tags', 'spec_tags');
+                $formatted['context_groups'] = \App\Services\Catalog\ContextualFilterTaxonomy::buildSidebarGroups(
+                    $specTagsDist,
+                    (array) ($filters['tags'] ?? []),
+                    (string) ($profile['root_slug'] ?? ''),
+                    (array) ($profile['chain_slugs'] ?? [])
+                );
+            } else {
+                $formatted['context_groups'] = [];
+            }
             $formatted['price_range'] = $this->computePriceHistogram($searchQuery, $baseClauses, $filters);
 
             return $formatted;

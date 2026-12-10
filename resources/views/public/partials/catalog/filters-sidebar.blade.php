@@ -105,7 +105,7 @@
                                             <button type="button"
                                                     @click="expandedTagGroups['{{ $gKey }}'] = !expandedTagGroups['{{ $gKey }}']"
                                                     class="app-text-xs font-medium text-[#0066cc] hover:underline cursor-pointer">
-                                                <span x-text="expandedTagGroups['{{ $gKey }}'] ? '{{ __('Свернуть') }}' : '+ {{ __('Показать все') }}'"></span>
+                                                <span x-text="expandedTagGroups['{{ $gKey }}'] ? '{{ __('Свернуть') }}' : '{{ __('Показать ещё') }}'"></span>
                                             </button>
                                         @endif
                                     </div>
