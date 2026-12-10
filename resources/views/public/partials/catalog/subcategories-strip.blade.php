@@ -85,6 +85,8 @@
                             @foreach($subcategories as $sub)
                                 @php
                                     $isSubActive = $activeSubIndex !== null && (int) $activeSubIndex === (int) $sub['index'];
+                                    $rawSubImg = (string) ($sub['image'] ?? '');
+                                    $chipImg = preg_match('#^https?://#i', $rawSubImg) ? \App\Services\ImageProxyService::url($rawSubImg, 'chip') : $rawSubImg;
                                 @endphp
                                 @if(!empty($sub['url']))
                                     <a href="{{ $sub['url'] }}"
@@ -93,8 +95,8 @@
                                        class="group focus-visible:outline-none">
                                         <div style="width: 100px; height: 114px; border-radius: 16px; background-color: #f0f0f2; overflow: hidden; display: flex; align-items: center; justify-content: center; pointer-events: none;"
                                              class="transition-all duration-200 group-hover:shadow-md">
-                                            @if(!empty($sub['image']))
-                                                <img src="{{ $sub['image'] }}"
+                                            @if($chipImg !== '')
+                                                <img src="{{ $chipImg }}"
                                                      alt="{{ $sub['label'] }}"
                                                      width="100"
                                                      height="114"
@@ -120,8 +122,8 @@
                                             class="group cursor-pointer focus-visible:outline-none">
                                         <div style="width: 100px; height: 114px; border-radius: 16px; background-color: #f0f0f2; overflow: hidden; display: flex; align-items: center; justify-content: center; pointer-events: none;{{ $isSubActive ? ' box-shadow: 0 0 0 2px #1d1d1f;' : '' }}"
                                              class="transition-all duration-200 group-hover:shadow-md">
-                                            @if(!empty($sub['image']))
-                                                <img src="{{ $sub['image'] }}"
+                                            @if($chipImg !== '')
+                                                <img src="{{ $chipImg }}"
                                                      alt="{{ $sub['label'] }}"
                                                      width="100"
                                                      height="114"

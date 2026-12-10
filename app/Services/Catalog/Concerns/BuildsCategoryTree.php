@@ -165,6 +165,7 @@ trait BuildsCategoryTree
                 $candidates = array_slice($candidates, 0, 14);
 
                 $tiles = [];
+                $usedBrandCovers = [];
                 foreach ($candidates as $entry) {
                     $node = $entry['node'];
                     $slug = (string) $node['slug'];
@@ -176,18 +177,12 @@ trait BuildsCategoryTree
                         'filter' => implode(' AND ', $catFilters),
                         'facets' => ['brand'],
                         'sort' => ['priority_score:desc'],
-                        'limit' => 4,
-                        'attributesToRetrieve' => ['id', 'image_url'],
+                        'limit' => 16,
+                        'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
                     ]);
 
                     $hits = is_object($sampleRes) ? $sampleRes->getHits() : ($sampleRes['hits'] ?? []);
-                    $sampleImage = null;
-                    foreach ($hits as $h) {
-                        if (!empty($h['image_url'])) {
-                            $sampleImage = (string) $h['image_url'];
-                            break;
-                        }
-                    }
+                    $sampleImage = $this->pickBestCoverHit($hits, $slug, $usedBrandCovers);
                     if ($sampleImage === null && is_file(public_path('images/categories/' . $imgFile))) {
                         $sampleImage = '/images/categories/' . $imgFile;
                     }
@@ -209,6 +204,7 @@ trait BuildsCategoryTree
                         'name_ru' => (string) $node['name_ru'],
                         'name_ka' => (string) $node['name_ka'],
                         'name_el' => (string) $node['name_el'],
+                    'custom_image_url' => $r->custom_image_url ?? null,
                         'img' => $imgFile,
                         'image' => $sampleImage,
                         'count' => (int) $entry['count'],
@@ -455,6 +451,7 @@ trait BuildsCategoryTree
                     ];
 
                     $result = [];
+                    $usedSubCovers = [];
                     foreach ($candidateNodes as $idx => $node) {
                         $nSlug = (string) $node['slug'];
                         $cnt = (int) ($slugCounts[$nSlug] ?? 0);
@@ -463,8 +460,12 @@ trait BuildsCategoryTree
                         }
 
                         $sampleImage = null;
+                        $customSubImg = trim((string) ($catMap['by_slug'][$nSlug]['custom_image_url'] ?? ''));
+                        if ($customSubImg !== '') {
+                            $sampleImage = $customSubImg;
+                        }
 
-                        if ($genders === ['men'] && isset($menMap[$nSlug]) && is_file(public_path('images/categories/' . $menMap[$nSlug]))) {
+                        if ($sampleImage === null && $genders === ['men'] && isset($menMap[$nSlug]) && is_file(public_path('images/categories/' . $menMap[$nSlug]))) {
                             $sampleImage = '/images/categories/' . $menMap[$nSlug];
                         }
 
@@ -484,16 +485,11 @@ trait BuildsCategoryTree
                             $imgRes = $this->meiliIndex()->search('', [
                                 'filter' => implode(' AND ', $imgClauses),
                                 'sort' => ['priority_score:desc'],
-                                'limit' => 4,
-                                'attributesToRetrieve' => ['id', 'image_url'],
+                                'limit' => 16,
+                                'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
                             ]);
                             $hits = is_object($imgRes) ? $imgRes->getHits() : ($imgRes['hits'] ?? []);
-                            foreach ($hits as $h) {
-                                if (!empty($h['image_url'])) {
-                                    $sampleImage = (string) $h['image_url'];
-                                    break;
-                                }
-                            }
+                            $sampleImage = $this->pickBestCoverHit($hits, $nSlug, $usedSubCovers);
                         }
 
                         $result[] = [
@@ -663,6 +659,7 @@ trait BuildsCategoryTree
         $slugCounts = [];
         $kidsCount = 0;
         $salesCount = 0;
+        $usedDeptCovers = [];
 
         if ($this->isMeiliReady()) {
             try {
@@ -710,7 +707,7 @@ trait BuildsCategoryTree
                 'name_el' => $node['name_el'],
                 'subtitle' => implode(', ', $topBrands),
                 'img' => $imgFile,
-                'image' => $this->resolveDepartmentImage($slug, $imgFile),
+                'image' => trim((string) ($node['custom_image_url'] ?? '')) !== '' ? trim((string) $node['custom_image_url']) : $this->resolveDepartmentImage($slug, $imgFile, null, $usedDeptCovers),
                 'count' => $count,
             ];
         }
@@ -725,7 +722,7 @@ trait BuildsCategoryTree
                 'name_el' => 'Παιδικά',
                 'subtitle' => implode(', ', $this->fetchTopBrandsForClause('gender = "kids"')),
                 'img' => $imgFile,
-                'image' => $this->resolveDepartmentImage('clothing', $imgFile, 'gender = "kids"'),
+                'image' => $this->resolveDepartmentImage('kids', $imgFile, 'gender = "kids"', $usedDeptCovers),
                 'count' => $kidsCount,
             ];
         }
@@ -740,7 +737,7 @@ trait BuildsCategoryTree
                 'name_el' => 'Προσφορές',
                 'subtitle' => '',
                 'img' => $imgFile,
-                'image' => is_file(public_path('images/categories/' . $imgFile)) ? '/images/categories/' . $imgFile : null,
+                'image' => $this->resolveSalesOffersImage($imgFile, $usedDeptCovers),
                 'count' => $salesCount,
             ];
         }
@@ -826,7 +823,7 @@ trait BuildsCategoryTree
                     'name_ka' => $root['name_ka'],
                     'name_el' => $root['name_el'],
                     'img' => $imgFile,
-                    'image' => $this->resolveDepartmentImage($rSlug, $imgFile, $genderClause),
+                    'image' => trim((string) ($root['custom_image_url'] ?? '')) !== '' ? trim((string) $root['custom_image_url']) : $this->resolveDepartmentImage($rSlug, $imgFile, $genderClause),
                     'count' => $rCount,
                     'children' => $children,
                 ];
@@ -842,7 +839,7 @@ trait BuildsCategoryTree
      * Возвращает локальную иконку из public/images/categories/, а если файла нет —
      * подтягивает реальное фото топового товара из Meilisearch (с учётом пола).
      */
-    private function resolveDepartmentImage(string $slug, string $imgFile, ?string $genderClause = null): ?string
+    private function resolveDepartmentImage(string $slug, string $imgFile, ?string $genderClause = null, array &$excludeUrls = []): ?string
     {
         if ($imgFile !== '' && is_file(public_path('images/categories/' . $imgFile))) {
             return '/images/categories/' . $imgFile;
@@ -850,10 +847,11 @@ trait BuildsCategoryTree
 
         if ($this->isMeiliReady()) {
             try {
+                $querySlug = $slug === 'kids' ? 'clothing' : $slug;
                 $clauses = [
                     'is_active = true',
                     'in_stock = true',
-                    'category_slugs = ' . $this->meiliQuote($slug),
+                    'category_slugs = ' . $this->meiliQuote($querySlug),
                 ];
                 if ($genderClause !== null) {
                     $clauses[] = $genderClause;
@@ -862,21 +860,138 @@ trait BuildsCategoryTree
                 $res = $this->meiliIndex()->search('', [
                     'filter' => implode(' AND ', $clauses),
                     'sort' => ['priority_score:desc'],
-                    'limit' => 5,
-                    'attributesToRetrieve' => ['id', 'image_url'],
+                    'limit' => 16,
+                    'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
                 ]);
 
                 $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
-                foreach ($hits as $h) {
-                    if (!empty($h['image_url'])) {
-                        return (string) $h['image_url'];
-                    }
-                }
+                return $this->pickBestCoverHit($hits, $slug, $excludeUrls);
             } catch (\Throwable) {
             }
         }
 
         return null;
+    }
+
+    private function resolveSalesOffersImage(string $imgFile, array &$excludeUrls = []): ?string
+    {
+        $candidates = array_values(array_unique(array_filter([
+            $imgFile !== '' ? 'images/categories/' . $imgFile : null,
+            $imgFile !== '' ? 'images/categories/home/' . $imgFile : null,
+            'images/categories/sales-offers.webp',
+            'images/categories/home/sales-offers.webp',
+            'images/sales-offers.webp',
+        ])));
+
+        foreach ($candidates as $rel) {
+            if (is_file(public_path($rel))) {
+                return '/' . $rel;
+            }
+        }
+
+        if ($this->isMeiliReady()) {
+            try {
+                $res = $this->meiliIndex()->search('', [
+                    'filter' => 'is_active = true AND in_stock = true AND discount_percent >= 30',
+                    'sort' => ['priority_score:desc'],
+                    'limit' => 16,
+                    'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
+                ]);
+                $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+                return $this->pickBestCoverHit($hits, 'sales-offers', $excludeUrls);
+            } catch (\Throwable) {
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Выбирает наиболее эстетичное и релевантное фото для чипса категории с защитой от дублей,
+     * фанатских джерси, масок, пустых косметичек и ракурсов со спины.
+     *
+     * @param  array<int, array<string, mixed>>  $hits
+     * @param  array<string, bool>  $excludeUrls
+     */
+    private function pickBestCoverHit(array $hits, string $slug, array &$excludeUrls = []): ?string
+    {
+        $slugLow = mb_strtolower($slug);
+        $isBabyCat = str_contains($slugLow, 'baby') || str_contains($slugLow, 'infant') || str_contains($slugLow, 'newborn');
+        $isBeautyRoot = $slugLow === 'beauty';
+        $isToysCat = str_contains($slugLow, 'toy') || str_contains($slugLow, 'figure') || str_contains($slugLow, 'doll');
+        $isSportsCat = str_contains($slugLow, 'sport') || str_contains($slugLow, 'football');
+
+        $bestUrl = null;
+        $bestScore = PHP_INT_MIN;
+        $fallbackUrl = null;
+
+        foreach ($hits as $idx => $h) {
+            $url = trim((string) ($h['image_url'] ?? ''));
+            if ($url === '') {
+                continue;
+            }
+            if ($fallbackUrl === null) {
+                $fallbackUrl = $url;
+            }
+            if (isset($excludeUrls[$url])) {
+                continue;
+            }
+
+            $name = mb_strtolower((string) ($h['name'] ?? ''));
+            $feed = mb_strtolower((string) ($h['feed'] ?? ''));
+            $urlLow = mb_strtolower($url);
+
+            $score = 100 - ($idx * 3);
+
+            // 1. Штраф за фанатские футбольные джерси / сборные (если это не узкий футбольный раздел)
+            if (!$isSportsCat && preg_match('/\b(jersey|federation|national\s+team|algeria|argentina|spain|germany|fc\s|home\s+shirt|away\s+shirt)\b|φαν[έε]λα\s+ομ[άα]δ/u', $name) === 1) {
+                $score -= 60;
+            }
+
+            // 2. Штраф за младенческие боди/ползунки вне baby-категорий
+            if (!$isBabyCat && preg_match('/\b(newborn|infant|bodysuit|romper|onesie|0-3m|3-6m|6-9m|baby\s+set)\b|βρεφικ|φορμ[άα]κ/u', $name) === 1) {
+                $score -= 55;
+            }
+
+            // 3. В корневой "Красоте" приоритет парфюму/флаконам, штраф за чёрные косметички/сумочки
+            if ($isBeautyRoot) {
+                if (preg_match('/\b(necessaire|pouch|cosmetic\s*bag|toiletry|case|bag|organizer|brush\s*set)\b|νεσεσ[έε]ρ|τσαντ/u', $name) === 1) {
+                    $score -= 65;
+                }
+                if (preg_match('/\b(eau\s+de\s+parfum|eau\s+de\s+toilette|parfum|perfume)\b|άρωμα|αρωμ/u', $name) === 1) {
+                    $score += 30;
+                } elseif (in_array($feed, ['sephora', 'notino', 'galeriedebeaute'], true)) {
+                    $score += 10;
+                }
+            }
+
+            // 4. В игрушках/фигурках избегаем мрачных масок и шлемов
+            if ($isToysCat && preg_match('/\b(mask|helmet|doom|skull|horror)\b|μ[άα]σκα/u', $name) === 1) {
+                $score -= 55;
+            }
+
+            // 5. В общем разделе "Одежда" отдаём предпочтение взрослым студийным вещам (не детским)
+            if ($slugLow === 'clothing' && mb_strtolower((string) ($h['gender'] ?? '')) === 'kids') {
+                $score -= 40;
+            }
+
+            // 6. Лёгкий штраф за потенциальные ракурсы со спины в URL
+            if (preg_match('/(?:_|-)back(?:\.|_|-|$)/i', $urlLow) === 1) {
+                $score -= 35;
+            }
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestUrl = $url;
+            }
+        }
+
+        $chosen = $bestUrl ?? $fallbackUrl;
+        if ($chosen !== null) {
+            $excludeUrls[$chosen] = true;
+        }
+
+        return $chosen;
     }
 
     /**
@@ -891,7 +1006,7 @@ trait BuildsCategoryTree
                 ->where('is_active', 1)
                 ->orderBy('sort_order')
                 ->orderBy('id')
-                ->get(['id', 'parent_id', 'slug', 'name_en', 'name_ru', 'name_ka', 'name_el', 'sort_order']);
+                ->get(['id', 'parent_id', 'slug', 'name_en', 'name_ru', 'name_ka', 'name_el', 'custom_image_url', 'sort_order']);
 
             $byId = [];
             $bySlug = [];

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Redis;
 class ImageProxyService
 {
     public const PRESETS = [
+        'chip' => ['max' => 240, 'quality' => 82],
         'card' => ['max' => 480, 'quality' => 84],
         'pdp' => ['max' => 900, 'quality' => 86],
     ];
@@ -388,10 +389,10 @@ class ImageProxyService
         $cfg = self::PRESETS[$preset] ?? self::PRESETS['card'];
         $bgHex = null;
 
-        if ($preset === 'card') {
+        if (in_array($preset, ['card', 'chip'], true)) {
             $canvas = $this->buildSmartCardCanvas($src, (int) $cfg['max']);
             imagedestroy($src);
-            if ($canvas !== false) {
+            if ($preset === 'card' && $canvas !== false) {
                 $bgHex = $this->extractCardBackdropHex($canvas);
             }
         } else {

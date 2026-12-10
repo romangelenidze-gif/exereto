@@ -17,6 +17,7 @@ class Category extends Model
         'name_ru',
         'name_ka',
         'name_el',
+        'custom_image_url',
         'sort_order',
         'is_active',
     ];
