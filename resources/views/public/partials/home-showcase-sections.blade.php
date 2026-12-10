@@ -5,6 +5,10 @@
             $isStripDesktop = $layout === 'strip';
             $isMobileStrip = in_array($layout, ['strip', 'grid_mobile_strip'], true);
             $isTop = (bool) ($isTopSlice ?? false);
+            $ctaText = (string) ($block['cta'] ?? '');
+            if (($block['key'] ?? '') === 'trending') {
+                $ctaText = trim((string) preg_replace('/\s*\([^)]*\)/u', '', $ctaText));
+            }
         @endphp
 
         <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3.5 lg:space-y-5">
@@ -18,7 +22,7 @@
                 <a href="{{ $block['url'] }}"
                    @click="loading = true"
                    class="home-section-link shrink-0">
-                    <span>{{ $block['cta'] }}</span>
+                    <span>{{ $ctaText }}</span>
                     <span aria-hidden="true">&rarr;</span>
                 </a>
             </div>
@@ -70,7 +74,7 @@
 
             <div class="lg:hidden pt-1">
                 <a href="{{ $block['url'] }}" @click="loading = true" class="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-white border border-black/[0.1] text-[14px] font-semibold text-[#1d1d1f] active:bg-[#f0f7ff]">
-                    <span>{{ $block['cta'] }}</span>
+                    <span>{{ $ctaText }}</span>
                     <span aria-hidden="true">&rarr;</span>
                 </a>
             </div>
