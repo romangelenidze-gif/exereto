@@ -33,7 +33,7 @@ trait BuildsCategoryTree
             'label' => $this->pickLocalizedLabel($tile, $locale),
             'subtitle' => $tile['subtitle'] ?? '',
             'img' => $tile['img'],
-            'image' => $tile['image'] ?? (!empty($tile['img']) && is_file(public_path('images/categories/' . $tile['img'])) ? '/images/categories/' . $tile['img'] : null),
+            'image' => $this->resolveCustomCover((string) ($tile['slug'] ?? '')) ?? ($tile['image'] ?? (!empty($tile['img']) && is_file(public_path('images/categories/' . $tile['img'])) ? '/images/categories/' . $tile['img'] : null)),
             'count' => $tile['count'],
             'url' => route('feed-category.show', ['slug' => $tile['slug']]),
         ]);
@@ -76,7 +76,7 @@ trait BuildsCategoryTree
                     'label' => $this->pickLocalizedLabel($dept, $locale),
                     'count' => (int) $dept['count'],
                     'img' => $dept['img'],
-                    'image' => $dept['image'] ?? (!empty($dept['img']) ? '/images/categories/' . $dept['img'] : null),
+                    'image' => $this->resolveCustomCover((string) ($dept['slug'] ?? '')) ?? ($dept['image'] ?? (!empty($dept['img']) ? '/images/categories/' . $dept['img'] : null)),
                     'url' => route('feed-category.show', array_merge(['slug' => $dept['slug']], $genderQuery)),
                     'children' => $children,
                 ];
@@ -524,7 +524,7 @@ trait BuildsCategoryTree
                 'slug' => $item['slug'],
                 'label' => $this->pickLocalizedLabel($item, $locale),
                 'count' => (int) $item['count'],
-                'image' => $item['image'],
+                'image' => $this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image'],
                 'url' => route('feed-category.show', array_merge(['slug' => $item['slug']], $queryParams)),
             ], $raw);
         }
@@ -999,6 +999,17 @@ trait BuildsCategoryTree
      *
      * @return array{by_id:array<int,array<string,mixed>>, by_slug:array<string,array<string,mixed>>, roots:int[], children:array<int,int[]>, descendants:array<int,int[]>}
      */
+    private function resolveCustomCover(string $slug): ?string
+    {
+        if ($slug === '') {
+            return null;
+        }
+        $catMap = $this->loadCategoriesMap();
+        $custom = trim((string) ($catMap['by_slug'][$slug]['custom_image_url'] ?? ''));
+
+        return $custom !== '' ? $custom : null;
+    }
+
     private function loadCategoriesMap(): array
     {
         return Cache::remember('catalog.categories_map.v1', now()->addHours(self::CACHE_HOURS), function () {

@@ -10,7 +10,7 @@ use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Redis;
+use Meilisearch\Client;
 use UnitEnum;
 
 class ManageCategoryCovers extends Page
@@ -24,7 +24,7 @@ class ManageCategoryCovers extends Page
     protected string $view = 'filament.pages.manage-category-covers';
 
     public string $filterMode = 'all'; // all | auto | custom | missing
-    public string $activeRootSlug = ''; // '' = все L1
+    public string $activeRootSlug = ''; // по умолчанию первый L1, '' = все L1
     public string $search = '';
     public bool $showEmpty = false;
 
@@ -40,6 +40,19 @@ class ManageCategoryCovers extends Page
 
     /** @var array<int, array<string, mixed>> */
     public array $candidates = [];
+
+    public function mount(): void
+    {
+        if ($this->activeRootSlug === '') {
+            $first = Category::query()
+                ->where('is_active', true)
+                ->whereNull('parent_id')
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->value('slug');
+            $this->activeRootSlug = (string) ($first ?? '');
+        }
+    }
 
     /**
      * Строит живую иерархию L1 -> L2 (-> L3 при раскрытии) с реальными картинками сайта.
@@ -62,7 +75,6 @@ class ManageCategoryCovers extends Page
             $byParent[$pid][] = $cat;
         }
 
-        // Живые обложки и счётчики L1 с витрины
         $liveL1 = [];
         try {
             foreach ($tiles->get() as $t) {
@@ -78,12 +90,15 @@ class ManageCategoryCovers extends Page
         }
 
         $q = mb_strtolower(trim($this->search));
+        // При поиске ищем сразу по всем разделам
+        $effectiveRoot = $q !== '' ? '' : $this->activeRootSlug;
+
         $roots = $byParent[0] ?? [];
         $sections = [];
 
         foreach ($roots as $root) {
             $rSlug = (string) $root->slug;
-            if ($this->activeRootSlug !== '' && $this->activeRootSlug !== $rSlug) {
+            if ($effectiveRoot !== '' && $effectiveRoot !== $rSlug) {
                 continue;
             }
 
@@ -91,7 +106,6 @@ class ManageCategoryCovers extends Page
             $rCustom = trim((string) ($root->custom_image_url ?? ''));
             $rRawImg = $rCustom !== '' ? $rCustom : trim((string) ($rInfo['image'] ?? ''));
 
-            // Живые подкатегории L2 с витрины
             $liveL2 = $this->fetchLiveSubImages($tiles, $rSlug);
 
             $l2Items = [];
@@ -186,8 +200,6 @@ class ManageCategoryCovers extends Page
     }
 
     /**
-     * Список L1 для быстрой навигации в шапке.
-     *
      * @return array<int, array{slug: string, name: string}>
      */
     public function getRootNavProperty(): array
@@ -260,13 +272,21 @@ class ManageCategoryCovers extends Page
 
     public function loadCandidates(): void
     {
-        if (!$this->selectedCategoryId) {
+        $cat = $this->selectedCategory;
+        if (!$cat) {
             $this->candidates = [];
             return;
         }
 
-        $descendantIds = $this->collectDescendantCategoryIds($this->selectedCategoryId);
+        // 1. Быстрый путь через Meilisearch (5-15 мс, 0 нагрузки на MariaDB)
+        $meiliHits = $this->searchCandidatesViaMeilisearch((string) $cat->slug, trim($this->candidateSearch), $this->candidateLimit * 2);
+        if ($meiliHits !== null) {
+            $this->candidates = $this->formatCandidates($meiliHits, $this->candidateLimit);
+            return;
+        }
 
+        // 2. Резервный путь в БД (БЕЗ ORDER BY priority_score по 922k строк)
+        $descendantIds = $this->collectDescendantCategoryIds((int) $cat->id);
         $query = FeedProduct::visible()
             ->where('in_stock', true)
             ->whereIn('category_id', $descendantIds)
@@ -282,32 +302,12 @@ class ManageCategoryCovers extends Page
         }
 
         $rows = $query
-            ->orderByDesc('priority_score')
-            ->limit($this->candidateLimit * 3)
-            ->get(['id', 'brand', 'name', 'feed', 'image_url']);
+            ->limit($this->candidateLimit * 2)
+            ->get(['id', 'brand', 'name', 'feed', 'image_url'])
+            ->map(fn ($r) => $r->toArray())
+            ->all();
 
-        $seen = [];
-        $list = [];
-        foreach ($rows as $row) {
-            $url = trim((string) $row->image_url);
-            if ($url === '' || isset($seen[$url])) {
-                continue;
-            }
-            $seen[$url] = true;
-            $list[] = [
-                'id' => (int) $row->id,
-                'brand' => (string) ($row->brand ?? ''),
-                'name' => (string) $row->name,
-                'feed' => (string) $row->feed,
-                'url' => $url,
-                'preview' => $this->toChipPreview($url),
-            ];
-            if (count($list) >= $this->candidateLimit) {
-                break;
-            }
-        }
-
-        $this->candidates = $list;
+        $this->candidates = $this->formatCandidates($rows, $this->candidateLimit);
     }
 
     public function pickCover(string $imageUrl): void
@@ -319,14 +319,16 @@ class ManageCategoryCovers extends Page
 
         $clean = trim($imageUrl);
         $cat->update(['custom_image_url' => $clean !== '' ? $clean : null]);
-        $this->manualUrl = $clean;
-        $this->selectedLivePreview = $this->toChipPreview($clean);
 
-        $this->flushCategoryCaches($cat);
+        if ($clean !== '' && preg_match('#^https?://#i', $clean)) {
+            ImageProxyService::url($clean, 'chip');
+        }
+
+        $this->flushCategoryCaches();
+        $this->closePicker();
 
         Notification::make()
             ->title('Обложка сохранена: ' . ($cat->name_ru ?: $cat->name_en))
-            ->body('Кэш плиток обновлён. На публичных страницах обновление появится в течение 1–2 минут (TTL Nginx Microcache).')
             ->success()
             ->send();
     }
@@ -348,12 +350,73 @@ class ManageCategoryCovers extends Page
             $this->manualUrl = '';
         }
 
-        $this->flushCategoryCaches($cat);
+        $this->flushCategoryCaches();
 
         Notification::make()
             ->title('Сброшено в автоподбор: ' . ($cat->name_ru ?: $cat->name_en))
             ->success()
             ->send();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function searchCandidatesViaMeilisearch(string $slug, string $q, int $limit): ?array
+    {
+        $host = trim((string) config('scout.meilisearch.host', ''));
+        if ($host === '' || !class_exists(Client::class)) {
+            return null;
+        }
+
+        try {
+            $key = trim((string) config('scout.meilisearch.key', ''));
+            $client = new Client($host, $key !== '' ? $key : null);
+            $index = $client->index((new FeedProduct())->searchableAs());
+            $slugQuoted = '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $slug) . '"';
+
+            $res = $index->search($q, [
+                'filter' => "is_active = true AND in_stock = true AND category_slugs = {$slugQuoted}",
+                'sort' => ['priority_score:desc'],
+                'limit' => $limit,
+                'attributesToRetrieve' => ['id', 'brand', 'name', 'feed', 'image_url'],
+            ]);
+
+            $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+
+            return is_array($hits) ? $hits : [];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function formatCandidates(array $rows, int $limit): array
+    {
+        $seen = [];
+        $list = [];
+        foreach ($rows as $row) {
+            $url = trim((string) ($row['image_url'] ?? ''));
+            if ($url === '' || isset($seen[$url])) {
+                continue;
+            }
+            $seen[$url] = true;
+            $list[] = [
+                'id' => (int) ($row['id'] ?? 0),
+                'brand' => (string) ($row['brand'] ?? ''),
+                'name' => (string) ($row['name'] ?? ''),
+                'feed' => (string) ($row['feed'] ?? ''),
+                'url' => $url,
+                'preview' => $this->toChipPreview($url),
+            ];
+            if (count($list) >= $limit) {
+                break;
+            }
+        }
+
+        return $list;
     }
 
     /**
@@ -442,59 +505,9 @@ class ManageCategoryCovers extends Page
         return $ids;
     }
 
-    private function flushCategoryCaches(?Category $cat = null): void
+    private function flushCategoryCaches(): void
     {
         Category::flushTreeCache();
         Cache::forget('catalog.categories_map.v1');
-
-        try {
-            $tiles = app(FeedCategoryTiles::class);
-            $v = $tiles->catalogVersion();
-
-            Cache::forget("home.category_tiles.v{$v}.all");
-            Cache::forget("catalog.tree_by_gender.v{$v}");
-
-            $slugsToPurge = [];
-            if ($cat) {
-                $slugsToPurge[] = (string) $cat->slug;
-                $parent = $cat->parent_id ? Category::find($cat->parent_id) : null;
-                if ($parent) {
-                    $slugsToPurge[] = (string) $parent->slug;
-                    if ($parent->parent_id) {
-                        $grand = Category::find($parent->parent_id);
-                        if ($grand) {
-                            $slugsToPurge[] = (string) $grand->slug;
-                        }
-                    }
-                }
-            }
-
-            // Точечно чистим только ключи category.tree_subs.v{v}.{slug}.* в Redis, не трогая фасеты и кэш страниц
-            if ($slugsToPurge !== [] && config('cache.default') === 'redis') {
-                $redis = Redis::connection((string) config('cache.stores.redis.connection', 'cache'));
-                $connPrefix = (string) config('database.redis.options.prefix', '');
-
-                foreach (array_unique($slugsToPurge) as $s) {
-                    $pattern = "*category.tree_subs.v{$v}.{$s}*";
-                    $cursor = '0';
-                    $guard = 0;
-                    do {
-                        $res = $redis->scan($cursor, ['MATCH' => $pattern, 'COUNT' => 100]);
-                        if ($res === false || !is_array($res)) {
-                            break;
-                        }
-                        [$cursor, $keys] = $res;
-                        foreach ($keys as $fullKey) {
-                            $keyToDel = ($connPrefix !== '' && str_starts_with($fullKey, $connPrefix))
-                                ? substr($fullKey, strlen($connPrefix))
-                                : $fullKey;
-                            $redis->del($keyToDel);
-                        }
-                        $guard++;
-                    } while ((string) $cursor !== '0' && $guard < 20);
-                }
-            }
-        } catch (\Throwable) {
-        }
     }
 }
