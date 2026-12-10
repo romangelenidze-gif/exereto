@@ -10,6 +10,7 @@ use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Redis;
 use UnitEnum;
 
 class ManageCategoryCovers extends Page
@@ -22,58 +23,186 @@ class ManageCategoryCovers extends Page
 
     protected string $view = 'filament.pages.manage-category-covers';
 
-    public string $scope = 'l1';
+    public string $filterMode = 'all'; // all | auto | custom | missing
+    public string $activeRootSlug = ''; // '' = все L1
     public string $search = '';
+    public bool $showEmpty = false;
+
+    /** @var array<int, bool> */
+    public array $expandedL2 = [];
+
     public ?int $selectedCategoryId = null;
+    public string $selectedBreadcrumb = '';
+    public string $selectedLivePreview = '';
     public string $candidateSearch = '';
+    public int $candidateLimit = 24;
     public string $manualUrl = '';
 
     /** @var array<int, array<string, mixed>> */
     public array $candidates = [];
 
-    public function getCategoriesProperty(): array
+    /**
+     * Строит живую иерархию L1 -> L2 (-> L3 при раскрытии) с реальными картинками сайта.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getHierarchyProperty(): array
     {
-        $query = Category::query()
+        $tiles = app(FeedCategoryTiles::class);
+
+        $allCats = Category::query()
             ->where('is_active', true)
-            ->orderBy('parent_id')
             ->orderBy('sort_order')
-            ->orderBy('id');
+            ->orderBy('id')
+            ->get(['id', 'parent_id', 'slug', 'name_ru', 'name_en', 'custom_image_url', 'sort_order']);
 
-        if ($this->scope === 'l1') {
-            $query->whereNull('parent_id');
-        } elseif ($this->scope === 'sub') {
-            $query->whereNotNull('parent_id');
-        } elseif ($this->scope === 'custom') {
-            $query->whereNotNull('custom_image_url')->where('custom_image_url', '!=', '');
+        $byParent = [];
+        foreach ($allCats as $cat) {
+            $pid = (int) ($cat->parent_id ?? 0);
+            $byParent[$pid][] = $cat;
         }
 
-        $q = trim($this->search);
-        if ($q !== '') {
-            $query->where(function ($sub) use ($q) {
-                $sub->where('name_ru', 'like', "%{$q}%")
-                    ->orWhere('name_en', 'like', "%{$q}%")
-                    ->orWhere('slug', 'like', "%{$q}%");
-            });
+        // Живые обложки и счётчики L1 с витрины
+        $liveL1 = [];
+        try {
+            foreach ($tiles->get() as $t) {
+                $s = (string) ($t['slug'] ?? '');
+                if ($s !== '') {
+                    $liveL1[$s] = [
+                        'image' => (string) ($t['image'] ?? ''),
+                        'count' => (int) ($t['count'] ?? 0),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
         }
 
-        $parentNames = Category::query()->whereNull('parent_id')->pluck('name_ru', 'id')->all();
+        $q = mb_strtolower(trim($this->search));
+        $roots = $byParent[0] ?? [];
+        $sections = [];
 
-        return $query->limit(120)->get()->map(function (Category $cat) use ($parentNames): array {
-            $rawImg = trim((string) ($cat->custom_image_url ?? ''));
-            $preview = $rawImg !== '' && preg_match('#^https?://#i', $rawImg)
-                ? ImageProxyService::url($rawImg, 'chip')
-                : $rawImg;
+        foreach ($roots as $root) {
+            $rSlug = (string) $root->slug;
+            if ($this->activeRootSlug !== '' && $this->activeRootSlug !== $rSlug) {
+                continue;
+            }
 
-            return [
-                'id' => (int) $cat->id,
-                'slug' => (string) $cat->slug,
-                'name_ru' => (string) ($cat->name_ru ?: $cat->name_en),
-                'name_en' => (string) $cat->name_en,
-                'parent_label' => $cat->parent_id ? ($parentNames[$cat->parent_id] ?? null) : null,
-                'custom_image_url' => $rawImg,
-                'preview_url' => $preview,
+            $rInfo = $liveL1[$rSlug] ?? ['image' => '', 'count' => 0];
+            $rCustom = trim((string) ($root->custom_image_url ?? ''));
+            $rRawImg = $rCustom !== '' ? $rCustom : trim((string) ($rInfo['image'] ?? ''));
+
+            // Живые подкатегории L2 с витрины
+            $liveL2 = $this->fetchLiveSubImages($tiles, $rSlug);
+
+            $l2Items = [];
+            foreach ($byParent[(int) $root->id] ?? [] as $l2) {
+                $l2Slug = (string) $l2->slug;
+                $l2Info = $liveL2[$l2Slug] ?? ['image' => '', 'count' => 0];
+                $l2Custom = trim((string) ($l2->custom_image_url ?? ''));
+                $l2RawImg = $l2Custom !== '' ? $l2Custom : trim((string) ($l2Info['image'] ?? ''));
+                $l2Count = (int) ($l2Info['count'] ?? 0);
+
+                $l3Models = $byParent[(int) $l2->id] ?? [];
+                $l3CountTotal = count($l3Models);
+                $isExpanded = !empty($this->expandedL2[(int) $l2->id]);
+
+                $l3Items = [];
+                if ($isExpanded && $l3Models !== []) {
+                    $liveL3 = $this->fetchLiveSubImages($tiles, $l2Slug);
+                    foreach ($l3Models as $l3) {
+                        $l3Slug = (string) $l3->slug;
+                        $l3Info = $liveL3[$l3Slug] ?? ['image' => '', 'count' => 0];
+                        $l3Custom = trim((string) ($l3->custom_image_url ?? ''));
+                        $l3RawImg = $l3Custom !== '' ? $l3Custom : trim((string) ($l3Info['image'] ?? ''));
+                        $l3Cnt = (int) ($l3Info['count'] ?? 0);
+
+                        if (!$this->showEmpty && $l3Cnt === 0 && $l3Custom === '' && $liveL3 !== []) {
+                            continue;
+                        }
+                        if (!$this->matchesFilterMode($l3Custom, $l3RawImg)) {
+                            continue;
+                        }
+                        if ($q !== '' && !$this->matchesSearch($l3, $q)) {
+                            continue;
+                        }
+
+                        $l3Items[] = [
+                            'id' => (int) $l3->id,
+                            'slug' => $l3Slug,
+                            'name' => (string) ($l3->name_ru ?: $l3->name_en),
+                            'count' => $l3Cnt,
+                            'is_custom' => $l3Custom !== '',
+                            'preview' => $this->toChipPreview($l3RawImg),
+                            'breadcrumb' => ($root->name_ru ?: $root->name_en) . ' → ' . ($l2->name_ru ?: $l2->name_en) . ' → ' . ($l3->name_ru ?: $l3->name_en),
+                        ];
+                    }
+                }
+
+                if (!$this->showEmpty && $l2Count === 0 && $l2Custom === '' && $liveL2 !== [] && $l3Items === []) {
+                    continue;
+                }
+
+                $selfMatchFilter = $this->matchesFilterMode($l2Custom, $l2RawImg);
+                $selfMatchSearch = $q === '' || $this->matchesSearch($l2, $q) || $this->matchesSearch($root, $q);
+
+                if (!$selfMatchFilter && $l3Items === []) {
+                    continue;
+                }
+                if (!$selfMatchSearch && $l3Items === []) {
+                    continue;
+                }
+
+                $l2Items[] = [
+                    'id' => (int) $l2->id,
+                    'slug' => $l2Slug,
+                    'name' => (string) ($l2->name_ru ?: $l2->name_en),
+                    'count' => $l2Count,
+                    'is_custom' => $l2Custom !== '',
+                    'preview' => $this->toChipPreview($l2RawImg),
+                    'l3_total' => $l3CountTotal,
+                    'expanded' => $isExpanded,
+                    'l3_items' => $l3Items,
+                    'breadcrumb' => ($root->name_ru ?: $root->name_en) . ' → ' . ($l2->name_ru ?: $l2->name_en),
+                ];
+            }
+
+            $rootMatches = $this->matchesFilterMode($rCustom, $rRawImg) && ($q === '' || $this->matchesSearch($root, $q));
+            if (!$rootMatches && $l2Items === []) {
+                continue;
+            }
+
+            $sections[] = [
+                'id' => (int) $root->id,
+                'slug' => $rSlug,
+                'name' => (string) ($root->name_ru ?: $root->name_en),
+                'count' => (int) ($rInfo['count'] ?? 0),
+                'is_custom' => $rCustom !== '',
+                'preview' => $this->toChipPreview($rRawImg),
+                'children' => $l2Items,
             ];
-        })->all();
+        }
+
+        return $sections;
+    }
+
+    /**
+     * Список L1 для быстрой навигации в шапке.
+     *
+     * @return array<int, array{slug: string, name: string}>
+     */
+    public function getRootNavProperty(): array
+    {
+        return Category::query()
+            ->where('is_active', true)
+            ->whereNull('parent_id')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['slug', 'name_ru', 'name_en'])
+            ->map(fn (Category $c): array => [
+                'slug' => (string) $c->slug,
+                'name' => (string) ($c->name_ru ?: $c->name_en),
+            ])
+            ->all();
     }
 
     public function getSelectedCategoryProperty(): ?Category
@@ -81,7 +210,16 @@ class ManageCategoryCovers extends Page
         return $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
     }
 
-    public function openPicker(int $categoryId): void
+    public function toggleL2(int $l2Id): void
+    {
+        if (!empty($this->expandedL2[$l2Id])) {
+            unset($this->expandedL2[$l2Id]);
+        } else {
+            $this->expandedL2[$l2Id] = true;
+        }
+    }
+
+    public function openPicker(int $categoryId, string $breadcrumb = '', string $currentPreview = ''): void
     {
         $cat = Category::find($categoryId);
         if (!$cat) {
@@ -89,7 +227,10 @@ class ManageCategoryCovers extends Page
         }
 
         $this->selectedCategoryId = $categoryId;
+        $this->selectedBreadcrumb = $breadcrumb !== '' ? $breadcrumb : (string) ($cat->name_ru ?: $cat->name_en);
+        $this->selectedLivePreview = $currentPreview;
         $this->candidateSearch = '';
+        $this->candidateLimit = 24;
         $this->manualUrl = (string) ($cat->custom_image_url ?? '');
         $this->loadCandidates();
     }
@@ -97,13 +238,23 @@ class ManageCategoryCovers extends Page
     public function closePicker(): void
     {
         $this->selectedCategoryId = null;
+        $this->selectedBreadcrumb = '';
+        $this->selectedLivePreview = '';
         $this->candidates = [];
         $this->candidateSearch = '';
+        $this->candidateLimit = 24;
         $this->manualUrl = '';
     }
 
     public function updatedCandidateSearch(): void
     {
+        $this->candidateLimit = 24;
+        $this->loadCandidates();
+    }
+
+    public function loadMoreCandidates(): void
+    {
+        $this->candidateLimit = min(96, $this->candidateLimit + 24);
         $this->loadCandidates();
     }
 
@@ -132,7 +283,7 @@ class ManageCategoryCovers extends Page
 
         $rows = $query
             ->orderByDesc('priority_score')
-            ->limit(60)
+            ->limit($this->candidateLimit * 3)
             ->get(['id', 'brand', 'name', 'feed', 'image_url']);
 
         $seen = [];
@@ -149,9 +300,9 @@ class ManageCategoryCovers extends Page
                 'name' => (string) $row->name,
                 'feed' => (string) $row->feed,
                 'url' => $url,
-                'preview' => ImageProxyService::url($url, 'chip'),
+                'preview' => $this->toChipPreview($url),
             ];
-            if (count($list) >= 24) {
+            if (count($list) >= $this->candidateLimit) {
                 break;
             }
         }
@@ -169,16 +320,13 @@ class ManageCategoryCovers extends Page
         $clean = trim($imageUrl);
         $cat->update(['custom_image_url' => $clean !== '' ? $clean : null]);
         $this->manualUrl = $clean;
+        $this->selectedLivePreview = $this->toChipPreview($clean);
 
-        if ($clean !== '' && preg_match('#^https?://#i', $clean)) {
-            ImageProxyService::url($clean, 'chip');
-        }
-
-        $this->flushCategoryCaches();
+        $this->flushCategoryCaches($cat);
 
         Notification::make()
-            ->title("Обложка сохранена: {$cat->name_ru}")
-            ->body('Кэш категорий обновлён. Новое фото появится на сайте в течение 1–2 минут (или сразу после сброса RAM-кэша Nginx).')
+            ->title('Обложка сохранена: ' . ($cat->name_ru ?: $cat->name_en))
+            ->body('Кэш плиток обновлён. На публичных страницах обновление появится в течение 1–2 минут (TTL Nginx Microcache).')
             ->success()
             ->send();
     }
@@ -200,12 +348,74 @@ class ManageCategoryCovers extends Page
             $this->manualUrl = '';
         }
 
-        $this->flushCategoryCaches();
+        $this->flushCategoryCaches($cat);
 
         Notification::make()
-            ->title("Сброшено на автоподбор: {$cat->name_ru}")
+            ->title('Сброшено в автоподбор: ' . ($cat->name_ru ?: $cat->name_en))
             ->success()
             ->send();
+    }
+
+    /**
+     * @return array<string, array{image: string, count: int}>
+     */
+    private function fetchLiveSubImages(FeedCategoryTiles $tiles, string $parentSlug): array
+    {
+        $map = [];
+        try {
+            $tile = $tiles->tile($parentSlug);
+            if (!$tile) {
+                return [];
+            }
+            $subs = $tiles->buildSubcategories($tile);
+            foreach ($subs as $sub) {
+                $slug = (string) ($sub['slug'] ?? '');
+                if ($slug === '' && !empty($sub['url'])) {
+                    $path = (string) parse_url((string) $sub['url'], PHP_URL_PATH);
+                    $slug = trim((string) basename($path));
+                }
+                if ($slug !== '') {
+                    $map[$slug] = [
+                        'image' => (string) ($sub['image'] ?? ''),
+                        'count' => (int) ($sub['count'] ?? 0),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $map;
+    }
+
+    private function toChipPreview(string $rawUrl): string
+    {
+        $clean = trim($rawUrl);
+        if ($clean === '') {
+            return '';
+        }
+
+        return preg_match('#^https?://#i', $clean)
+            ? ImageProxyService::url($clean, 'chip')
+            : $clean;
+    }
+
+    private function matchesFilterMode(string $custom, string $rawImg): bool
+    {
+        return match ($this->filterMode) {
+            'custom' => $custom !== '',
+            'auto' => $custom === '',
+            'missing' => $rawImg === '',
+            default => true,
+        };
+    }
+
+    private function matchesSearch(Category $cat, string $q): bool
+    {
+        $haystack = mb_strtolower(
+            ($cat->name_ru ?? '') . ' ' . ($cat->name_en ?? '') . ' ' . ($cat->slug ?? '')
+        );
+
+        return str_contains($haystack, $q);
     }
 
     /** @return int[] */
@@ -232,7 +442,7 @@ class ManageCategoryCovers extends Page
         return $ids;
     }
 
-    private function flushCategoryCaches(): void
+    private function flushCategoryCaches(?Category $cat = null): void
     {
         Category::flushTreeCache();
         Cache::forget('catalog.categories_map.v1');
@@ -240,16 +450,49 @@ class ManageCategoryCovers extends Page
         try {
             $tiles = app(FeedCategoryTiles::class);
             $v = $tiles->catalogVersion();
+
             Cache::forget("home.category_tiles.v{$v}.all");
             Cache::forget("catalog.tree_by_gender.v{$v}");
-            foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-                Cache::forget("home.hero_meta.v1.{$loc}");
+
+            $slugsToPurge = [];
+            if ($cat) {
+                $slugsToPurge[] = (string) $cat->slug;
+                $parent = $cat->parent_id ? Category::find($cat->parent_id) : null;
+                if ($parent) {
+                    $slugsToPurge[] = (string) $parent->slug;
+                    if ($parent->parent_id) {
+                        $grand = Category::find($parent->parent_id);
+                        if ($grand) {
+                            $slugsToPurge[] = (string) $grand->slug;
+                        }
+                    }
+                }
             }
-            // Инкрементируем версию каталога, чтобы все подкатегории подхватили новую обложку
-            if (method_exists($tiles, 'bumpCatalogVersion')) {
-                $tiles->bumpCatalogVersion();
-            } else {
-                Cache::forever('catalog:version', $v + 1);
+
+            // Точечно чистим только ключи category.tree_subs.v{v}.{slug}.* в Redis, не трогая фасеты и кэш страниц
+            if ($slugsToPurge !== [] && config('cache.default') === 'redis') {
+                $redis = Redis::connection((string) config('cache.stores.redis.connection', 'cache'));
+                $connPrefix = (string) config('database.redis.options.prefix', '');
+
+                foreach (array_unique($slugsToPurge) as $s) {
+                    $pattern = "*category.tree_subs.v{$v}.{$s}*";
+                    $cursor = '0';
+                    $guard = 0;
+                    do {
+                        $res = $redis->scan($cursor, ['MATCH' => $pattern, 'COUNT' => 100]);
+                        if ($res === false || !is_array($res)) {
+                            break;
+                        }
+                        [$cursor, $keys] = $res;
+                        foreach ($keys as $fullKey) {
+                            $keyToDel = ($connPrefix !== '' && str_starts_with($fullKey, $connPrefix))
+                                ? substr($fullKey, strlen($connPrefix))
+                                : $fullKey;
+                            $redis->del($keyToDel);
+                        }
+                        $guard++;
+                    } while ((string) $cursor !== '0' && $guard < 20);
+                }
             }
         } catch (\Throwable) {
         }
