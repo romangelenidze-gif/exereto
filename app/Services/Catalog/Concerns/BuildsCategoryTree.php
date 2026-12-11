@@ -204,7 +204,6 @@ trait BuildsCategoryTree
                         'name_ru' => (string) $node['name_ru'],
                         'name_ka' => (string) $node['name_ka'],
                         'name_el' => (string) $node['name_el'],
-                    'custom_image_url' => $r->custom_image_url ?? null,
                         'img' => $imgFile,
                         'image' => $sampleImage,
                         'count' => (int) $entry['count'],
@@ -1033,6 +1032,7 @@ trait BuildsCategoryTree
                     'name_ru' => (string) $r->name_ru,
                     'name_ka' => (string) $r->name_ka,
                     'name_el' => (string) $r->name_el,
+                'custom_image_url' => $r->custom_image_url ?? null,
                     'sort_order' => (int) $r->sort_order,
                 ];
                 $byId[$item['id']] = $item;
