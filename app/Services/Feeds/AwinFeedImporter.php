@@ -707,6 +707,9 @@ class AwinFeedImporter
             if (substr_count($u, '(') !== substr_count($u, ')')) {
                 continue;
             }
+            if (stripos($u, 'img.modivo.cloud/productcard(') !== false) {
+                $u = (string) preg_replace('#^(https?://img\.modivo\.cloud/)productcard(\()#i', '$1zoom$2', $u);
+            }
 
             $host = strtolower((string) parse_url($u, PHP_URL_HOST));
             if (str_contains($host, 'productserve.com')) {

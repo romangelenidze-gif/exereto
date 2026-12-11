@@ -330,8 +330,14 @@ class ImageProxyService
         $candidates = [];
         if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
             $candidates[] = $m[1] . 'BIG/' . $m[2];
+        } elseif (preg_match('#^(https?://img\.modivo\.cloud/)productcard(\(.+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'zoom' . $m[2];
+            $candidates[] = $m[1] . 'product' . $m[2];
         }
         $candidates[] = $url;
+        if (preg_match('#^(https?://img\.modivo\.cloud/)zoom(\(.+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'product' . $m[2];
+        }
 
         return $candidates;
     }
@@ -1082,8 +1088,14 @@ class ImageProxyService
         $candidates = [];
         if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
             $candidates[] = $m[1] . 'BIG/' . $m[2];
+        } elseif (preg_match('#^(https?://img\.modivo\.cloud/)productcard(\(.+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'zoom' . $m[2];
+            $candidates[] = $m[1] . 'product' . $m[2];
         }
         $candidates[] = $url;
+        if (preg_match('#^(https?://img\.modivo\.cloud/)zoom(\(.+)$#i', $url, $m)) {
+            $candidates[] = $m[1] . 'product' . $m[2];
+        }
 
         foreach ($candidates as $candidateUrl) {
             try {
