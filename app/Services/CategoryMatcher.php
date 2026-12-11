@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
 class CategoryMatcher
 {
     private const EXTRA_STOPWORDS = [
@@ -40,6 +43,10 @@ class CategoryMatcher
 
     public function resolve(string $query): ?string
     {
+        if (($dbSlug = $this->resolveFromCategoriesTable($query)) !== null) {
+            return $dbSlug;
+        }
+
         $tokens = $this->tokens($query);
 
         if ($tokens === []) {
@@ -244,6 +251,71 @@ class CategoryMatcher
         $text = (string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', $text);
 
         return trim((string) preg_replace('/\s+/u', ' ', $text));
+    }
+
+    private function resolveFromCategoriesTable(string $query): ?string
+    {
+        $norm = $this->norm($query);
+        if ($norm === '' || mb_strlen($norm) < 2) {
+            return null;
+        }
+
+        $loader = function (): array {
+            try {
+                $rows = DB::table('categories')
+                    ->where('is_active', true)
+                    ->orderByRaw('parent_id IS NOT NULL')
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->get(['slug', 'name_en', 'name_ru', 'name_ka', 'name_el']);
+
+                $byName = [];
+                $activeSlugs = [];
+
+                foreach ($rows as $r) {
+                    $slug = trim((string) ($r->slug ?? ''));
+                    if ($slug === '') {
+                        continue;
+                    }
+                    $activeSlugs[$slug] = true;
+
+                    foreach ([$r->name_ru, $r->name_en, $r->name_ka, $r->name_el, str_replace('-', ' ', $slug)] as $label) {
+                        $key = $this->norm((string) ($label ?? ''));
+                        if ($key !== '' && !isset($byName[$key])) {
+                            $byName[$key] = $slug;
+                        }
+                    }
+                }
+
+                return ['by_name' => $byName, 'slugs' => $activeSlugs];
+            } catch (\Throwable) {
+                return ['by_name' => [], 'slugs' => []];
+            }
+        };
+
+        $index = app()->runningUnitTests()
+            ? $loader()
+            : Cache::remember('catalog.category_matcher_names.v1', now()->addHours(6), $loader);
+
+        if (isset($index['by_name'][$norm])) {
+            return (string) $index['by_name'][$norm];
+        }
+
+        $aliases = [
+            'верхняя одежда' => ['outerwear', 'jackets-coats', 'jackets', 'coats'],
+            'outerwear' => ['outerwear', 'jackets-coats', 'jackets', 'coats'],
+            'куртки и пальто' => ['jackets-coats', 'jackets', 'outerwear', 'coats'],
+        ];
+
+        if (isset($aliases[$norm])) {
+            foreach ($aliases[$norm] as $candidateSlug) {
+                if (isset($index['slugs'][$candidateSlug])) {
+                    return $candidateSlug;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function words(string $text): array

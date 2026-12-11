@@ -23,7 +23,7 @@ trait PaginatesCatalog
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
-        $pageCacheKey = "catalog_page:v{$v}:{$locale}:{$cachePrefix}:{$sort}:p{$page}";
+        $pageCacheKey = "catalog_page:v2_{$v}:{$locale}:{$cachePrefix}:{$sort}:p{$page}";
 
         return Cache::remember($pageCacheKey, now()->addHours(6), function () use ($filteredBase, $sort, $page, $perPage, $locale) {
             $result = null;
@@ -89,21 +89,25 @@ trait PaginatesCatalog
             $userFilters = (array) ($ctx['user_filters'] ?? []);
             $clauses = array_merge($clauses, $this->buildUserFilterClauses($userFilters, $ctx['except'] ?? null));
 
-            $meiliSort = match ($sort) {
-                'price_asc' => ['price:asc', 'catalog_score:desc'],
-                'price_desc' => ['price:desc', 'catalog_score:desc'],
-                'discount_desc' => ['discount_percent:desc', 'catalog_score:desc'],
-                default => ['catalog_score:desc', 'id:asc'],
-            };
-
-            $res = $this->meiliIndex()->search($searchQuery, [
+            $meiliParams = [
                 'filter' => implode(' AND ', $clauses),
-                'sort' => $meiliSort,
                 'matchingStrategy' => 'all',
                 'offset' => ($page - 1) * $perPage,
                 'limit' => $perPage,
                 'attributesToRetrieve' => ['id'],
-            ]);
+            ];
+
+            if (in_array($sort, ['price_asc', 'price_desc', 'discount_desc'], true)) {
+                $meiliParams['sort'] = match ($sort) {
+                    'price_asc' => ['price:asc', 'catalog_score:desc'],
+                    'price_desc' => ['price:desc', 'catalog_score:desc'],
+                    'discount_desc' => ['discount_percent:desc', 'catalog_score:desc'],
+                };
+            } elseif ($searchQuery === '') {
+                $meiliParams['sort'] = ['catalog_score:desc', 'id:asc'];
+            }
+
+            $res = $this->meiliIndex()->search($searchQuery, $meiliParams);
 
             $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
             $total = is_object($res)

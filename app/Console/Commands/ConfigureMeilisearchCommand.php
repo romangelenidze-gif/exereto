@@ -40,6 +40,15 @@ class ConfigureMeilisearchCommand extends Command
                     '*' => 'count',
                 ],
             ],
+            'rankingRules' => [
+                'words',
+                'sort',
+                'typo',
+                'proximity',
+                'attribute',
+                'exactness',
+                'catalog_score:desc',
+            ],
             'typoTolerance' => [
                 'enabled' => true,
                 'minWordSizeForTypos' => [

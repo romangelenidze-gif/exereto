@@ -83,7 +83,7 @@ class ProductSearchController extends Controller
             if (!$hasAnyExtraFilter && !$request->expectsJson() && ($slug = $categories->resolve($query))) {
                 return redirect()->route('feed-category.show', array_filter([
                     'slug' => $slug,
-                    'sort' => in_array($filters['sort'], ['price_asc', 'price_desc'], true) ? $filters['sort'] : null,
+                    'sort' => in_array($filters['sort'], ['price_asc', 'price_desc', 'discount_desc'], true) ? $filters['sort'] : null,
                 ]));
             }
 
