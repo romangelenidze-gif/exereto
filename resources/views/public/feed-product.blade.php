@@ -136,6 +136,7 @@
                                          loading="lazy"
                                          decoding="async"
                                          fetchpriority="low"
+                                         referrerpolicy="no-referrer"
                                          class="w-full h-full object-contain p-1">
                                     <span class="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-sm font-semibold">
                                         +{{ $overflowCount }}
@@ -152,6 +153,7 @@
                                          loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
                                          decoding="async"
                                          fetchpriority="low"
+                                         referrerpolicy="no-referrer"
                                          class="max-w-full max-h-full object-contain">
                                 </button>
                             @endif
@@ -198,6 +200,7 @@
                                  src="{{ $images[0] }}"
                                  alt="{{ $title }}"
                                  fetchpriority="high"
+                                 referrerpolicy="no-referrer"
                                  class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">
                         </button>
 

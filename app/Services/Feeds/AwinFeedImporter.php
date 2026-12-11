@@ -468,8 +468,14 @@ class AwinFeedImporter
             $extraImages
         ));
 
-        $imageUrlsJson = $imageCandidates !== [] ? json_encode($imageCandidates, JSON_UNESCAPED_SLASHES) : null;
         $image = $imageCandidates[0] ?? null;
+        $galleryCandidates = array_map(
+            static fn (string $u): string => stripos($u, 'img.modivo.cloud/product(') !== false
+                ? (string) preg_replace('#^(https?://img\.modivo\.cloud/)product(\()#i', '$1zoom$2', $u)
+                : $u,
+            $imageCandidates
+        );
+        $imageUrlsJson = $galleryCandidates !== [] ? json_encode($galleryCandidates, JSON_UNESCAPED_SLASHES) : null;
 
         $imgEan = self::extractEanFromImageUrl($image);
         $ean = self::extractEan($get('gtin'), $get('ean'), $get('sku'), $imgEan);
