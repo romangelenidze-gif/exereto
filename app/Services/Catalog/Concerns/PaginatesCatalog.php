@@ -92,8 +92,8 @@ trait PaginatesCatalog
             $meiliParams = [
                 'filter' => implode(' AND ', $clauses),
                 'matchingStrategy' => 'all',
-                'offset' => ($page - 1) * $perPage,
-                'limit' => $perPage,
+                'page' => max(1, $page),
+                'hitsPerPage' => $perPage,
                 'attributesToRetrieve' => ['id'],
             ];
 
@@ -111,8 +111,8 @@ trait PaginatesCatalog
 
             $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
             $total = is_object($res)
-                ? (int) ($res->getEstimatedTotalHits() ?? count($hits))
-                : (int) ($res['estimatedTotalHits'] ?? $res['totalHits'] ?? $res['nbHits'] ?? count($hits));
+                ? (int) ((method_exists($res, 'getTotalHits') ? $res->getTotalHits() : null) ?? $res->getEstimatedTotalHits() ?? count($hits))
+                : (int) ($res['totalHits'] ?? $res['estimatedTotalHits'] ?? $res['nbHits'] ?? count($hits));
 
             if ($hits === []) {
                 return [[], 0];
