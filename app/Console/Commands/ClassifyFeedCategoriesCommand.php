@@ -156,7 +156,11 @@ class ClassifyFeedCategoriesCommand extends Command
             $pendingUpdates = [];
         };
 
-        $prodQuery->chunkById(2000, function ($rows) use ($resolvedMap, $taxonomy, $slugToId, &$pendingUpdates, $flushUpdates): void {
+        $pantsId = $slugToId['pants'] ?? null;
+        $jeansId = $slugToId['jeans'] ?? null;
+        $shortsId = $slugToId['shorts'] ?? null;
+
+        $prodQuery->chunkById(2000, function ($rows) use ($resolvedMap, $taxonomy, $slugToId, $pantsId, $jeansId, $shortsId, &$pendingUpdates, $flushUpdates): void {
             foreach ($rows as $row) {
                 $feed = (string) $row->feed;
                 $path = trim((string) ($row->category_path ?? ''));
@@ -167,6 +171,16 @@ class ClassifyFeedCategoriesCommand extends Command
                     // Фолбэк по названию товара (актуально для пустых category_path вроде energiers)
                     $slug = $taxonomy->classifySlug($feed, $path, (string) ($row->name ?? ''));
                     $newCatId = ($slug !== null && isset($slugToId[$slug])) ? $slugToId[$slug] : null;
+                }
+
+                // Refine generic Pants paths (Stradivarius/Notos/Modivo) into jeans or shorts by title
+                if ($pantsId !== null && $newCatId === $pantsId) {
+                    $nameLower = mb_strtolower((string) ($row->name ?? ''));
+                    if ($shortsId !== null && preg_match('/(\x{03C3}\x{03BF}\x{03C1}\x{03C4}[\x{03C3}\x{03C2}]|\x{03B2}\x{03B5}\x{03C1}\x{03BC}\x{03BF}[\x{03C5}\x{03CD}]\x{03B4}|\bshorts?\b)/u', $nameLower)) {
+                        $newCatId = $shortsId;
+                    } elseif ($jeansId !== null && preg_match('/(\x{03C4}\x{03B6}[\x{03B9}\x{03AF}]\x{03BD}|jean|denim)/u', $nameLower)) {
+                        $newCatId = $jeansId;
+                    }
                 }
 
                 if ($newCatId !== null && (int) ($row->category_id ?? 0) !== $newCatId) {
