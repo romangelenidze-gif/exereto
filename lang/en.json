@@ -865,5 +865,14 @@
     "📉 <b>Снижения цен по вашим фильтрам</b>": "📉 <b>Price drops in your alerts</b>",
     "Открыть избранное и алерты": "Open favorites & alerts",
     "Цена снизилась -:pct% · €:price": "Price dropped -:pct% · €:price",
-    "Снизились цены на :count товаров": "Price drops on :count items"
+    "Снизились цены на :count товаров": "Price drops on :count items",
+    "Купить на ": "Buy on ",
+    "В магазин": "Go to store",
+    "Лучшая цена": "Best price",
+    "В наличии": "In stock",
+    "Нет в наличии": "Out of stock",
+    "Выберите размер": "Select size",
+    "Размер :size в наличии": "Size :size in stock",
+    "Нет размера :size": "Size :size unavailable",
+    "Уточняйте размер в магазине": "Check size at store"
 }
