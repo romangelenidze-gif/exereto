@@ -25,6 +25,7 @@
         'select_size' => __('Выберите размер'),
         'clear_size' => __('Все'),
         'buy_on' => __('Купить на '),
+        'buy_on_store' => __('Купить на :store'),
         'go_store' => __('В магазин'),
         'best_price' => __('Лучшая цена'),
         'in_stock' => __('В наличии'),
@@ -169,9 +170,7 @@
            target="_blank"
            rel="sponsored nofollow noopener noreferrer"
            class="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#0066cc] hover:bg-[#0055b3] text-white text-[15px] font-semibold transition-colors shadow-xs">
-            <span>
-                <span x-text="t.buy_on"></span><span x-text="activeOffer.store_name"></span>
-            </span>
+            <span x-text="t.buy_on_store.replace(':store', activeOffer.store_name)"></span>
             <span class="opacity-80">&middot;</span>
             <span class="tabular-nums" x-text="activeOffer.price_formatted"></span>
         </a>
