@@ -10,11 +10,14 @@ use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Cache;
+use Livewire\WithFileUploads;
 use Meilisearch\Client;
 use UnitEnum;
 
 class ManageCategoryCovers extends Page
 {
+    use WithFileUploads;
+
     protected static BackedEnum|string|null $navigationIcon = 'heroicon-o-photo';
     protected static ?string $navigationLabel = 'Обложки категорий';
     protected static ?string $title = 'Обложки категорий каталога';
@@ -37,6 +40,7 @@ class ManageCategoryCovers extends Page
     public string $candidateSearch = '';
     public int $candidateLimit = 24;
     public string $manualUrl = '';
+    public $coverUpload = null;
 
     /** @var array<int, array<string, mixed>> */
     public array $candidates = [];
@@ -244,6 +248,8 @@ class ManageCategoryCovers extends Page
         $this->candidateSearch = '';
         $this->candidateLimit = 24;
         $this->manualUrl = (string) ($cat->custom_image_url ?? '');
+        $this->coverUpload = null;
+        $this->resetValidation();
         $this->loadCandidates();
     }
 
@@ -256,6 +262,8 @@ class ManageCategoryCovers extends Page
         $this->candidateSearch = '';
         $this->candidateLimit = 24;
         $this->manualUrl = '';
+        $this->coverUpload = null;
+        $this->resetValidation();
         unset($this->selectedCategory);
     }
 
@@ -319,7 +327,11 @@ class ManageCategoryCovers extends Page
         }
 
         $clean = trim($imageUrl);
+        $oldUrl = (string) ($cat->custom_image_url ?? '');
         $cat->update(['custom_image_url' => $clean !== '' ? $clean : null]);
+        if ($oldUrl !== '' && $oldUrl !== $clean) {
+            $this->deleteLocalCustomCover($oldUrl);
+        }
 
         if ($clean !== '' && preg_match('#^https?://#i', $clean)) {
             ImageProxyService::url($clean, 'chip');
@@ -339,6 +351,48 @@ class ManageCategoryCovers extends Page
         $this->pickCover($this->manualUrl);
     }
 
+    public function uploadCover(): void
+    {
+        $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
+        if (!$cat) {
+            return;
+        }
+
+        $this->validate([
+            'coverUpload' => ['required', 'file', 'mimes:webp', 'max:2048'],
+        ], [
+            'coverUpload.required' => 'Выберите .webp файл.',
+            'coverUpload.mimes' => 'Допускается только формат .webp.',
+            'coverUpload.max' => 'Максимальный размер файла — 2 МБ.',
+        ]);
+
+        $dir = public_path('images/categories/custom');
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+
+        $safeSlug = preg_replace('/[^a-z0-9_-]+/i', '-', (string) $cat->slug) ?: 'cat-' . $cat->id;
+        $filename = strtolower($safeSlug) . '-' . time() . '.webp';
+        $dest = $dir . DIRECTORY_SEPARATOR . $filename;
+
+        file_put_contents($dest, file_get_contents($this->coverUpload->getRealPath()));
+        $this->coverUpload = null;
+
+        $this->pickCover('/images/categories/custom/' . $filename);
+    }
+
+    private function deleteLocalCustomCover(?string $url): void
+    {
+        $clean = trim((string) $url);
+        if (!str_starts_with($clean, '/images/categories/custom/')) {
+            return;
+        }
+        $path = public_path(ltrim($clean, '/'));
+        if (is_file($path)) {
+            @unlink($path);
+        }
+    }
+
     public function resetCover(int $categoryId): void
     {
         $cat = Category::find($categoryId);
@@ -346,7 +400,9 @@ class ManageCategoryCovers extends Page
             return;
         }
 
+        $oldUrl = (string) ($cat->custom_image_url ?? '');
         $cat->update(['custom_image_url' => null]);
+        $this->deleteLocalCustomCover($oldUrl);
         if ($this->selectedCategoryId === $categoryId) {
             $this->closePicker();
         }

@@ -373,6 +373,29 @@
                         @endif
                     </div>
 
+                    <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: #f8fafc; border: 1px dashed #cbd5e1;">
+                        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                            <input type="file"
+                                   wire:model="coverUpload"
+                                   accept=".webp,image/webp"
+                                   style="font-size: 12.5px; flex: 1 1 220px;">
+                            <button type="button"
+                                    wire:click="uploadCover"
+                                    wire:loading.attr="disabled"
+                                    wire:target="coverUpload,uploadCover"
+                                    class="ex-cov-btn ex-cov-btn--primary">
+                                <span wire:loading.remove wire:target="coverUpload,uploadCover">Загрузить WebP</span>
+                                <span wire:loading wire:target="coverUpload,uploadCover">Загрузка...</span>
+                            </button>
+                        </div>
+                        <div style="font-size: 11.5px; color: #64748b;">
+                            Формат: .webp (до 2 МБ) · Точный размер: 420×480 px (пропорция 7:8, мин. 280×320 px, фокус по верхнему краю)
+                        </div>
+                        @error('coverUpload')
+                            <div style="font-size: 12px; color: #dc2626; font-weight: 600;">{{ $message }}</div>
+                        @enderror
+                    </div>
+
                     @if(!empty($candidates))
                         <div class="ex-cov-cand-grid">
                             @foreach($candidates as $cand)
