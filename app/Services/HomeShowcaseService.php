@@ -276,12 +276,7 @@ class HomeShowcaseService
                 };
 
                 $trendingTotal = count((array) ($payload['trending_pool'] ?? []));
-                $compareTotal = (int) DB::table('feed_products')
-                    ->where('is_active', 1)
-                    ->where('in_stock', 1)
-                    ->where('cascade_hidden', 0)
-                    ->where('offers_count', '>=', 2)
-                    ->count();
+                $compareTotal = (int) ($payload['compare_total'] ?? count((array) ($sections['compare'] ?? [])));
                 $dealsTotal = $tileCount('sales-offers');
                 if ($dealsTotal <= 0) {
                     $dealsTotal = (int) DB::table('feed_products')
