@@ -1241,7 +1241,6 @@ html .pswp {
     flex-direction: column;
     justify-content: space-between;
     flex-grow: 1;
-    min-height: 7.75rem;
 }
 
 @media (min-width: 640px) {
@@ -2215,4 +2214,18 @@ html .pswp {
 .home-section-link:hover span[aria-hidden="true"],
 .group:hover .home-section-link span[aria-hidden="true"] {
     transform: translateX(4px);
+}
+
+/* UNIFIED_PRODUCT_CARD_HEIGHT */
+.ex-product-card .adidas-product-bottom {
+    height: 8.25rem;
+    flex: 0 0 8.25rem;
+    overflow: hidden;
+}
+
+@media (min-width: 640px) {
+    .ex-product-card .adidas-product-bottom {
+        height: 9.25rem;
+        flex: 0 0 9.25rem;
+    }
 }
