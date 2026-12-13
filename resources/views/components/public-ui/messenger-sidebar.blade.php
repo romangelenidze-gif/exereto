@@ -18,18 +18,19 @@
             localStorage.setItem('ex_messenger_dock', this.collapsed ? '1' : '0');
         }
     }"
-    class="fixed right-0 top-1/2 -translate-y-1/2 z-40 print:hidden select-none"
+    class="print:hidden select-none"
     x-cloak>
 
-    {{-- Развёрнутый сайдбар-док --}}
+    {{-- Развёрнутый сайдбар-док (10px от нижнего края) --}}
     <div x-show="!collapsed"
-         x-transition:enter="transition ease-out duration-200"
+         x-transition:enter="transition ease-out duration-200 delay-75"
          x-transition:enter-start="translate-x-full opacity-0"
          x-transition:enter-end="translate-x-0 opacity-100"
          x-transition:leave="transition ease-in duration-150"
          x-transition:leave-start="translate-x-0 opacity-100"
          x-transition:leave-end="translate-x-full opacity-0"
-         class="flex flex-col items-center gap-2 py-2.5 px-2 bg-white/95 backdrop-blur-md border border-r-0 border-black/[0.08] rounded-l-2xl shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+         style="bottom: 10px;"
+         class="fixed right-0 z-40 flex flex-col items-center gap-2 py-2.5 px-2 bg-white/95 backdrop-blur-md border border-r-0 border-black/[0.08] rounded-l-2xl shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
 
         {{-- WhatsApp --}}
         <a :href="waUrl"
@@ -89,16 +90,20 @@
         </button>
     </div>
 
-    {{-- Свёрнутый компактный язычок --}}
+    {{-- Свёрнутый компактный язычок (жёстко в том же bottom: 10px) --}}
     <button type="button"
             x-show="collapsed"
-            x-transition:enter="transition ease-out duration-200"
+            x-transition:enter="transition ease-out duration-200 delay-100"
             x-transition:enter-start="translate-x-full opacity-0"
             x-transition:enter-end="translate-x-0 opacity-100"
+            x-transition:leave="transition ease-in duration-100"
+            x-transition:leave-start="translate-x-0 opacity-100"
+            x-transition:leave-end="translate-x-full opacity-0"
             @click="toggle()"
             title="{{ __('Связаться с нами') }}"
             aria-label="{{ __('Связаться с нами') }}"
-            class="flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 bg-[#1d1d1f]/90 hover:bg-[#1d1d1f] text-white backdrop-blur-md rounded-l-xl shadow-[0_6px_20px_rgba(0,0,0,0.18)] transition-all cursor-pointer">
+            style="bottom: 10px;"
+            class="fixed right-0 z-40 flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 bg-[#1d1d1f]/90 hover:bg-[#1d1d1f] text-white backdrop-blur-md rounded-l-xl shadow-[0_6px_20px_rgba(0,0,0,0.18)] transition-colors cursor-pointer">
         <span class="w-2 h-2 rounded-full bg-[#25D366]"></span>
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
             <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
