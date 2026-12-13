@@ -2141,22 +2141,16 @@ html .pswp {
 
 @media (min-width: 1024px) {
     .home-showcase-track {
-        gap: 1.25rem;
-        padding: 0.75rem 0.75rem 2rem;
-        margin: -0.75rem -0.75rem -1.5rem;
-        scroll-padding-inline: 0.75rem;
+        gap: 1rem;
+        padding: 0.25rem 0 1.25rem;
+        margin: -0.25rem 0 -1.25rem;
+        scroll-padding-inline: 0;
     }
 
     .home-showcase-card-slot {
         flex: 0 0 calc((100% - 5rem) / 6);
         min-width: 0;
         max-width: none;
-    }
-}
-
-@media (min-width: 1280px) {
-    .home-showcase-card-slot {
-        flex: 0 0 calc((100% - 5rem) / 6);
     }
 }
 
