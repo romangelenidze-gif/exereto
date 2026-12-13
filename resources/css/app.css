@@ -1241,6 +1241,7 @@ html .pswp {
     flex-direction: column;
     justify-content: space-between;
     flex-grow: 1;
+    min-height: 7.75rem;
 }
 
 @media (min-width: 640px) {
