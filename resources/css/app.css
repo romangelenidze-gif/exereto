@@ -2148,7 +2148,7 @@ html .pswp {
     }
 
     .home-showcase-card-slot {
-        flex: 0 0 calc((100% - 5rem) / 5);
+        flex: 0 0 calc((100% - 5rem) / 6);
         min-width: 0;
         max-width: none;
     }
@@ -2156,7 +2156,7 @@ html .pswp {
 
 @media (min-width: 1280px) {
     .home-showcase-card-slot {
-        flex: 0 0 calc((100% - 6.25rem) / 6);
+        flex: 0 0 calc((100% - 5rem) / 6);
     }
 }
 
