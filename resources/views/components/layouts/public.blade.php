@@ -194,5 +194,6 @@
     <x-layouts.footer />
 
     <x-public-ui.favorites-store />
+    <x-public-ui.messenger-sidebar />
 </body>
 </html>

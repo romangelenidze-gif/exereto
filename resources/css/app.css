@@ -2217,14 +2217,14 @@ html .pswp {
 }
 
 /* UNIFIED_PRODUCT_CARD_HEIGHT */
-.ex-product-card .adidas-product-bottom {
+.adidas-product-card:not(.ex-favorite-card) .adidas-product-bottom {
     height: 8.25rem;
     flex: 0 0 8.25rem;
     overflow: hidden;
 }
 
 @media (min-width: 640px) {
-    .ex-product-card .adidas-product-bottom {
+    .adidas-product-card:not(.ex-favorite-card) .adidas-product-bottom {
         height: 9.25rem;
         flex: 0 0 9.25rem;
     }

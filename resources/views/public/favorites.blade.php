@@ -187,7 +187,7 @@
          x-cloak
          class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-5">
         <template x-for="item in items" :key="item.price_key">
-            <div class="adidas-product-card group relative">
+            <div class="adidas-product-card ex-favorite-card group relative">
                 <a :href="activeOffer(item).detail_url || item.detail_url"
                    :aria-label="item.title"
                    class="absolute inset-0 z-10 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066cc] focus-visible:ring-offset-2"></a>
