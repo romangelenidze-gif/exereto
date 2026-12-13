@@ -53,3 +53,13 @@ Schedule::command('img-cache:warm-queue --limit=120 --max-per-host=24 --concurre
 Schedule::command('site:warm --keep-existing')
     ->hourlyAt(15)
     ->withoutOverlapping(10);
+
+// Командный пункт: сбор метрик + красные алерты (каждые 5 мин) и утренний дайджест (08:30 Tbilisi)
+Schedule::command('site:monitor')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(4);
+
+Schedule::command('site:daily-digest')
+    ->dailyAt('08:30')
+    ->timezone('Asia/Tbilisi')
+    ->withoutOverlapping(10);

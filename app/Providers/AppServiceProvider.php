@@ -57,5 +57,6 @@ class AppServiceProvider extends ServiceProvider
         }
 
         Order::observe(OrderObserver::class);
+        \App\Services\SystemMonitorService::registerHooks($this->app);
     }
 }
