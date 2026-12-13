@@ -602,8 +602,7 @@ class FeedEntityLocalizer
 
     /**
      * Локализация полного товара для детальной страницы.
-     * Если на странице товара встретился редкий непереведённый греческий спан,
-     * мгновенно переводит его через Gemini (TranslateFeedEntitiesJob::dispatchSync) и кэширует в БД.
+     * Использует только готовый словарь и кэш БД (LLM на лету не вызывается).
      *
      * @return array{title: string, colour: ?string, specs: string[], categories: string[]}
      */
@@ -637,28 +636,7 @@ class FeedEntityLocalizer
         $specs = array_map(fn ($s) => self::translateTextWithDictionary($s, $locale, $dict), $rawSpecs);
         $categories = array_map(fn ($c) => self::translateTextWithDictionary($c, $locale, $dict), $rawCategories);
 
-        // Если после словаря остались редкие непереведённые греческие фразы — переводим их через Gemini на лету
-        $leftoverSpans = [];
-        foreach (array_merge([$title, (string) $colour], $specs, $categories) as $textItem) {
-            foreach (self::extractGreekSpans($textItem) as $untranslatedSpan) {
-                $leftoverSpans[EntityTranslation::hash($untranslatedSpan)] = $untranslatedSpan;
-            }
-        }
-
-        // Отправляем неизвестные фразы в фон. Страница загрузится за 50 мс мгновенно, 
-        // а воркер спокойно переведет их для следующих посетителей.
-if ($leftoverSpans !== []) {
-    $toQueue = [];
-    foreach ($leftoverSpans as $hash => $span) {
-        if (\Illuminate\Support\Facades\Cache::add("ai_translate_queued:{$hash}", 1, now()->addHours(6))) {
-            $toQueue[] = $span;
-        }
-    }
-
-    if ($toQueue !== []) {
-        TranslateFeedEntitiesJob::dispatch('title_prefix', $toQueue);
-    }
-}
+        // Runtime LLM dispatch отключён: переводы запускаются только при синхронизации фидов.
 
         $specs = SpecNormalizer::enrichDisplaySpecs($product, $specs, $locale);
 

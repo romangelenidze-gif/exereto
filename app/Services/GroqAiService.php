@@ -380,8 +380,9 @@ PROMPT;
         // Каскад из 3 протестированных быстрых моделей Gemini Flash-Lite (отвечают за 0.6-1.6 сек)
         $configured = trim($this->geminiModel);
         $fastPool = [
-            'gemini-3.5-flash-lite',
             'gemini-3.1-flash-lite',
+            'gemini-2.5-flash-lite',
+            'gemini-2.5-flash',
             'gemini-flash-lite-latest',
         ];
 
@@ -394,7 +395,7 @@ PROMPT;
             $url = "https://generativelanguage.googleapis.com/v1beta/models/{$geminiModel}:generateContent?key=" . urlencode($this->geminiApiKey);
 
             try {
-                $response = Http::timeout(15)->post($url, [
+                $response = Http::connectTimeout(5)->timeout(20)->post($url, [
                     'systemInstruction' => [
                         'parts' => [['text' => $systemPrompt]],
                     ],
@@ -461,7 +462,7 @@ PROMPT;
                     return $data;
                 }
 
-                if (in_array($status, [401, 403], true)) {
+                if (in_array($status, [400, 401, 403], true)) {
                     break;
                 }
             }

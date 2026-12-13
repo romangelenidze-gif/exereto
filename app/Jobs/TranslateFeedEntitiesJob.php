@@ -11,12 +11,13 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class TranslateFeedEntitiesJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 30;
+    public int $tries = 8;
     public int $maxExceptions = 5;
     public int $timeout = 120;
 
@@ -38,8 +39,24 @@ class TranslateFeedEntitiesJob implements ShouldQueue
 
         $translated = $groq->translateEntitiesBatch($items, $this->entityType);
         if ($translated === null) {
-            if ($this->attempts() < $this->tries) {
-                $this->release(random_int(15, 35));
+            $attempt = $this->attempts();
+
+            if ($this->job !== null && $attempt < $this->tries) {
+                $delays = [30, 60, 120, 240, 420, 600, 900];
+                $delay = $delays[min($attempt - 1, count($delays) - 1)] + random_int(5, 25);
+                $this->release($delay);
+                return;
+            }
+
+            Log::error('TranslateFeedEntitiesJob exhausted retries', [
+                'entity_type' => $this->entityType,
+                'items_count' => count($items),
+                'attempts' => $attempt,
+                'sample' => array_slice($items, 0, 5),
+            ]);
+
+            if ($this->job !== null) {
+                $this->fail(new \RuntimeException("LLM translation failed after {$attempt} attempts for {$this->entityType}"));
             }
 
             return;
@@ -80,7 +97,7 @@ class TranslateFeedEntitiesJob implements ShouldQueue
         }
 
         if ($this->job !== null) {
-            sleep(2);
+            sleep(1);
         }
     }
 }

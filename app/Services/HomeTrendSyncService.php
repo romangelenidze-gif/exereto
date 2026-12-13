@@ -475,61 +475,40 @@ class HomeTrendSyncService
     {
         $queue = [];
         $geminiKey = trim((string) config('services.gemini.api_key', ''));
-        $geminiModel = trim((string) config('services.gemini.model', 'gemini-3.5-flash-lite'));
-        $groqKey = trim((string) config('services.groq.api_key', ''));
-        $primaryGroq = trim((string) config('services.groq.model', 'openai/gpt-oss-20b'));
-        $fallbacks = array_filter(array_map('trim', explode(',', (string) config('services.groq.fallback_models', ''))));
+        $geminiModel = trim((string) config('services.gemini.model', 'gemini-3.1-flash-lite'));
+
+        if ($geminiKey === '') {
+            return $queue;
+        }
+
+        // Железобетонный каскад стабильных моделей Gemini (без Groq и перегруженных моделей)
+        $models = array_values(array_unique(array_filter([
+            $geminiModel,
+            'gemini-2.5-flash',
+            'gemini-2.5-flash-lite',
+            'gemini-3.1-flash-lite',
+        ], static fn (string $m): bool => $m !== '' && $m !== 'gemini-3.5-flash-lite')));
 
         if (!$hasExternalEvidence) {
-            if ($groqKey !== '') {
-                foreach (['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as $ossModel) {
-                    $queue[] = [
-                        'type' => 'groq',
-                        'api_key' => $groqKey,
-                        'model' => $ossModel,
-                        'web_tool' => true,
-                        'label' => "groq:{$ossModel}+browser_search",
-                    ];
-                }
-            }
-
-            if ($geminiKey !== '' && $geminiModel !== '') {
+            foreach ($models as $m) {
                 $queue[] = [
                     'type' => 'gemini',
                     'api_key' => $geminiKey,
-                    'model' => $geminiModel,
+                    'model' => $m,
                     'web_tool' => true,
-                    'label' => "gemini:{$geminiModel}+search",
+                    'label' => "gemini:{$m}+search",
                 ];
             }
         }
 
-        if ($geminiKey !== '' && $geminiModel !== '') {
+        foreach ($models as $m) {
             $queue[] = [
                 'type' => 'gemini',
                 'api_key' => $geminiKey,
-                'model' => $geminiModel,
+                'model' => $m,
                 'web_tool' => false,
-                'label' => "gemini:{$geminiModel}",
+                'label' => "gemini:{$m}",
             ];
-        }
-
-        if ($groqKey !== '') {
-            $groqPlain = [];
-            foreach (array_merge([$primaryGroq], $fallbacks) as $m) {
-                if ($m !== '' && !in_array($m, $groqPlain, true)) {
-                    $groqPlain[] = $m;
-                }
-            }
-            foreach ($groqPlain as $m) {
-                $queue[] = [
-                    'type' => 'groq',
-                    'api_key' => $groqKey,
-                    'model' => $m,
-                    'web_tool' => false,
-                    'label' => "groq:{$m}",
-                ];
-            }
         }
 
         return $queue;
