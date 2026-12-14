@@ -2,9 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Http\Controllers\HomeController;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
+use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -23,10 +23,10 @@ class SyncAllFeedsCommand extends Command
         $failed = [];
         $syncedFeeds = [];
 
-        if (!$this->option('skip-import')) {
+        if (! $this->option('skip-import')) {
             foreach ($feeds as $key => $cfg) {
                 $ruleEnabled = config("feed_rules.stores.{$key}.enabled", true);
-                if (empty($cfg['enabled']) || !$ruleEnabled || empty($cfg['url'])) {
+                if (empty($cfg['enabled']) || ! $ruleEnabled || empty($cfg['url'])) {
                     continue;
                 }
 
@@ -34,13 +34,16 @@ class SyncAllFeedsCommand extends Command
                 try {
                     $code = $this->call('feeds:import', ['feed' => $key, '--no-warm' => true]);
                     if ($code !== self::SUCCESS) {
-                        $failed[] = $key;
+                        $failed[] = "feeds:import ({$key})";
+
                         continue;
                     }
 
-                    $syncedFeeds[] = $key;
+                    if ($this->call('feeds:group-variants', ['--feed' => $key]) !== self::SUCCESS) {
+                        $failed[] = "feeds:group-variants ({$key})";
 
-                    $this->call('feeds:group-variants', ['--feed' => $key]);
+                        continue;
+                    }
 
                     if (config('scout.driver') === 'meilisearch') {
                         $this->info("Синхронизация Meilisearch для «{$key}»...");
@@ -54,69 +57,76 @@ class SyncAllFeedsCommand extends Command
                             ->where('is_active', true)
                             ->chunkById(5000, fn ($models) => $models->searchable());
                     }
+                    $syncedFeeds[] = $key;
                 } catch (\Throwable $e) {
-                    $failed[] = $key;
+                    $failed[] = "фид {$key}";
                     Log::error("SyncAllFeeds: ошибка фида {$key}", ['error' => $e->getMessage()]);
                     $this->error("Ошибка {$key}: {$e->getMessage()}");
                 }
             }
-        } else {
-            $this->info('=== Глобальная группировка вариантов ===');
-            try {
-                $this->call('feeds:group-variants', ['--sync-meili' => true]);
-            } catch (\Throwable $e) {
-                Log::error('SyncAllFeeds: ошибка группировки вариантов', ['error' => $e->getMessage()]);
-                $this->error('Ошибка группировки вариантов: ' . $e->getMessage());
+            if ($syncedFeeds === [] && $failed === []) {
+                return $this->reportFailure('Нет включённых фидов с URL для импорта.');
             }
+        } else {
+            $this->runStage('feeds:group-variants', $failed, ['--sync-meili' => true]);
         }
 
-        $this->info('=== Каскадная дедупликация ===');
-        try {
-            $this->call('feeds:deduplicate', ['--no-warm' => true]);
-            $this->call('feeds:enrich-specs');
-        } catch (\Throwable $e) {
-            Log::error('SyncAllFeeds: ошибка дедупликации', ['error' => $e->getMessage()]);
-            $this->error('Ошибка дедупликации: ' . $e->getMessage());
+        // Продолжаем обслуживание уже импортированных фидов, сохраняя ошибки до конца цикла.
+        if ($this->runStage('feeds:deduplicate', $failed, ['--no-warm' => true])) {
+            $this->runStage('feeds:enrich-specs', $failed);
         }
 
         if (Schema::hasTable('feed_product_price_history')) {
-            $this->info('=== Снимок истории цен (только изменения) ===');
-            try {
-                $this->call('prices:snapshot');
-            } catch (\Throwable $e) {
-                Log::error('SyncAllFeeds: ошибка prices:snapshot', ['error' => $e->getMessage()]);
-                $this->error('Ошибка истории цен: ' . $e->getMessage());
-            }
+            $this->runStage('prices:snapshot', $failed);
         }
-
         if (Schema::hasTable('autocomplete_entries')) {
-            $this->info('=== Пересборка автокомплита ===');
-            try {
-                $this->call('autocomplete:rebuild');
-            } catch (\Throwable $e) {
-                Log::error('SyncAllFeeds: ошибка autocomplete:rebuild', ['error' => $e->getMessage()]);
-                $this->error('Ошибка автокомплита: ' . $e->getMessage());
-            }
+            $this->runStage('autocomplete:rebuild', $failed);
         }
 
         $this->info('=== Прогрев кэша категорий (EN / RU / KA) ===');
-        $categoryTiles->warmAll();
-
-        $this->info('=== Пересборка и прогрев витрины главной (EN / RU / KA / EL) ===');
-        Cache::forget('home.brand_showcases.v1');
-        Cache::forget('home.thematic_blocks.raw.v2');
         try {
-            $this->call('showcase:rebuild');
+            $categoryTiles->warmAll();
         } catch (\Throwable $e) {
-            Log::error('SyncAllFeeds: ошибка showcase:rebuild', ['error' => $e->getMessage()]);
-            $this->error('Ошибка витрины: ' . $e->getMessage());
+            Log::error('SyncAllFeeds: ошибка прогрева категорий', ['error' => $e->getMessage()]);
+            $failed[] = 'прогрев категорий';
         }
 
+        Cache::forget('home.brand_showcases.v1');
+        Cache::forget('home.thematic_blocks.raw.v2');
+        $this->runStage('showcase:rebuild', $failed);
+        $this->runStage('feeds:audit', $failed);
+
         $elapsed = round(microtime(true) - $started, 1);
-        $this->info("Ночной цикл завершён за {$elapsed} сек. Успешно: " . count($syncedFeeds) . ' | Ошибок: ' . count($failed));
+        $this->info("Ночной цикл завершён за {$elapsed} сек. Успешных фидов: ".count($syncedFeeds).' | Ошибок: '.count($failed));
+        if ($failed !== []) {
+            return $this->reportFailure('Не выполнено: '.implode(', ', $failed));
+        }
 
-        $this->call('feeds:audit');
+        return self::SUCCESS;
+    }
 
-        return $failed === [] ? self::SUCCESS : self::FAILURE;
+    private function reportFailure(string $reason): int
+    {
+        SystemMonitorService::recordCommandFailure('feeds:sync-all', $reason);
+        Log::error('SyncAllFeeds: '.$reason);
+        $this->error($reason);
+
+        return self::FAILURE;
+    }
+
+    private function runStage(string $command, array &$failed, array $arguments = []): bool
+    {
+        try {
+            if ($this->call($command, $arguments) === self::SUCCESS) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+            Log::error("SyncAllFeeds: {$command}", ['error' => $e->getMessage()]);
+            $this->error("{$command}: {$e->getMessage()}");
+        }
+
+        $failed[] = $command;
+
+        return false;
     }
 }

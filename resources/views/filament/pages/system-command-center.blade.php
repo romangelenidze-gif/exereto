@@ -257,7 +257,7 @@
                                         <span class="ex-cc-badge ex-cc-warn">идёт</span>
                                     @else
                                         <span class="ex-cc-badge ex-cc-err">FAIL ({{ $r['exit_code'] }})</span>
-                                        @if($r['error_summary'] && $cmd === 'currency:sync-nbg')
+                                        @if($r['error_summary'] && in_array($cmd, ['currency:sync-nbg', 'feeds:sync-all'], true))
                                             <div class="ex-cc-sub" style="max-width:16rem;overflow-wrap:anywhere">{{ $r['error_summary'] }}</div>
                                         @endif
                                     @endif

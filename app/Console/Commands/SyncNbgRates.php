@@ -68,7 +68,7 @@ class SyncNbgRates extends Command
                 $e instanceof ConnectionException, $e instanceof \UnexpectedValueException => mb_substr($e->getMessage(), 0, 300),
                 default => $e::class.' ('.$e->getCode().')',
             };
-            SystemMonitorService::recordNbgFailure($reason);
+            SystemMonitorService::recordCommandFailure('currency:sync-nbg', $reason);
             Log::error('NBG sync failed: '.$reason);
             $this->error('NBG sync failed: '.$reason);
             Cache::put(self::RETRY_KEY, true, now()->addHour());

@@ -108,11 +108,12 @@ class SystemMonitorService
                     ]);
 
                 // Мгновенный Telegram-алерт при падении критической команды, просадке или исчезновении фида
-                if (! $ok && in_array($cmd, ['feeds:sync-all', 'showcase:sync-trends', 'site:warm', 'sitemap:generate'], true)) {
+                if (! $ok && in_array($cmd, ['feeds:sync-all', 'showcase:sync-trends', 'site:warm', 'sitemap:generate', 'prices:notify-drops'], true)) {
                     $svc->sendTelegramAlert(
                         "cmd_fail:{$cmd}",
                         "Сбой задачи {$cmd}",
-                        "Команда <code>{$cmd}</code> завершилась с кодом <b>{$exitCode}</b> за ".round($durationMs / 1000, 1).'с.',
+                        "Команда <code>{$cmd}</code> завершилась с кодом <b>{$exitCode}</b> за ".round($durationMs / 1000, 1).'с.'
+                            .(isset($run['error']) ? "\n".e($run['error']) : ''),
                         180
                     );
                 } elseif ($cmd === 'feeds:sync-all' && ! empty($meta['drops'])) {
@@ -652,10 +653,10 @@ class SystemMonitorService
         }
     }
 
-    public static function recordNbgFailure(string $reason): void
+    public static function recordCommandFailure(string $command, string $reason): void
     {
-        if (isset(self::$activeCommands['currency:sync-nbg'])) {
-            self::$activeCommands['currency:sync-nbg']['error'] = $reason;
+        if (isset(self::$activeCommands[$command])) {
+            self::$activeCommands[$command]['error'] = $reason;
         }
     }
 

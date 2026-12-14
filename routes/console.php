@@ -11,15 +11,8 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('quotes:expire')->hourly();
 Schedule::command('autocomplete:sync-hits')->everyTenMinutes();
 
-// Ежедневный ночной цикл обновления всех фидов, каскада, Meilisearch и кэша (04:30)
 // Автосинк сезонных трендов для витрины (1-го и 15-го числа в 03:00 перед ночным импортом)
 Schedule::command('showcase:sync-trends')->twiceMonthly(1, 15, '03:00')->withoutOverlapping();
-
-Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapping();
-Schedule::command('prices:notify-drops')->dailyAt('06:00')->withoutOverlapping();
-
-// Обновление карты сайта после завершения ночного импорта фидов
-Schedule::command('sitemap:generate')->dailyAt('05:30')->withoutOverlapping();
 
 // Синхронизация официального курса EUR/GEL из NBG (по тбилисскому времени)
 Schedule::command('currency:sync-nbg')->dailyAt('17:20')->timezone('Asia/Tbilisi')->withoutOverlapping();
@@ -61,10 +54,6 @@ Schedule::command('img-cache:warm-queue --limit=120 --max-per-host=24 --concurre
     ->everyMinute()
     ->withoutOverlapping(5);
 
-Schedule::command('site:warm --keep-existing')
-    ->hourlyAt(15)
-    ->withoutOverlapping(10);
-
 // Командный пункт: сбор метрик + красные алерты (каждые 5 мин) и утренний дайджест (08:30 Tbilisi)
 Schedule::command('site:monitor')
     ->everyFiveMinutes()
@@ -74,3 +63,35 @@ Schedule::command('site:daily-digest')
     ->dailyAt('08:30')
     ->timezone('Asia/Tbilisi')
     ->withoutOverlapping(10);
+
+// Сначала выполняются короткие задачи 04:30, включая утреннюю сводку.
+// Долгий импорт заканчивается в переменное время. Разрешение действует только в день запуска (UTC).
+$followUps = ['sitemap:generate' => '05:30', 'prices:notify-drops' => '06:00'];
+$night = now('UTC')->startOfDay();
+$nightKey = 'catalog:post-import:'.$night->toDateString();
+$expires = $night->copy()->addDay();
+
+foreach ($followUps as $command => $earliest) {
+    $started = $nightKey.':'.$command;
+    Schedule::command($command)->everyFiveMinutes()->withoutOverlapping()
+        ->when(static fn (): bool => now('UTC')->format('H:i') >= $earliest
+            && Cache::has($nightKey) && ! Cache::has($started))
+        ->before(static function () use ($started, $expires): void {
+            // Отмечаем старт до отправки, чтобы не повторить частично выполненную рассылку.
+            if (! Cache::add($started, true, $expires)) {
+                throw new RuntimeException('Не удалось зарезервировать запуск '.$started);
+            }
+        });
+}
+
+$import = Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapping()
+    ->onSuccess(static function () use ($nightKey, $expires): void {
+        if (now('UTC')->lt($expires)) {
+            Cache::put($nightKey, true, $expires);
+        }
+    });
+
+Schedule::command('site:warm --keep-existing')
+    ->hourlyAt(15)
+    ->withoutOverlapping(10)
+    ->skip(static fn (): bool => $import->mutex->exists($import));
