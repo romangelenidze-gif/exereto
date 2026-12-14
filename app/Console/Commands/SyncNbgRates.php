@@ -3,14 +3,21 @@
 namespace App\Console\Commands;
 
 use App\Services\CurrencyService;
+use App\Services\SystemMonitorService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class SyncNbgRates extends Command
 {
+    public const RETRY_KEY = 'currency:nbg:retry';
+
     protected $signature = 'currency:sync-nbg';
+
     protected $description = 'Синхронизирует официальный курс EUR → GEL из API Национального банка Грузии (NBG)';
 
     public function handle(CurrencyService $currency): int
@@ -18,62 +25,54 @@ class SyncNbgRates extends Command
         $url = 'https://nbg.gov.ge/gw/api/ct/monetarypolicy/currencies/en/json/?currencies=EUR';
 
         try {
-            $response = Http::timeout(10)
-                ->retry(2, 500)
+            $currency->activateDueRate();
+            $response = Http::connectTimeout(4)
+                ->timeout(10)
+                ->retry([750, 2000], when: static fn (\Throwable $e): bool => $e instanceof ConnectionException || ($e instanceof RequestException &&
+                        ($e->response->serverError() || in_array($e->response->status(), [408, 429], true)))
+                )
                 ->acceptJson()
-                ->get($url);
+                ->get($url)
+                ->throw();
 
-            if (!$response->successful()) {
-                $this->error('NBG API HTTP ' . $response->status());
-                return self::FAILURE;
+            $eur = collect($response->json('0.currencies', []))->firstWhere('code', 'EUR');
+            $quantity = $eur['quantity'] ?? 1;
+            if (! is_numeric($eur['rate'] ?? null) || ! is_numeric($quantity) || $quantity <= 0) {
+                throw new \UnexpectedValueException('Missing or invalid EUR rate/quantity.');
             }
 
-            $payload = $response->json();
-            $currencies = $payload[0]['currencies'] ?? [];
-            $eur = null;
-
-            foreach ($currencies as $item) {
-                if (strtoupper((string) ($item['code'] ?? '')) === 'EUR') {
-                    $eur = $item;
-                    break;
-                }
+            $rate = round((float) $eur['rate'] / $quantity, 6);
+            if (! is_finite($rate) || $rate < 1.5 || $rate > 10.0) {
+                throw new \UnexpectedValueException('EUR/GEL outside allowed range.');
             }
 
-            if (!$eur || empty($eur['rate'])) {
-                $this->error('EUR rate not found in NBG response.');
-                return self::FAILURE;
+            $rawDate = $eur['validFromDate'] ?? $response->json('0.date');
+            if (! is_string($rawDate) || ! preg_match('/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.0+)?Z?)?$/D', $rawDate)
+                || ! checkdate((int) substr($rawDate, 5, 2), (int) substr($rawDate, 8, 2), (int) $rawDate)) {
+                throw new \UnexpectedValueException('Invalid NBG effective date.');
             }
 
-            $quantity = max(1, (int) ($eur['quantity'] ?? 1));
-            $unitRate = round((float) $eur['rate'] / $quantity, 6);
-
-            // Защита от битого ответа API
-            if ($unitRate < 1.5 || $unitRate > 10.0) {
-                $this->error("Unexpected EUR/GEL rate: {$unitRate}");
-                return self::FAILURE;
+            $date = Carbon::parse($rawDate, 'UTC')->toDateString();
+            if ($date > now('UTC')->addDay()->toDateString()) {
+                throw new \UnexpectedValueException('Unexpected future NBG date.');
             }
 
-            $rawDate = $eur['validFromDate'] ?? $payload[0]['date'] ?? null;
-            $rateDate = $rawDate ? Carbon::parse((string) $rawDate)->toDateString() : now()->toDateString();
+            $currency->storeNbgRate($rate, $date);
+            Cache::forget(self::RETRY_KEY);
+            $this->info("NBG EUR/GEL synced: 1 EUR = {$rate} GEL (valid from {$date})");
 
-            DB::table('exchange_rates')->updateOrInsert(
-                ['pair' => 'EUR_GEL'],
-                [
-                    'rate' => $unitRate,
-                    'source' => 'nbg',
-                    'rate_date' => $rateDate,
-                    'fetched_at' => now(),
-                    'updated_at' => now(),
-                    'created_at' => now(),
-                ]
-            );
-
-            $currency->putRateCache($unitRate, $rateDate);
-
-            $this->info("NBG EUR/GEL synced: 1 EUR = {$unitRate} GEL (valid from {$rateDate})");
             return self::SUCCESS;
         } catch (\Throwable $e) {
-            $this->error('NBG sync failed: ' . $e->getMessage());
+            $reason = match (true) {
+                $e instanceof RequestException => 'HTTP '.$e->response->status(),
+                $e instanceof ConnectionException, $e instanceof \UnexpectedValueException => mb_substr($e->getMessage(), 0, 300),
+                default => $e::class.' ('.$e->getCode().')',
+            };
+            SystemMonitorService::recordNbgFailure($reason);
+            Log::error('NBG sync failed: '.$reason);
+            $this->error('NBG sync failed: '.$reason);
+            Cache::put(self::RETRY_KEY, true, now()->addHour());
+
             return self::FAILURE;
         }
     }

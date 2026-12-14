@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\ImageProxyService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 
 class WarmImageCacheCommand extends Command
 {
@@ -16,12 +17,16 @@ class WarmImageCacheCommand extends Command
     {
         $limit = max(1, (int) $this->option('limit'));
         $preset = (string) $this->option('preset');
-        if (!isset(ImageProxyService::PRESETS[$preset])) {
+        if (! isset(ImageProxyService::PRESETS[$preset])) {
             $this->error("Unknown preset: {$preset}");
+
             return self::FAILURE;
         }
 
         $urls = DB::table('feed_products')
+            ->where('is_active', true)
+            ->where('in_stock', true)
+            ->where('cascade_hidden', false)
             ->whereNotNull('image_url')
             ->where('image_url', '!=', '')
             ->orderByDesc('discount_percent')
@@ -31,32 +36,33 @@ class WarmImageCacheCommand extends Command
             ->unique()
             ->values();
 
-        $warmed = 0;
-        $skipped = 0;
-        $failed = 0;
-
-        foreach ($urls as $sourceUrl) {
-            $proxyUrl = ImageProxyService::url((string) $sourceUrl, $preset);
-            if (!preg_match('#^/img-cache/(card|pdp)/([a-f0-9]{2})/([a-f0-9]{2})/([a-f0-9]{40})\.webp#', $proxyUrl, $m)) {
-                $skipped++;
+        $members = [];
+        $ownHost = strtolower((string) parse_url(config('app.url'), PHP_URL_HOST));
+        foreach ($urls as $url) {
+            $url = trim($url);
+            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+            if (! preg_match('#^https?://#i', $url) || $host === '' || $host === $ownHost || ImageProxyService::isDeniedHost($host)) {
                 continue;
             }
 
-            $destPath = $proxy->cacheAbsolutePath($m[1], $m[2], $m[3], $m[4]);
-            if (is_file($destPath) && filesize($destPath) > 0) {
-                $skipped++;
-                continue;
-            }
-
-            $webp = $proxy->fetchProcessAndCache((string) $sourceUrl, $preset, $destPath);
-            if ($webp !== null) {
-                $warmed++;
-            } else {
-                $failed++;
+            $path = $proxy->buildCachePath($preset, $url);
+            if (! is_file($path) || filesize($path) === 0) {
+                $members[] = $preset.'|'.$url;
             }
         }
 
-        $this->info("Image cache warm ({$preset}): warmed={$warmed}, skipped={$skipped}, failed={$failed}.");
+        $queued = 0;
+        if ($members !== []) {
+            $redis = Redis::connection();
+            $queue = config('image_proxy.queue_key', 'exereto:img_warm:queue');
+            $capacity = max(500, (int) config('image_proxy.queue_max_size', 5000));
+            $remaining = max(0, $capacity - (int) $redis->scard($queue));
+            if ($remaining > 0) {
+                $queued = (int) $redis->sadd($queue, ...array_slice($members, 0, $remaining));
+            }
+        }
+
+        $this->info("Image cache warm ({$preset}): queued={$queued}, skipped=".($urls->count() - $queued).'.');
 
         return self::SUCCESS;
     }

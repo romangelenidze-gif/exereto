@@ -28,12 +28,16 @@ class SystemMonitorService
     ];
 
     public const SLOW_SQL_MS = 800;
+
     public const SLOW_HTTP_MS = 1500;
 
-    /** @var array<string, array{id: int, started_at: float}> */
+    /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string}> */
     private static array $activeCommands = [];
+
     private static ?bool $tablesReady = null;
+
     private static bool $recordingSlow = false;
+
     private static int $slowWritesThisRequest = 0;
 
     public static function registerHooks(Application $app): void
@@ -41,10 +45,10 @@ class SystemMonitorService
         // 1. Автотрекинг ночных и служебных команд
         Event::listen(CommandStarting::class, function (CommandStarting $event): void {
             $cmd = (string) ($event->command ?? '');
-            if (!in_array($cmd, self::TRACKED_COMMANDS, true)) {
+            if (! in_array($cmd, self::TRACKED_COMMANDS, true)) {
                 return;
             }
-            if (!self::hasMonitoringTables()) {
+            if (! self::hasMonitoringTables()) {
                 return;
             }
 
@@ -64,7 +68,7 @@ class SystemMonitorService
 
         Event::listen(CommandFinished::class, function (CommandFinished $event): void {
             $cmd = (string) ($event->command ?? '');
-            if (!isset(self::$activeCommands[$cmd])) {
+            if (! isset(self::$activeCommands[$cmd])) {
                 return;
             }
 
@@ -78,13 +82,9 @@ class SystemMonitorService
 
             try {
                 $svc = app(self::class);
-                if ($cmd === 'feeds:sync-all' && $ok) {
-                    $feedStats = $svc->computeFeedStats(true);
-                    $meta = [
-                        'total_active' => $feedStats['total_active'],
-                        'feeds' => $feedStats['counts_map'],
-                        'drops' => $feedStats['drops'],
-                    ];
+                if ($cmd === 'feeds:sync-all' && $ok && isset($run['audit'])) {
+                    $meta = $run['audit'];
+                    $meta['drops'] = $svc->computeFeedStats($meta)['drops'];
                 } elseif ($cmd === 'showcase:sync-trends' && $ok && Schema::hasTable('showcase_trend_rules')) {
                     $row = DB::table('showcase_trend_rules')
                         ->where('source', 'llm')
@@ -103,27 +103,27 @@ class SystemMonitorService
                         'exit_code' => $exitCode,
                         'duration_ms' => $durationMs,
                         'meta' => $meta !== null ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null,
-                        'error_summary' => $ok ? null : "Exit code {$exitCode}",
+                        'error_summary' => $ok ? null : ($run['error'] ?? "Exit code {$exitCode}"),
                         'finished_at' => now(),
                     ]);
 
-                // Мгновенный Telegram-алерт при падении критической ночной команды или просадке фида > 40%
-                if (!$ok && in_array($cmd, ['feeds:sync-all', 'showcase:sync-trends', 'site:warm', 'sitemap:generate'], true)) {
+                // Мгновенный Telegram-алерт при падении критической команды, просадке или исчезновении фида
+                if (! $ok && in_array($cmd, ['feeds:sync-all', 'showcase:sync-trends', 'site:warm', 'sitemap:generate'], true)) {
                     $svc->sendTelegramAlert(
                         "cmd_fail:{$cmd}",
                         "Сбой задачи {$cmd}",
-                        "Команда <code>{$cmd}</code> завершилась с кодом <b>{$exitCode}</b> за " . round($durationMs / 1000, 1) . 'с.',
+                        "Команда <code>{$cmd}</code> завершилась с кодом <b>{$exitCode}</b> за ".round($durationMs / 1000, 1).'с.',
                         180
                     );
-                } elseif ($cmd === 'feeds:sync-all' && !empty($meta['drops'])) {
+                } elseif ($cmd === 'feeds:sync-all' && ! empty($meta['drops'])) {
                     $lines = [];
                     foreach ($meta['drops'] as $d) {
                         $lines[] = "• <b>{$d['feed']}</b>: {$d['prev']} → {$d['now']} ({$d['delta_pct']}%)";
                     }
                     $svc->sendTelegramAlert(
-                        'feed_drop:' . now()->format('Y-m-d'),
+                        'feed_drop:'.now()->format('Y-m-d'),
                         'Резкая просадка товаров в фидах',
-                        "После ночного синка обнаружено падение более 40%:\n" . implode("\n", $lines),
+                        "После ночного синка обнаружено падение на 40% и более:\n".implode("\n", $lines),
                         720
                     );
                 }
@@ -149,7 +149,7 @@ class SystemMonitorService
             $prefix = $app->runningInConsole() ? '[cli] ' : '[web] ';
             self::recordSlowEvent(
                 'sql',
-                mb_substr($prefix . $normalized, 0, 250),
+                mb_substr($prefix.$normalized, 0, 250),
                 (int) round($query->time),
                 $app->runningInConsole()
                     ? implode(' ', array_slice((array) ($_SERVER['argv'] ?? []), 1, 4))
@@ -158,7 +158,7 @@ class SystemMonitorService
         });
 
         // 3. Хук медленных HTTP-запросов (>= 1500 мс)
-        if (!$app->runningInConsole()) {
+        if (! $app->runningInConsole()) {
             try {
                 $kernel = $app->make(HttpKernel::class);
                 if (method_exists($kernel, 'whenRequestLifecycleIsLongerThan')) {
@@ -166,14 +166,14 @@ class SystemMonitorService
                         CarbonInterval::milliseconds(self::SLOW_HTTP_MS),
                         function ($startedAt, $request, $response): void {
                             $ms = (int) round($startedAt->diffInMilliseconds(now()));
-                            $path = '/' . ltrim((string) $request->path(), '/');
-                            $sig = strtoupper((string) $request->method()) . ' ' . $path;
+                            $path = '/'.ltrim((string) $request->path(), '/');
+                            $sig = strtoupper((string) $request->method()).' '.$path;
                             $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 0;
                             self::recordSlowEvent(
                                 'request',
                                 mb_substr($sig, 0, 250),
                                 $ms,
-                                "HTTP {$status} | " . mb_substr((string) $request->fullUrl(), 0, 400)
+                                "HTTP {$status} | ".mb_substr((string) $request->fullUrl(), 0, 400)
                             );
                         }
                     );
@@ -185,15 +185,15 @@ class SystemMonitorService
 
     public static function recordSlowEvent(string $type, string $signature, int $durationMs, ?string $context = null): void
     {
-        if (self::$recordingSlow || !self::hasMonitoringTables()) {
+        if (self::$recordingSlow || ! self::hasMonitoringTables()) {
             return;
         }
 
         self::$recordingSlow = true;
         self::$slowWritesThisRequest++;
         try {
-            $dedupKey = 'sysmon:slow:' . md5($type . '|' . $signature);
-            if (!Cache::add($dedupKey, 1, now()->addSeconds(15))) {
+            $dedupKey = 'sysmon:slow:'.md5($type.'|'.$signature);
+            if (! Cache::add($dedupKey, 1, now()->addSeconds(15))) {
                 return;
             }
 
@@ -226,6 +226,26 @@ class SystemMonitorService
         return self::$tablesReady;
     }
 
+    public function currencyStatus(): array
+    {
+        if (! Schema::hasTable('exchange_rates')) {
+            return [];
+        }
+
+        $rates = DB::table('exchange_rates')->whereIn('pair', ['EUR_GEL', CurrencyService::PENDING_PAIR])->get()->keyBy('pair');
+        $active = $rates->get('EUR_GEL');
+        $pending = $rates->get(CurrencyService::PENDING_PAIR);
+        $lastFetch = $rates->max('fetched_at');
+
+        return [
+            'rate' => $active->rate ?? null, 'date' => $active->rate_date ?? null,
+            'next_rate' => $pending->rate ?? null, 'next_date' => $pending->rate_date ?? null,
+            'fetched_at' => $lastFetch,
+            'stale' => ! $active || ! $lastFetch || $lastFetch < now()->subDay()->toDateTimeString()
+                || ($pending && $pending->rate_date <= now('UTC')->toDateString()),
+        ];
+    }
+
     /**
      * Сбор всех живых метрик сервера, сайта, очередей, LLM и логов.
      *
@@ -235,7 +255,7 @@ class SystemMonitorService
     {
         $http = ['status' => null, 'ms' => null, 'cache' => null, 'error' => null];
         if ($includeHttpProbe) {
-            $url = rtrim((string) config('app.url', 'https://exereto.com'), '/') . '/';
+            $url = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/';
             $t0 = microtime(true);
             try {
                 $resp = Http::connectTimeout(3)
@@ -321,7 +341,7 @@ class SystemMonitorService
         $meiliHost = rtrim((string) (config('scout.meilisearch.host') ?: env('MEILISEARCH_HOST', 'http://127.0.0.1:7700')), '/');
         $mt0 = microtime(true);
         try {
-            $mr = Http::connectTimeout(2)->timeout(3)->get($meiliHost . '/health');
+            $mr = Http::connectTimeout(2)->timeout(3)->get($meiliHost.'/health');
             $meiliMs = (int) round((microtime(true) - $mt0) * 1000);
             $meiliOk = $mr->successful() && ($mr->json('status') === 'available');
         } catch (\Throwable) {
@@ -384,6 +404,7 @@ class SystemMonitorService
 
         return [
             'captured_at' => now(),
+            'currency' => $this->currencyStatus(),
             'http' => $http,
             'infra' => [
                 'load_1m' => $load[0] !== null ? round((float) $load[0], 2) : null,
@@ -443,6 +464,7 @@ class SystemMonitorService
                 'errors_15m' => $m['logs']['errors_15m'],
                 'slow_events_15m' => $m['slow']['last_15m'],
                 'meta' => json_encode([
+                    'activity' => ServerActivity::counters(),
                     'http_error' => $m['http']['error'],
                     'meili_ms' => $m['infra']['meili_ms'],
                     'oldest_job_age_min' => $m['queues']['oldest_age_min'],
@@ -477,7 +499,7 @@ class SystemMonitorService
         // 1. Доступность сайта
         $status = $m['http']['status'];
         if ($status !== null && $status !== 200) {
-            $err = $m['http']['error'] ? "\nОшибка: <code>" . e($m['http']['error']) . '</code>' : '';
+            $err = $m['http']['error'] ? "\nОшибка: <code>".e($m['http']['error']).'</code>' : '';
             if ($this->sendTelegramAlert(
                 'site_down',
                 "Сайт недоступен (HTTP {$status})",
@@ -552,7 +574,7 @@ class SystemMonitorService
             if ($this->sendTelegramAlert(
                 'log_error_spike',
                 "Всплеск ошибок в laravel.log ({$m['logs']['errors_15m']} за 15 мин)",
-                "Последняя частая ошибка:\n<code>" . e(mb_substr($top, 0, 220)) . '</code>',
+                "Последняя частая ошибка:\n<code>".e(mb_substr($top, 0, 220)).'</code>',
                 60
             )) {
                 $sent[] = 'log_error_spike';
@@ -569,6 +591,13 @@ class SystemMonitorService
             )) {
                 $sent[] = 'gemini_key_missing';
             }
+        }
+
+        if (($m['currency']['stale'] ?? false) && $this->sendTelegramAlert(
+            'currency_stale', 'Проверьте курс EUR/GEL',
+            'Нет действующего курса, пропущена активация или NBG не обновлялся более 24 часов.', 360
+        )) {
+            $sent[] = 'currency_stale';
         }
 
         return $sent;
@@ -595,7 +624,7 @@ class SystemMonitorService
             } catch (\Throwable) {
             }
 
-            if (is_array($res) && !empty($res[0]['en']) && !empty($res[0]['ru']) && !empty($res[0]['ka'])) {
+            if (is_array($res) && ! empty($res[0]['en']) && ! empty($res[0]['ru']) && ! empty($res[0]['ka'])) {
                 return [
                     'ok' => true,
                     'ms' => $ms,
@@ -623,89 +652,73 @@ class SystemMonitorService
         }
     }
 
-    /**
-     * Статистика по активным товарам каждого фида с дельтой относительно прошлого ночного синка.
-     *
-     * @return array{total_active: int, feeds: array<int, array<string, mixed>>, counts_map: array<string, int>, drops: array<int, array<string, mixed>>}
-     */
-    public function computeFeedStats(bool $forceRefresh = false): array
+    public static function recordNbgFailure(string $reason): void
     {
-        $cacheKey = 'sysmon:feed_stats.v1';
-        if ($forceRefresh) {
-            Cache::forget($cacheKey);
+        if (isset(self::$activeCommands['currency:sync-nbg'])) {
+            self::$activeCommands['currency:sync-nbg']['error'] = $reason;
+        }
+    }
+
+    /** Reuse the aggregate already calculated by feeds:audit inside feeds:sync-all. */
+    public static function recordFeedAudit(iterable $rows): void
+    {
+        if (! isset(self::$activeCommands['feeds:sync-all'])) {
+            return;
+        }
+        $counts = [];
+        $missing = [];
+        foreach ($rows as $row) {
+            if ($row->available > 0) {
+                $counts[$row->feed] = (int) $row->available;
+                $missing[$row->feed] = (int) $row->no_img;
+            }
+        }
+        self::$activeCommands['feeds:sync-all']['audit'] = [
+            'feeds' => $counts, 'no_img' => $missing, 'total_active' => array_sum($counts),
+        ];
+    }
+
+    /** The in-progress audit has not yet been saved when CommandFinished runs. */
+    public function computeFeedStats(?array $audit = null): array
+    {
+        $snapshots = [];
+        if (Schema::hasTable('system_task_runs')) {
+            $runs = DB::table('system_task_runs')->where('command', 'feeds:sync-all')
+                ->where('status', 'ok')->whereNotNull('meta')->orderByDesc('id')
+                ->limit(2)->get(['meta', 'finished_at']);
+            foreach ($runs as $run) {
+                $meta = json_decode($run->meta, true);
+                if (is_array($meta['feeds'] ?? null)) {
+                    $snapshots[] = ['captured_at' => $run->finished_at] + $meta;
+                }
+            }
+        }
+        if ($audit !== null) {
+            array_unshift($snapshots, $audit);
         }
 
-        return Cache::remember($cacheKey, now()->addMinutes(30), function (): array {
-            if (!Schema::hasTable('feed_products')) {
-                return ['total_active' => 0, 'feeds' => [], 'counts_map' => [], 'drops' => []];
-            }
-
-            $rows = DB::table('feed_products')
-                ->where('is_active', 1)
-                ->where('in_stock', 1)
-                ->selectRaw("feed, COUNT(*) as cnt, SUM(CASE WHEN image_url IS NULL OR image_url = '' THEN 1 ELSE 0 END) as no_img")
-                ->groupBy('feed')
-                ->orderByDesc('cnt')
-                ->get();
-
-            // Берём предыдущий успешный снимок фидов из system_task_runs
-            $prevCounts = [];
-            if (Schema::hasTable('system_task_runs')) {
-                $prevRun = DB::table('system_task_runs')
-                    ->where('command', 'feeds:sync-all')
-                    ->where('status', 'ok')
-                    ->whereNotNull('meta')
-                    ->orderByDesc('id')
-                    ->first();
-                if ($prevRun && !empty($prevRun->meta)) {
-                    $decoded = json_decode((string) $prevRun->meta, true);
-                    if (is_array($decoded['feeds'] ?? null)) {
-                        $prevCounts = $decoded['feeds'];
-                    }
-                }
-            }
-
-            $feeds = [];
-            $countsMap = [];
-            $drops = [];
-            $totalActive = 0;
-
-            foreach ($rows as $row) {
-                $name = (string) $row->feed;
-                $cnt = (int) $row->cnt;
-                $noImg = (int) $row->no_img;
-                $totalActive += $cnt;
-                $countsMap[$name] = $cnt;
-
-                $prev = isset($prevCounts[$name]) ? (int) $prevCounts[$name] : null;
-                $deltaPct = ($prev !== null && $prev > 0) ? round((($cnt - $prev) / $prev) * 100, 1) : null;
-
-                $entry = [
-                    'feed' => $name,
-                    'count' => $cnt,
-                    'prev' => $prev,
-                    'delta_pct' => $deltaPct,
-                    'no_img' => $noImg,
-                ];
-                $feeds[] = $entry;
-
-                if ($prev !== null && $prev >= 50 && $deltaPct !== null && $deltaPct <= -40.0) {
-                    $drops[] = [
-                        'feed' => $name,
-                        'prev' => $prev,
-                        'now' => $cnt,
-                        'delta_pct' => $deltaPct,
-                    ];
-                }
-            }
-
-            return [
-                'total_active' => $totalActive,
-                'feeds' => $feeds,
-                'counts_map' => $countsMap,
-                'drops' => $drops,
+        $counts = $snapshots[0]['feeds'] ?? [];
+        $previous = $snapshots[1]['feeds'] ?? [];
+        $all = $counts + array_fill_keys(array_keys($previous), 0);
+        arsort($all);
+        $feeds = [];
+        $drops = [];
+        foreach ($all as $name => $count) {
+            $prev = $previous[$name] ?? null;
+            $delta = $prev > 0 ? round(100 * ($count - $prev) / $prev, 1) : null;
+            $feeds[] = [
+                'feed' => $name, 'count' => $count, 'prev' => $prev, 'delta_pct' => $delta,
+                'no_img' => $snapshots[0]['no_img'][$name] ?? null,
             ];
-        });
+            if ($prev > 0 && ($count === 0 || ($prev >= 50 && $count * 100 <= $prev * 60))) {
+                $drops[] = ['feed' => $name, 'prev' => $prev, 'now' => $count, 'delta_pct' => $delta];
+            }
+        }
+
+        return [
+            'captured_at' => $snapshots[0]['captured_at'] ?? null,
+            'total_active' => array_sum($counts), 'feeds' => $feeds, 'counts_map' => $counts, 'drops' => $drops,
+        ];
     }
 
     /**
@@ -716,14 +729,14 @@ class SystemMonitorService
     public function parseLogErrors(): array
     {
         $logPath = storage_path('logs/laravel.log');
-        if (!is_file($logPath) || !is_readable($logPath)) {
+        if (! is_file($logPath) || ! is_readable($logPath)) {
             return ['errors_15m' => 0, 'errors_24h' => 0, 'llm_warnings_24h' => 0, 'grouped_24h' => []];
         }
 
         $maxBytes = 524288; // 512 KB
         $size = (int) (@filesize($logPath) ?: 0);
         $fh = @fopen($logPath, 'rb');
-        if (!$fh) {
+        if (! $fh) {
             return ['errors_15m' => 0, 'errors_24h' => 0, 'llm_warnings_24h' => 0, 'grouped_24h' => []];
         }
         if ($size > $maxBytes) {
@@ -741,7 +754,7 @@ class SystemMonitorService
         $grouped = [];
 
         foreach (preg_split('/\r\n|\r|\n/', $chunk) ?: [] as $line) {
-            if (!preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+[a-zA-Z0-9_-]+\.(ERROR|CRITICAL|ALERT|EMERGENCY|WARNING):\s+(.*)$/', $line, $m)) {
+            if (! preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+[a-zA-Z0-9_-]+\.(ERROR|CRITICAL|ALERT|EMERGENCY|WARNING):\s+(.*)$/', $line, $m)) {
                 continue;
             }
             $ts = strtotime($m[1]);
@@ -756,6 +769,7 @@ class SystemMonitorService
                 if (preg_match('/gemini|groq|TranslateFeedEntitiesJob|HomeTrendSync/i', $msg)) {
                     $llmWarnings24h++;
                 }
+
                 continue;
             }
 
@@ -767,9 +781,9 @@ class SystemMonitorService
             // Группировка дублей (убираем JSON-хвост контекста)
             $clean = preg_replace('/\s*\{.*$/u', '', $msg) ?? $msg;
             $clean = mb_substr(trim($clean), 0, 180);
-            $key = md5($level . '|' . $clean);
+            $key = md5($level.'|'.$clean);
 
-            if (!isset($grouped[$key])) {
+            if (! isset($grouped[$key])) {
                 $grouped[$key] = [
                     'level' => $level,
                     'message' => $clean,
@@ -799,7 +813,7 @@ class SystemMonitorService
     {
         $m = $this->collectLiveMetrics(true);
         $llmProbe = $withLiveLlm ? $this->probeLlmLive() : null;
-        $feedStats = $this->computeFeedStats(false);
+        $feedStats = $this->computeFeedStats();
 
         // Статистика 24ч по снимкам
         $avgMs = $m['http']['ms'] ?? 0;
@@ -841,16 +855,18 @@ class SystemMonitorService
                 if ($r->status === 'failed') {
                     $hasFailedTask = true;
                 }
-                $dur = $r->duration_ms !== null ? round($r->duration_ms / 1000, 1) . 'с' : '—';
+                $dur = $r->duration_ms !== null ? round($r->duration_ms / 1000, 1).'с' : '—';
                 $taskLines[] = "{$icon} <code>{$r->command}</code> ({$dur})";
             }
         }
 
         $hasProblems = $hasFailedTask
+            || ($m['currency']['stale'] ?? true)
+            || ! empty($feedStats['drops'])
             || ($m['queues']['failed'] > 0)
-            || !$m['infra']['meili_ok']
+            || ! $m['infra']['meili_ok']
             || ($m['http']['status'] !== 200)
-            || ($llmProbe !== null && !$llmProbe['ok'])
+            || ($llmProbe !== null && ! $llmProbe['ok'])
             || ($downtimeChecks > 0);
 
         $headerEmoji = $hasProblems ? '🟡' : '🟢';
@@ -859,9 +875,9 @@ class SystemMonitorService
         $lines = [];
         $lines[] = "{$headerEmoji} <b>Exereto — Утренняя сводка ({$dateStr})</b>";
         $lines[] = '';
-        $lines[] = '<b>🌐 Сайт (24ч):</b> HTTP ' . ($m['http']['status'] ?? '—')
-            . " | avg {$avgMs} мс | p95 {$p95Ms} мс"
-            . ($downtimeChecks > 0 ? " | ⚠️ сбоев: {$downtimeChecks}/{$totalChecks}" : ' | сбоев: 0');
+        $lines[] = '<b>🌐 Сайт (24ч):</b> HTTP '.($m['http']['status'] ?? '—')
+            ." | avg {$avgMs} мс | p95 {$p95Ms} мс"
+            .($downtimeChecks > 0 ? " | ⚠️ сбоев: {$downtimeChecks}/{$totalChecks}" : ' | сбоев: 0');
 
         if ($llmProbe !== null) {
             $llmIcon = $llmProbe['ok'] ? '✅' : '❌';
@@ -870,20 +886,24 @@ class SystemMonitorService
             $lines[] = "<b>🤖 LLM:</b> {$m['llm']['gemini_model']} | переведено 24ч: <b>{$m['llm']['translations_24h']}</b> | warn: {$m['llm']['warnings_24h']}";
         }
 
-        $lines[] = "<b>⚙️ Очереди:</b> pending {$m['queues']['pending']} | failed <b>{$m['queues']['failed']}</b> | Meilisearch: " . ($m['infra']['meili_ok'] ? 'OK' : '❌ DOWN');
-        $lines[] = '<b>📦 Каталог:</b> ' . number_format($feedStats['total_active'], 0, '.', ' ') . ' активных товаров (' . count($feedStats['feeds']) . ' фидов)';
+        $lines[] = "<b>⚙️ Очереди:</b> pending {$m['queues']['pending']} | failed <b>{$m['queues']['failed']}</b> | Meilisearch: ".($m['infra']['meili_ok'] ? 'OK' : '❌ DOWN');
+        $lines[] = '<b>EUR/GEL:</b> '.($m['currency']['rate'] ?? '—').' с '.($m['currency']['date'] ?? '—')
+            .(($m['currency']['stale'] ?? true) ? ' ⚠️ Проверьте обновление' : '');
+        $lines[] = '<b>📦 Каталог:</b> '.($feedStats['captured_at'] === null
+            ? 'ожидается первый успешный синк'
+            : number_format($feedStats['total_active'], 0, '.', ' ').' активных товаров ('.count($feedStats['counts_map']).' фидов)');
 
-        if (!empty($feedStats['drops'])) {
+        if (! empty($feedStats['drops'])) {
             foreach ($feedStats['drops'] as $d) {
                 $lines[] = "   ⚠️ Просадка <b>{$d['feed']}</b>: {$d['prev']} → {$d['now']} ({$d['delta_pct']}%)";
             }
         }
 
-        $lines[] = '<b>🖥 VPS:</b> Load ' . ($m['infra']['load_1m'] ?? '—')
-            . ' | RAM ' . ($m['infra']['ram_used_pct'] ?? '—') . '%'
-            . ' | Disk ' . ($m['infra']['disk_used_pct'] ?? '—') . '%'
-            . ' | /dev/shm ' . ($m['infra']['shm_used_pct'] ?? '—') . '%'
-            . ' | Redis ' . ($m['infra']['redis_mb'] ?? '—') . ' МБ';
+        $lines[] = '<b>🖥 VPS:</b> Load '.($m['infra']['load_1m'] ?? '—')
+            .' | RAM '.($m['infra']['ram_used_pct'] ?? '—').'%'
+            .' | Disk '.($m['infra']['disk_used_pct'] ?? '—').'%'
+            .' | /dev/shm '.($m['infra']['shm_used_pct'] ?? '—').'%'
+            .' | Redis '.($m['infra']['redis_mb'] ?? '—').' МБ';
 
         $lines[] = "<b>🔎 Логи и тормоза (24ч):</b> ошибок {$m['logs']['errors_24h']} | медленных запросов/SQL: {$m['slow']['last_24h']}";
 
@@ -895,7 +915,7 @@ class SystemMonitorService
             }
         }
 
-        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/') . '/admin/system-command-center';
+        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/admin/system-command-center';
         $lines[] = '';
         $lines[] = "<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
 
@@ -904,17 +924,18 @@ class SystemMonitorService
 
     public function sendTelegramAlert(string $dedupKey, string $title, string $body, int $cooldownMinutes = 60): bool
     {
-        $lockKey = 'sysmon:alert:' . md5($dedupKey);
-        if (!Cache::add($lockKey, now()->toIso8601String(), now()->addMinutes($cooldownMinutes))) {
+        $lockKey = 'sysmon:alert:'.md5($dedupKey);
+        if (! Cache::add($lockKey, now()->toIso8601String(), now()->addMinutes($cooldownMinutes))) {
             return false;
         }
 
-        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/') . '/admin/system-command-center';
-        $msg = "🚨 <b>Exereto Alert: " . e($title) . "</b>\n\n{$body}\n\n<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
+        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/admin/system-command-center';
+        $msg = '🚨 <b>Exereto Alert: '.e($title)."</b>\n\n{$body}\n\n<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
 
         $res = $this->sendTelegramRaw($msg);
-        if (!$res['ok']) {
+        if (! $res['ok']) {
             Cache::forget($lockKey);
+
             return false;
         }
 
@@ -947,7 +968,7 @@ class SystemMonitorService
                 return ['ok' => true, 'error' => null];
             }
 
-            return ['ok' => false, 'error' => 'HTTP ' . $res->status() . ': ' . mb_substr($res->body(), 0, 180)];
+            return ['ok' => false, 'error' => 'HTTP '.$res->status().': '.mb_substr($res->body(), 0, 180)];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => mb_substr($e->getMessage(), 0, 180)];
         }
@@ -965,6 +986,7 @@ class SystemMonitorService
         // Последний снимок HTTP-пробы
         $latestSnap = null;
         $snapshots24h = [];
+        $activity = [];
         $httpStats24h = ['avg_ms' => null, 'p95_ms' => null, 'max_ms' => null, 'downtime' => 0, 'total' => 0];
 
         if (Schema::hasTable('system_health_snapshots')) {
@@ -973,6 +995,7 @@ class SystemMonitorService
                 ->orderBy('captured_at')
                 ->get();
 
+            $activity = ServerActivity::summarize($rows);
             $times = [];
             foreach ($rows as $row) {
                 $latestSnap = $row;
@@ -1000,14 +1023,14 @@ class SystemMonitorService
             }
         }
 
-        // Последние запуски каждой отслеживаемой команды + история 15 последних
+        // Последние запуски каждой отслеживаемой команды + история 12 последних
         $latestTasks = [];
         $recentTasks = [];
         if (Schema::hasTable('system_task_runs')) {
-            $allRecent = DB::table('system_task_runs')
-                ->orderByDesc('id')
-                ->limit(40)
-                ->get();
+            $recentIds = DB::table('system_task_runs')->orderByDesc('id')->limit(12)->pluck('id');
+            $latestIds = DB::table('system_task_runs')->selectRaw('MAX(id)')->groupBy('command');
+            $allRecent = DB::table('system_task_runs')->whereIn('id', $latestIds)
+                ->orWhereIn('id', $recentIds)->orderByDesc('id')->get();
 
             foreach ($allRecent as $r) {
                 $item = [
@@ -1020,7 +1043,7 @@ class SystemMonitorService
                     'finished_at' => $r->finished_at ? (string) $r->finished_at : null,
                     'error_summary' => $r->error_summary,
                 ];
-                if (!isset($latestTasks[$item['command']])) {
+                if (! isset($latestTasks[$item['command']])) {
                     $latestTasks[$item['command']] = $item;
                 }
                 if (count($recentTasks) < 12) {
@@ -1060,10 +1083,11 @@ class SystemMonitorService
             'live' => $live,
             'latest_snap' => $latestSnap ? (array) $latestSnap : null,
             'http_stats_24h' => $httpStats24h,
+            'activity' => $activity,
             'snapshots_24h' => array_slice($snapshots24h, -48), // последние 48 точек (~4 ч при шаге 5 мин)
             'latest_tasks' => $latestTasks,
             'recent_tasks' => $recentTasks,
-            'feed_stats' => $this->computeFeedStats(false),
+            'feed_stats' => $this->computeFeedStats(),
             'top_slow_requests' => $topSlowRequests,
             'top_slow_sql' => $topSlowSql,
             'telegram_configured' => trim((string) config('services.telegram.bot_token', '')) !== ''

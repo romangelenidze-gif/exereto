@@ -14,7 +14,15 @@
         $slowSql = $data['top_slow_sql'] ?? [];
         $tgOk = (bool) ($data['telegram_configured'] ?? false);
 
-        $siteOk = $snap === null || (int) ($snap['http_status'] ?? 200) === 200;
+        $currency = $live['currency'] ?? [];
+        $activity = $data['activity'] ?? [];
+        $outage = ($snap !== null && (int) $snap['http_status'] !== 200)
+            || !($infra['meili_ok'] ?? false) || ($queues['oldest_age_min'] ?? 0) >= 20;
+        $warning = !$snap || ($snap['captured_at'] ?? '') < now()->subMinutes(15)->toDateTimeString()
+            || ($queues['failed'] ?? 0) > 0 || ($currency['stale'] ?? true)
+            || !empty($feedStats['drops']) || in_array('failed', array_column($latestTasks, 'status'), true)
+            || ($logs['errors_15m'] ?? 0) >= 10 || ($infra['disk_used_pct'] ?? 0) >= 85
+            || ($infra['shm_used_pct'] ?? 0) >= 80 || ($infra['ram_used_pct'] ?? 0) >= 92;
         $maxSnapMs = max(100, ...array_map(fn($s) => (int) ($s['http_ms'] ?? 0), $snaps ?: [['http_ms' => 100]]));
     @endphp
 
@@ -52,8 +60,8 @@
         {{-- Панель действий --}}
         <div class="ex-cc-bar">
             <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
-                <span class="ex-cc-badge {{ $siteOk && ($infra['meili_ok'] ?? false) && ($queues['failed'] ?? 0) === 0 ? 'ex-cc-ok' : 'ex-cc-err' }}">
-                    {{ $siteOk && ($infra['meili_ok'] ?? false) && ($queues['failed'] ?? 0) === 0 ? '● Система в норме' : '● Есть отклонения' }}
+                <span class="ex-cc-badge {{ $outage ? 'ex-cc-err' : ($warning ? 'ex-cc-warn' : 'ex-cc-ok') }}">
+                    {{ $outage ? '● Критическая проблема' : ($warning ? '● Требует внимания' : '● Система в норме') }}
                 </span>
                 <span class="ex-cc-badge {{ $tgOk ? 'ex-cc-ok' : 'ex-cc-warn' }}">
                     Telegram: {{ $tgOk ? 'подключён' : 'нужен TELEGRAM_ADMIN_CHAT_ID' }}
@@ -194,8 +202,34 @@
                         <span>Redis DB 1: <b>{{ $infra['redis_mb'] ?? '—' }} МБ</b> ({{ number_format((int) ($infra['redis_keys'] ?? 0), 0, '.', ' ') }} ключей)</span>
                         <span>Старшая задача в очереди: <b>{{ $queues['oldest_age_min'] ?? 0 }} мин</b></span>
                     </div>
+                    @if(isset($activity['swap_in']) || isset($activity['hit_pct']))
+                        <div class="ex-cc-sub" style="line-height:1.6">
+                            <b>По срезам за 24 часа</b> · пик RAM {{ $activity['peak_ram'] ?? '—' }}%<br>
+                            @isset($activity['hit_pct'])
+                                InnoDB · попадания в кеш <b>{{ $activity['hit_pct'] }}%</b> · пик чтений
+                                {{ $activity['peak_read_rate'] }}/с к {{ $activity['peak_time'] }} UTC<br>
+                            @endisset
+                            @isset($activity['swap_in'])
+                                SWAP · прочитано {{ number_format($activity['swap_in'], 0, '.', ' ') }} стр. · записано {{ number_format($activity['swap_out'], 0, '.', ' ') }} стр.
+                            @endisset
+                        </div>
+                    @endif
                 </div>
             </div>
+        </div>
+
+        <div class="ex-cc-card">
+            <div class="ex-cc-title">
+                <span>Курс EUR/GEL · NBG</span>
+                <span class="ex-cc-badge {{ ($currency['stale'] ?? true) ? 'ex-cc-warn' : 'ex-cc-ok' }}">
+                    {{ ($currency['stale'] ?? true) ? 'Проверьте обновление' : 'Обновляется' }}
+                </span>
+            </div>
+            <b>{{ $currency['rate'] ?? '—' }}</b> с {{ $currency['date'] ?? '—' }}
+            @if(isset($currency['next_rate']))
+                · Следующий курс <b>{{ $currency['next_rate'] }}</b> с {{ $currency['next_date'] }} UTC
+            @endif
+            <div class="ex-cc-sub">Последний успешный запрос · {{ $currency['fetched_at'] ?? '—' }} UTC</div>
         </div>
 
         {{-- 3. Ночные задачи + LLM детали --}}
@@ -223,6 +257,9 @@
                                         <span class="ex-cc-badge ex-cc-warn">идёт</span>
                                     @else
                                         <span class="ex-cc-badge ex-cc-err">FAIL ({{ $r['exit_code'] }})</span>
+                                        @if($r['error_summary'] && $cmd === 'currency:sync-nbg')
+                                            <div class="ex-cc-sub" style="max-width:16rem;overflow-wrap:anywhere">{{ $r['error_summary'] }}</div>
+                                        @endif
                                     @endif
                                 </td>
                                 <td>{{ $r && $r['duration_s'] !== null ? $r['duration_s'] . ' с' : '—' }}</td>
@@ -257,7 +294,8 @@
         {{-- 4. Каталог и фиды --}}
         <div class="ex-cc-card">
             <div class="ex-cc-title">
-                <span>Каталог по партнёрским фидам (активные в наличии)</span>
+                <span>Каталог по партнёрским фидам (активные в наличии)
+                    <small class="ex-cc-sub">· Снимок {{ $feedStats['captured_at'] ?? 'ещё не получен' }}</small></span>
                 <span class="ex-cc-sub">Всего: <b>{{ number_format((int) ($feedStats['total_active'] ?? 0), 0, '.', ' ') }}</b></span>
             </div>
             <div style="overflow-x:auto;">
@@ -282,7 +320,7 @@
                                         <span class="ex-cc-badge ex-cc-ok">+{{ $f['delta_pct'] }}%</span>
                                     @endif
                                 </td>
-                                <td style="color:{{ $f['no_img'] > 0 ? '#b45309' : 'inherit' }}">{{ $f['no_img'] }}</td>
+                                <td style="color:{{ $f['no_img'] > 0 ? '#b45309' : 'inherit' }}">{{ $f['no_img'] ?? '—' }}</td>
                             </tr>
                         @empty
                             <tr><td colspan="5" class="ex-cc-sub">Нет данных по фидам.</td></tr>

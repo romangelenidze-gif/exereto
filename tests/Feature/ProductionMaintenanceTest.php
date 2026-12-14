@@ -1,0 +1,190 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Console\Commands\SyncNbgRates;
+use App\Filament\Pages\SystemCommandCenter;
+use App\Models\User;
+use App\Services\CurrencyService;
+use App\Services\ServerActivity;
+use App\Services\SystemMonitorService;
+use Illuminate\Console\Events\CommandFinished;
+use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Sleep;
+use Livewire\Livewire;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\TestCase;
+
+class ProductionMaintenanceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_future_rate_waits_for_midnight_utc_and_survives_an_outage(): void
+    {
+        $this->travelTo('2026-12-14 18:00:00');
+        $currency = app(CurrencyService::class);
+        $currency->storeNbgRate(2.8029, '2026-12-12');
+        Sleep::fake();
+        Http::fakeSequence()->pushStatus(503)->push([['currencies' => [[
+            'code' => 'EUR', 'rate' => 27.844, 'quantity' => 10,
+            'validFromDate' => '2026-12-15T00:00:00.000Z',
+        ]]]])->pushStatus(503)->pushStatus(503)->pushStatus(503);
+
+        $this->artisan('currency:sync-nbg')->assertSuccessful();
+        $currency->activateDueRate();
+        $this->assertSame(2.8029, $currency->eurToGelRate());
+        $this->assertDatabaseHas('exchange_rates', ['pair' => 'EUR_GEL', 'rate_date' => '2026-12-12']);
+        $this->assertDatabaseHas('exchange_rates', ['pair' => CurrencyService::PENDING_PAIR, 'rate' => 2.7844]);
+        $this->travelTo('2026-12-15 00:00:00');
+        $this->artisan('currency:sync-nbg')->expectsOutputToContain('HTTP 503')->assertFailed();
+        Http::assertSentCount(5);
+        $this->assertTrue(Cache::has(SyncNbgRates::RETRY_KEY));
+        $this->assertDatabaseCount('exchange_rates', 1);
+        $this->assertSame(2.7844, app(CurrencyService::class)->eurToGelRate());
+        $this->assertFalse(app(SystemMonitorService::class)->currencyStatus()['stale']);
+        $this->travel(25)->hours();
+        $this->assertTrue(app(SystemMonitorService::class)->currencyStatus()['stale']);
+    }
+
+    public function test_bad_payload_and_older_rate_cannot_overwrite_last_valid_rate(): void
+    {
+        $this->travelTo('2026-12-14 12:00:00');
+        app(CurrencyService::class)->storeNbgRate(2.8, '2026-12-14');
+        Http::fakeSequence()->push([])->push([['date' => '2026-12-13', 'currencies' => [['code' => 'EUR', 'rate' => 3]]]])
+            ->push([['date' => '2026-12-14', 'currencies' => [['code' => 'EUR', 'rate' => 2.9]]]]);
+        $this->artisan('currency:sync-nbg')->assertFailed();
+        $this->artisan('currency:sync-nbg')->assertFailed();
+        $this->assertDatabaseHas('exchange_rates', ['rate' => 2.8]);
+        $this->artisan('currency:sync-nbg')->assertSuccessful();
+        $this->assertFalse(Cache::has(SyncNbgRates::RETRY_KEY));
+        $this->assertDatabaseHas('exchange_rates', ['rate' => 2.9]);
+    }
+
+    private function product(int $id, array $fields = []): void
+    {
+        DB::table('feed_products')->insert($fields + [
+            'feed' => 'demo', 'name' => 'Product', 'price' => 10, 'sku' => (string) $id,
+            'search_text' => 'product', 'deep_link' => 'https://example.org',
+            'image_url' => "https://example.org/{$id}.jpg", 'last_seen_at' => now(),
+        ]);
+    }
+
+    public function test_warm_command_queues_more_than_eighty_visible_images_without_downloading(): void
+    {
+        for ($i = 1; $i <= 81; $i++) {
+            $this->product($i);
+        }
+        $this->product(82, ['is_active' => false, 'discount_percent' => 90]);
+        $this->product(83, ['in_stock' => false, 'discount_percent' => 90]);
+        $this->product(84, ['cascade_hidden' => true, 'discount_percent' => 90]);
+        $this->product(85, ['image_url' => null, 'discount_percent' => 90]);
+        Http::fake();
+        $queue = config('image_proxy.queue_key', 'exereto:img_warm:queue');
+        $redis = \Mockery::mock();
+        Redis::shouldReceive('connection')->once()->andReturn($redis);
+        $redis->shouldReceive('scard')->once()->with($queue)->andReturn(0);
+        $redis->shouldReceive('sadd')->once()->with($queue, ...array_map(
+            fn (int $id): string => "card|https://example.org/{$id}.jpg", range(81, 1)
+        ))->andReturn(81);
+        $this->artisan('img-cache:warm --limit=81')->expectsOutputToContain('queued=81')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
+    public function test_feed_audit_is_saved_and_compared_without_reading_products_from_dashboard(): void
+    {
+        config(['scout.driver' => 'null', 'services.telegram.bot_token' => '']);
+        Http::fake();
+        DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'status' => 'ok', 'started_at' => now()->subDay(),
+            'finished_at' => now()->subDay(), 'meta' => json_encode(['feeds' => ['demo' => 2, 'gone' => 5]]),
+        ]);
+        $this->product(1, ['image_url' => null]);
+        $this->product(2, ['in_stock' => false]);
+        $this->product(3, ['is_active' => false]);
+        $this->product(4, ['cascade_hidden' => true]);
+        $input = new ArrayInput([]);
+        $output = new BufferedOutput;
+        event(new CommandStarting('feeds:sync-all', $input, $output));
+        $this->artisan('feeds:audit')->assertSuccessful();
+        event(new CommandFinished('feeds:sync-all', $input, $output, 0));
+        $monitor = app(SystemMonitorService::class);
+        DB::enableQueryLog();
+        $stats = $monitor->computeFeedStats();
+        $this->assertStringNotContainsString('feed_products', json_encode(DB::getQueryLog()));
+        $this->assertSame(2, $stats['total_active']);
+        $this->assertSame(1, $stats['feeds'][0]['no_img']);
+        $this->assertSame([['feed' => 'gone', 'prev' => 5, 'now' => 0, 'delta_pct' => -100.0]], $stats['drops']);
+        $this->assertSame(-100.0, $stats['feeds'][1]['delta_pct']);
+        $this->assertSame(0.0, $stats['feeds'][0]['delta_pct']);
+        Http::assertNothingSent();
+    }
+
+    public function test_dashboard_retains_infrequent_failures_and_reads_saved_statistics_only(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        Http::fake(['*' => Http::response(['status' => 'available'])]);
+        Redis::shouldReceive('connection')->with('cache')->andThrow(new \RuntimeException('Offline'));
+        app(CurrencyService::class)->storeNbgRate(2.8029, now()->toDateString());
+        DB::table('system_health_snapshots')->insert(['captured_at' => now(), 'http_status' => 200, 'http_ms' => 200]);
+        DB::table('system_task_runs')->insert([
+            'command' => 'currency:sync-nbg', 'started_at' => now()->subHours(6),
+            'status' => 'failed', 'exit_code' => 1, 'error_summary' => 'HTTP 503',
+        ]);
+        DB::table('system_task_runs')->insert(array_fill(0, 41, [
+            'command' => 'site:warm', 'started_at' => now(), 'status' => 'ok',
+        ]));
+        DB::enableQueryLog();
+        Livewire::test(SystemCommandCenter::class)
+            ->assertSee('Требует внимания')->assertSee('HTTP 503')->assertSee('2.8029');
+        $this->assertStringNotContainsString('feed_products', json_encode(DB::getQueryLog()));
+    }
+
+    public function test_counter_resets_and_monitoring_gaps_do_not_distort_activity(): void
+    {
+        $sample = static fn (string $time, int $reads, int $requests): object => (object) [
+            'captured_at' => '2026-12-15 '.$time, 'ram_used_pct' => 51,
+            'meta' => json_encode(['activity' => [
+                'uptime' => $requests, 'innodb_buffer_pool_reads' => $reads,
+                'innodb_buffer_pool_read_requests' => $requests,
+                'pswpin' => $reads, 'pswpout' => 0,
+            ]]),
+        ];
+        $stats = ServerActivity::summarize([
+            $sample('05:00:00', 100, 1000), $sample('05:05:00', 130, 2000),
+            $sample('05:10:00', 0, 0), $sample('05:15:00', 0, 2000),
+            $sample('06:20:00', 60000, 100000),
+        ]);
+        $this->assertSame(99.0, $stats['hit_pct']);
+        $this->assertSame('05:05', $stats['peak_time']);
+        $this->assertSame(30, $stats['swap_in']);
+        $this->assertSame(0, $stats['swap_out']);
+    }
+
+    public function test_stale_rate_alert_is_deduplicated(): void
+    {
+        config(['services.telegram.bot_token' => 'fake', 'services.telegram.admin_chat_id' => '123']);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        $monitor = app(SystemMonitorService::class);
+        $metrics = ['http' => ['status' => 200], 'currency' => $monitor->currencyStatus(), 'llm' => ['gemini_set' => true]];
+        $this->assertSame(['currency_stale'], $monitor->evaluateAlerts($metrics));
+        $this->assertSame([], $monitor->evaluateAlerts($metrics));
+        Http::assertSentCount(1);
+    }
+
+    public function test_full_image_queue_is_preserved(): void
+    {
+        $this->product(1);
+        $redis = \Mockery::mock();
+        Redis::shouldReceive('connection')->once()->andReturn($redis);
+        $redis->shouldReceive('scard')->once()->andReturn(5000);
+        $redis->shouldNotReceive('sadd');
+        config(['image_proxy.queue_max_size' => 5000]);
+        $this->artisan('img-cache:warm')->expectsOutputToContain('queued=0, skipped=1')->assertSuccessful();
+    }
+}

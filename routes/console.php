@@ -1,7 +1,10 @@
 <?php
 
+use App\Console\Commands\SyncNbgRates;
+use App\Services\CurrencyService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
@@ -21,6 +24,14 @@ Schedule::command('sitemap:generate')->dailyAt('05:30')->withoutOverlapping();
 // Синхронизация официального курса EUR/GEL из NBG (по тбилисскому времени)
 Schedule::command('currency:sync-nbg')->dailyAt('17:20')->timezone('Asia/Tbilisi')->withoutOverlapping();
 Schedule::command('currency:sync-nbg')->dailyAt('09:00')->timezone('Asia/Tbilisi')->withoutOverlapping();
+
+foreach (['09:30', '17:50'] as $time) {
+    Schedule::command('currency:sync-nbg')->dailyAt($time)->timezone('Asia/Tbilisi')
+        ->when(fn (): bool => Cache::has(SyncNbgRates::RETRY_KEY))->withoutOverlapping();
+}
+
+Schedule::call(fn () => app(CurrencyService::class)->activateDueRate())
+    ->name('currency:activate-due')->everyFiveMinutes()->withoutOverlapping(4);
 
 // Ежемесячная чистка и продвижение популярных запросов автокомплита
 Schedule::call(function () {

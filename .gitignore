@@ -31,3 +31,6 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 /public/img-cache
+
+# Local project documentation
+/docs/

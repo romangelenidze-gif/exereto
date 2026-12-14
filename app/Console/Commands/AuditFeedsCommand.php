@@ -3,9 +3,11 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Meilisearch\Client;
 
 class AuditFeedsCommand extends Command
 {
@@ -20,9 +22,12 @@ class AuditFeedsCommand extends Command
 
         $rows = DB::table('feed_products')
             ->selectRaw('feed, COUNT(*) as total, SUM(is_active = 1) as active, SUM(is_active = 1 AND cascade_hidden = 0) as visible, SUM(is_active = 0) as inactive, SUM(is_active = 1 AND in_stock = 0) as active_oos, SUM(is_active = 1 AND ean IS NOT NULL) as with_ean, SUM(cascade_hidden = 1) as cascade_cnt, MAX(last_seen_at) as last_seen')
+            ->selectRaw("SUM(is_active = 1 AND in_stock = 1) AS available, SUM(is_active = 1 AND in_stock = 1 AND (image_url IS NULL OR image_url = '')) AS no_img")
             ->groupBy('feed')
             ->orderByDesc('active')
             ->get();
+
+        SystemMonitorService::recordFeedAudit($rows);
 
         $table = [];
         $activeTotal = 0;
@@ -54,8 +59,8 @@ class AuditFeedsCommand extends Command
 
         if (config('scout.driver') === 'meilisearch') {
             try {
-                $client = app(\Meilisearch\Client::class);
-                $indexName = (new FeedProduct())->searchableAs();
+                $client = app(Client::class);
+                $indexName = (new FeedProduct)->searchableAs();
                 $stats = $client->index($indexName)->stats();
                 $meiliDocs = (int) ($stats['numberOfDocuments'] ?? 0);
                 $drift = abs($meiliDocs - $visibleTotal);
@@ -65,7 +70,7 @@ class AuditFeedsCommand extends Command
                     $critical[] = "Критический рассинхрон MySQL visible ({$visibleTotal}) vs Meilisearch ({$meiliDocs}) — риск 404!";
                 }
             } catch (\Throwable $e) {
-                $critical[] = 'Meilisearch недоступен: ' . $e->getMessage();
+                $critical[] = 'Meilisearch недоступен: '.$e->getMessage();
             }
         }
 

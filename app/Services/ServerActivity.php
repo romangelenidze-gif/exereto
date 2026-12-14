@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+
+class ServerActivity
+{
+    /** @return array<string,int> */
+    public static function counters(): array
+    {
+        $values = [];
+        if (is_readable('/proc/vmstat')) {
+            preg_match_all('/^(pswpin|pswpout) (\d+)$/m', (string) @file_get_contents('/proc/vmstat'), $matches, PREG_SET_ORDER);
+            foreach ($matches as $match) {
+                $values[$match[1]] = (int) $match[2];
+            }
+        }
+
+        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            try {
+                $rows = DB::select("SHOW GLOBAL STATUS WHERE Variable_name IN
+                    ('Uptime', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_read_requests')");
+                foreach ($rows as $row) {
+                    $values[strtolower($row->Variable_name)] = (int) $row->Value;
+                }
+            } catch (\Throwable) {
+                // Some database accounts cannot read server status.
+            }
+        }
+
+        return $values;
+    }
+
+    /** Sum counter differences, excluding resets and gaps in monitoring. */
+    public static function summarize(iterable $snapshots): array
+    {
+        $last = [];
+        $lastTime = null;
+        $reads = $requests = 0;
+        $swapIn = $swapOut = null;
+        $peakRam = null;
+        $peakReads = null;
+        $peakTime = null;
+
+        foreach ($snapshots as $snapshot) {
+            $current = json_decode((string) $snapshot->meta, true)['activity'] ?? [];
+            $time = strtotime($snapshot->captured_at);
+            if ($snapshot->ram_used_pct !== null) {
+                $peakRam = max($peakRam, (float) $snapshot->ram_used_pct);
+            }
+            if ($lastTime !== null && $time > $lastTime && $time - $lastTime <= 600) {
+                $delta = [];
+                foreach (array_intersect_key($current, $last) as $key => $value) {
+                    if ($value >= $last[$key]) {
+                        $delta[$key] = $value - $last[$key];
+                    }
+                }
+                if (isset($delta['pswpin'], $delta['pswpout'])) {
+                    $swapIn += $delta['pswpin'];
+                    $swapOut += $delta['pswpout'];
+                }
+                if (isset($delta['uptime'], $delta['innodb_buffer_pool_reads'], $delta['innodb_buffer_pool_read_requests'])) {
+                    $physical = $delta['innodb_buffer_pool_reads'];
+                    $reads += $physical;
+                    $requests += $delta['innodb_buffer_pool_read_requests'];
+                    $perSecond = $physical / ($time - $lastTime);
+                    if ($peakReads === null || $perSecond > $peakReads) {
+                        $peakReads = $perSecond;
+                        $peakTime = substr($snapshot->captured_at, 11, 5);
+                    }
+                }
+            }
+            $last = $current;
+            $lastTime = $time;
+        }
+
+        return [
+            'hit_pct' => $requests > 0 ? round(100 * (1 - $reads / $requests), 2) : null,
+            'peak_read_rate' => $peakReads !== null ? round($peakReads, 1) : null,
+            'peak_time' => $peakTime, 'peak_ram' => $peakRam,
+            'swap_in' => $swapIn, 'swap_out' => $swapOut,
+        ];
+    }
+}

@@ -7,9 +7,57 @@ use Illuminate\Support\Facades\DB;
 
 class CurrencyService
 {
+    public const PENDING_PAIR = 'EUR_GEL_NEXT';
+
     public const COOKIE_NAME = 'exereto_currency';
+
     public const CACHE_KEY = 'currency:rate:EUR_GEL';
+
     public const FALLBACK_EUR_GEL = 2.95;
+
+    public function storeNbgRate(float $rate, string $date): void
+    {
+        $pending = $date > now('UTC')->toDateString();
+        $pair = $pending ? self::PENDING_PAIR : 'EUR_GEL';
+        DB::transaction(function () use ($pair, $rate, $date): void {
+            $current = DB::table('exchange_rates')->where('pair', $pair)->lockForUpdate()->first();
+            if ($current && $current->rate_date > $date) {
+                throw new \UnexpectedValueException('NBG returned an older rate.');
+            }
+
+            DB::table('exchange_rates')->updateOrInsert(['pair' => $pair], [
+                'rate' => $rate, 'rate_date' => $date, 'source' => 'nbg',
+                'fetched_at' => now(), 'created_at' => $current->created_at ?? now(), 'updated_at' => now(),
+            ]);
+        });
+
+        if (! $pending) {
+            $this->putRateCache($rate, $date);
+        }
+    }
+
+    public function activateDueRate(): void
+    {
+        $pending = DB::table('exchange_rates')->where('pair', self::PENDING_PAIR)
+            ->where('rate_date', '<=', now('UTC')->toDateString())->first();
+        if (! $pending) {
+            return;
+        }
+
+        DB::transaction(function () use ($pending): void {
+            $current = DB::table('exchange_rates')->where('pair', 'EUR_GEL')->lockForUpdate()->first();
+            if (! $current || $current->rate_date < $pending->rate_date) {
+                DB::table('exchange_rates')->updateOrInsert(['pair' => 'EUR_GEL'], [
+                    'rate' => $pending->rate, 'rate_date' => $pending->rate_date, 'source' => 'nbg',
+                    'fetched_at' => $pending->fetched_at, 'created_at' => $current->created_at ?? now(), 'updated_at' => now(),
+                ]);
+            }
+            DB::table('exchange_rates')->where('id', $pending->id)->where('rate_date', $pending->rate_date)->delete();
+        });
+
+        $this->memoRate = null;
+        Cache::forget(self::CACHE_KEY);
+    }
 
     /** @var array{rate: float, date: ?string}|null */
     private ?array $memoRate = null;
@@ -109,6 +157,7 @@ class CurrencyService
         $code = $fromCurrency ?? $this->code();
         if ($code === 'GEL') {
             $rate = $this->eurToGelRate();
+
             return $rate > 0 ? round($displayAmount / $rate, 2) : $displayAmount;
         }
 
@@ -125,8 +174,8 @@ class CurrencyService
         $formatted = number_format($amount, 2, '.', ',');
 
         return $code === 'GEL'
-            ? $formatted . ' ₾'
-            : '€' . $formatted;
+            ? $formatted.' ₾'
+            : '€'.$formatted;
     }
 
     /**
@@ -137,7 +186,7 @@ class CurrencyService
         $code = $currency ?? $this->code();
         $num = (string) (int) round((float) $amount);
 
-        return $code === 'GEL' ? $num . ' ₾' : '€' . $num;
+        return $code === 'GEL' ? $num.' ₾' : '€'.$num;
     }
 
     /**

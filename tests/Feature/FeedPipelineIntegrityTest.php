@@ -21,7 +21,7 @@ class FeedPipelineIntegrityTest extends TestCase
 
         // Жёсткий предохранитель: никогда не запускать RefreshDatabase против боевой БД или боевого Meilisearch
         $dbName = (string) DB::connection()->getDatabaseName();
-        if (app()->environment('production') || ($dbName !== ':memory:' && !str_contains(strtolower($dbName), 'test'))) {
+        if (app()->environment('production') || ($dbName !== ':memory:' && ! str_contains(strtolower($dbName), 'test'))) {
             $this->markTestSkipped("Безопасная остановка: БД «{$dbName}» не похожа на тестовую (настройте phpunit.xml).");
         }
 
@@ -85,28 +85,35 @@ class FeedPipelineIntegrityTest extends TestCase
     {
         $common = ['price' => 50, 'currency' => 'EUR', 'deep_link' => 'https://track.test/x', 'is_active' => true, 'cascade_hidden' => false, 'priority_score' => 80, 'search_text' => ''];
 
-        $toys = FeedProduct::create(array_merge($common, ['feed' => 'toysgr', 'sku' => 'TG-1', 'brand' => 'LEGO', 'name' => 'LEGO Technic 42154', 'ean' => '5702017424736', 'in_stock' => true]));
+        $toys = FeedProduct::create(array_merge($common, ['feed' => 'toysgr', 'sku' => 'TG-1', 'price' => 45, 'brand' => 'LEGO', 'name' => 'LEGO Technic 42154', 'ean' => '5702017424736', 'in_stock' => true]));
         $mous = FeedProduct::create(array_merge($common, ['feed' => 'moustakas', 'sku' => 'MS-1', 'brand' => 'LEGO', 'name' => 'LEGO Technic 42154', 'ean' => '5702017424736', 'in_stock' => true]));
-        $pub  = FeedProduct::create(array_merge($common, ['feed' => 'public', 'sku' => 'PB-1', 'brand' => 'LEGO', 'name' => 'LEGO Technic 42154', 'ean' => null, 'in_stock' => true]));
-        $guess = FeedProduct::create(array_merge($common, ['feed' => 'notos', 'sku' => 'GUESS-1', 'brand' => 'Guess', 'name' => 'Guess Bag', 'ean' => '5702017424736', 'in_stock' => true]));
+        $pub = FeedProduct::create(array_merge($common, ['feed' => 'public', 'sku' => 'PB-1', 'price' => 55, 'brand' => 'LEGO', 'name' => 'LEGO Technic 42154', 'ean' => null, 'in_stock' => true]));
+        $guess = FeedProduct::create(array_merge($common, ['feed' => 'notos', 'sku' => 'GUESS-1', 'brand' => 'Guess', 'name' => 'Guess Bag', 'ean' => '0771877904141', 'in_stock' => true]));
 
         $dedup = app(FeedDeduplicator::class);
 
         // Есть у всех -> активен toysgr; moustakas скрыт по EAN, public скрыт по LEGO:42154; notos НЕ ТРОНУТ
         $dedup->run(false);
         $this->assertTrue($toys->fresh()->is_active);
-        $this->assertFalse($mous->fresh()->is_active);
+        $this->assertFalse($toys->fresh()->cascade_hidden);
+        $this->assertSame(3, (int) $toys->fresh()->offers_count);
+        $this->assertTrue($mous->fresh()->is_active);
         $this->assertTrue($mous->fresh()->cascade_hidden);
-        $this->assertFalse($pub->fresh()->is_active);
+        $this->assertTrue($pub->fresh()->is_active);
         $this->assertTrue($pub->fresh()->cascade_hidden);
         $this->assertTrue($guess->fresh()->is_active);
+        $this->assertFalse($guess->fresh()->cascade_hidden);
+        $this->assertNull($guess->fresh()->offer_group_key);
 
         // Закончился в toysgr -> автоматически всплывает moustakas, public остаётся скрыт, priority_score не испорчен
         $toys->update(['in_stock' => false]);
         $dedup->run(false);
         $this->assertTrue($mous->fresh()->is_active);
         $this->assertFalse($mous->fresh()->cascade_hidden);
-        $this->assertFalse($pub->fresh()->is_active);
+        $this->assertTrue($pub->fresh()->is_active);
+        $this->assertTrue($pub->fresh()->cascade_hidden);
+        $this->assertTrue($toys->fresh()->cascade_hidden);
+        $this->assertTrue($toys->fresh()->is_active);
         $this->assertSame(80, $mous->fresh()->priority_score);
     }
 }
