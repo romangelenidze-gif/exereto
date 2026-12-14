@@ -7,9 +7,12 @@ use App\Models\FeedProduct;
 use App\Services\CurrencyService;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\RelatedProducts;
+use App\Services\PriceHistoryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
@@ -20,7 +23,8 @@ class FeedProductController extends Controller
         string $feed,
         string $sku,
         FeedEntityLocalizer $localizer,
-        CurrencyService $currency
+        CurrencyService $currency,
+        RelatedProducts $recommendations
     ): View|RedirectResponse {
         $product = FeedProduct::query()
             ->where('feed', $feed)
@@ -31,21 +35,22 @@ class FeedProductController extends Controller
             abort(404);
         }
 
-        if (!$product->is_active) {
+        if (! $product->is_active) {
             // 1. Товар неактивен, но есть активный лидер в группе офферов или по EAN -> 301
-            if (!empty($product->offer_group_key) || ($product->cascade_hidden && !empty($product->ean))) {$winner = FeedProduct::query()
+            if (! empty($product->offer_group_key) || ($product->cascade_hidden && ! empty($product->ean))) {
+                $winner = FeedProduct::query()
                     ->where('is_active', true)
                     ->where('cascade_hidden', false)
                     ->when(
-                        !empty($product->offer_group_key),
-                        fn ($q) => $q->where('offer_group_key',$product->offer_group_key),
-                        fn ($q) => $q->where('ean',$product->ean)
+                        ! empty($product->offer_group_key),
+                        fn ($q) => $q->where('offer_group_key', $product->offer_group_key),
+                        fn ($q) => $q->where('ean', $product->ean)
                     )
                     ->orderByDesc('in_stock')
                     ->orderBy('price')
                     ->first(['feed', 'sku']);
 
-                if ($winner && ($winner->feed !==$product->feed || $winner->sku !==$product->sku)) {
+                if ($winner && ($winner->feed !== $product->feed || $winner->sku !== $product->sku)) {
                     return redirect()->route('feed-product.show', [
                         'feed' => $winner->feed,
                         'sku' => $winner->sku,
@@ -64,11 +69,11 @@ class FeedProductController extends Controller
             }
         }
 
-        $isUnavailable = !$product->is_active || !$product->in_stock;
+        $isUnavailable = ! $product->is_active || ! $product->in_stock;
         $locale = app()->getLocale();
 
         $rawSiblings = Cache::remember(
-            "product:variants:v3:{$feed}:" . ($product->model_code ?: $product->id),
+            "product:variants:v3:{$feed}:".($product->model_code ?: $product->id),
             now()->addHours(4),
             fn () => $product->model_code
                 ? FeedProduct::query()
@@ -82,69 +87,37 @@ class FeedProductController extends Controller
                 : [$product->only(['id', 'feed', 'sku', 'colour', 'variant_label', 'price', 'in_stock', 'image_url'])]
         );
 
-        [$colorways, $variantOptions,$variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings,$currency);
+        [$colorways, $variantOptions,$variantAxisLabel] = $this->buildVariantSelectors($product, $rawSiblings, $currency);
 
-        $rawRelated = Cache::remember(
-            "product:related_raw:v4:{$feed}:{$product->category_top}:{$product->gender}:{$product->id}",
-            now()->addHours(4),
-            fn () => FeedProduct::query()
-                ->where('feed', $feed)
-                ->where('id', '!=', $product->id)
-                ->when($product->model_code, fn ($q) =>$q->where(function ($sub) use ($product) {
-                    $sub->whereNull('model_code')->orWhere('model_code', '!=',$product->model_code);
-                }))
-                ->where('is_active', true)
-                ->where('cascade_hidden', false)
-                ->where('in_stock', true)
-                ->when($product->category_top, fn ($q) => $q->where('category_top',$product->category_top))
-                ->when($product->gender, fn ($q) => $q->where('gender',$product->gender))
-                ->limit(36)
-                ->get()
-                ->unique(fn (FeedProduct $p) => $p->model_code ?: $p->sku)
-                ->take(12)
-                ->map(fn (FeedProduct $p) =>$p->toCard())
-                ->values()
-                ->all()
-        );
-
-        $relatedProducts = collect(Cache::remember(
-            "product:related_loc:v4:{$locale}:{$product->id}",
-            now()->addHours(4),
-            fn () => $localizer->localizeCardTitles($rawRelated,$locale)
-        ))->map(function (array $card) {
-            if (!empty($card['feed']) && !empty($card['sku'])) {$localizedUrl = route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']]);
-                $card['detail_url'] = $localizedUrl;
-                $card['url'] = $localizedUrl;
-            }
-
-            return $card;
-        });
+        $relatedProducts = $recommendations->forProduct($product);
 
         $localized = Cache::remember(
             "product:localized:v3:{$locale}:{$product->id}",
             now()->addHours(4),
-            fn () => $localizer->localizeProduct($product,$locale)
+            fn () => $localizer->localizeProduct($product, $locale)
         );
 
-        $previous = url()->previous();$backUrl = str_contains($previous, '/product-search') ?$previous : route('product-search');
+        $previous = url()->previous();
+        $backUrl = str_contains($previous, '/product-search') ? $previous : route('product-search');
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);
 
-        [$storeOffers,$offerAllSizes, $offerLeader] =$this->buildStoreOffers($product,$currency);
+        [$storeOffers,$offerAllSizes, $offerLeader] = $this->buildStoreOffers($product, $currency);
 
         $canonicalProduct = $offerLeader ?? $product;
-        $canonicalUrl = route('feed-product.show', ['feed' => $canonicalProduct->feed, 'sku' =>$canonicalProduct->sku]);
+        $canonicalUrl = route('feed-product.show', ['feed' => $canonicalProduct->feed, 'sku' => $canonicalProduct->sku]);
 
         $schemaImages = array_values(array_filter(
-            is_array($product->image_urls) &&$product->image_urls !== []
+            is_array($product->image_urls) && $product->image_urls !== []
                 ? $product->image_urls
                 : [$product->image_url]
         ));
 
-        if (count($storeOffers) > 1) {$inStockOfferPrices = array_values(array_map(
-                fn (array $o) =>$o['price_eur'],
-                array_filter($storeOffers, fn (array$o) => $o['in_stock'] &&$o['price_eur'] > 0)
+        if (count($storeOffers) > 1) {
+            $inStockOfferPrices = array_values(array_map(
+                fn (array $o) => $o['price_eur'],
+                array_filter($storeOffers, fn (array $o) => $o['in_stock'] && $o['price_eur'] > 0)
             ));
-            $pricePool =$inStockOfferPrices !== []
+            $pricePool = $inStockOfferPrices !== []
                 ? $inStockOfferPrices
                 : array_column($storeOffers, 'price_eur');
             $lowPriceEur = (float) min($pricePool);
@@ -158,7 +131,7 @@ class FeedProductController extends Controller
                     '@type' => 'Offer',
                     'url' => $o['detail_url'],
                     'priceCurrency' => $currency->code(),
-                    'price' => number_format($currency->convert($o['price_eur']), 2, '.', ''), 'availability' =>$o['in_stock']
+                    'price' => number_format($currency->convert($o['price_eur']), 2, '.', ''), 'availability' => $o['in_stock']
                         ? 'https://schema.org/InStock'
                         : 'https://schema.org/OutOfStock',
                     'itemCondition' => 'https://schema.org/NewCondition',
@@ -169,12 +142,12 @@ class FeedProductController extends Controller
                 ], $storeOffers),
             ];
         } else {
-            $lowPriceEur = (float)$product->price;
+            $lowPriceEur = (float) $product->price;
             $schemaOffers = [
                 '@type' => 'Offer',
                 'url' => $canonicalUrl,
                 'priceCurrency' => $currency->code(),
-                'price' => number_format($currency->convert((float) $product->price), 2, '.', ''), 'availability' =>$isUnavailable
+                'price' => number_format($currency->convert((float) $product->price), 2, '.', ''), 'availability' => $isUnavailable
                     ? 'https://schema.org/OutOfStock'
                     : 'https://schema.org/InStock',
                 'itemCondition' => 'https://schema.org/NewCondition',
@@ -191,15 +164,16 @@ class FeedProductController extends Controller
         ];
 
         if ($schemaImages !== []) {
-            $productSchema['image'] =$schemaImages;
+            $productSchema['image'] = $schemaImages;
         }
-        if (!empty($product->brand)) {$productSchema['brand'] = [
+        if (! empty($product->brand)) {
+            $productSchema['brand'] = [
                 '@type' => 'Brand',
                 'name' => (string) $product->brand,
             ];
         }
-        if (!empty($product->ean) && preg_match('/^\d{13}$/', (string)$product->ean)) {
-            $productSchema['gtin13'] = (string)$product->ean;
+        if (! empty($product->ean) && preg_match('/^\d{13}$/', (string) $product->ean)) {
+            $productSchema['gtin13'] = (string) $product->ean;
         }
 
         $metaDescription = count($storeOffers) > 1
@@ -213,8 +187,8 @@ class FeedProductController extends Controller
             : trim(sprintf(
                 '%s — %s (%s). %s',
                 $localized['title'],
-                $currency->format((float)$product->price),
-                $storeName,$isUnavailable
+                $currency->format((float) $product->price),
+                $storeName, $isUnavailable
                     ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
                     : __('Официальная цена магазина в Греции на Exereto.')
             ));
@@ -222,7 +196,7 @@ class FeedProductController extends Controller
         $priceKey = $product->priceKey();
         $priceHistory = [];
         try {
-            $priceHistory = app(\App\Services\PriceHistoryService::class)->getHistory($priceKey, 365);
+            $priceHistory = app(PriceHistoryService::class)->getHistory($priceKey, 365);
         } catch (\Throwable) {
             $priceHistory = [];
         }
@@ -260,7 +234,7 @@ class FeedProductController extends Controller
      *
      * @return array{0: array<int, array<string, mixed>>, 1: string[], 2: ?FeedProduct}
      */
-    protected function buildStoreOffers(FeedProduct $product, CurrencyService$currency): array
+    protected function buildStoreOffers(FeedProduct $product, CurrencyService $currency): array
     {
         if (empty($product->offer_group_key)) {
             return [[], [], null];
@@ -281,12 +255,13 @@ class FeedProductController extends Controller
             return [[], [], null];
         }
 
-        $leader = $groupModels->first(fn (FeedProduct$m) => !$m->cascade_hidden) ?? $groupModels->first();
+        $leader = $groupModels->first(fn (FeedProduct $m) => ! $m->cascade_hidden) ?? $groupModels->first();
 
         // 1 магазин = 1 лучшее предложение
         $uniqueByFeed = [];
-        foreach ($groupModels as$m) {
-            if (!isset($uniqueByFeed[$m->feed])) {$uniqueByFeed[$m->feed] =$m;
+        foreach ($groupModels as $m) {
+            if (! isset($uniqueByFeed[$m->feed])) {
+                $uniqueByFeed[$m->feed] = $m;
             }
         }
 
@@ -295,19 +270,22 @@ class FeedProductController extends Controller
         }
 
         $allSizesMap = [];
-        $offers = [];$bestMarked = false;
+        $offers = [];
+        $bestMarked = false;
 
-        foreach ($uniqueByFeed as$m) {
-            $sizes =$m->extractInStockSizeLabels();
-            foreach ($sizes as $sz) {$allSizesMap[mb_strtolower($sz)] =$sz;
+        foreach ($uniqueByFeed as $m) {
+            $sizes = $m->extractInStockSizeLabels();
+            foreach ($sizes as $sz) {
+                $allSizesMap[mb_strtolower($sz)] = $sz;
             }
 
-            $isBest = !$bestMarked && (bool)$m->in_stock;
-            if ($isBest) {$bestMarked = true;
+            $isBest = ! $bestMarked && (bool) $m->in_stock;
+            if ($isBest) {
+                $bestMarked = true;
             }
 
-            $priceEur = (float)$m->price;
-            $oldEur = $m->old_price !== null && (float)$m->old_price > $priceEur ? (float) $m->old_price : null;
+            $priceEur = (float) $m->price;
+            $oldEur = $m->old_price !== null && (float) $m->old_price > $priceEur ? (float) $m->old_price : null;
 
             $offers[] = [
                 'id' => (int) $m->id,
@@ -322,20 +300,22 @@ class FeedProductController extends Controller
                 'sizes' => $sizes,
                 'outbound_url' => $m->outboundUrl(),
                 'detail_url' => $m->detailUrl(),
-                'is_current' => (int) $m->id === (int)$product->id,
+                'is_current' => (int) $m->id === (int) $product->id,
                 'is_best_price' => $isBest,
             ];
         }
 
-        $allSizes = array_values($allSizesMap);$sizeOrder = [
+        $allSizes = array_values($allSizesMap);
+        $sizeOrder = [
             'xxxs' => 1, 'xxs' => 2, 'xs' => 3, 'xs/s' => 4, 's' => 5, 's/m' => 6,
             'm' => 7, 'm/l' => 8, 'l' => 9, 'l/xl' => 10, 'xl' => 11, 'xxl' => 12,
             '2xl' => 12, 'xxxl' => 13, '3xl' => 13, '4xl' => 14, 'os' => 99, 'one size' => 99,
         ];
-        usort($allSizes, static function (string $a, string$b) use ($sizeOrder): int {$oa = $sizeOrder[mb_strtolower($a)] ?? null;
+        usort($allSizes, static function (string $a, string $b) use ($sizeOrder): int {
+            $oa = $sizeOrder[mb_strtolower($a)] ?? null;
             $ob = $sizeOrder[mb_strtolower($b)] ?? null;
-            if ($oa !== null &&$ob !== null) {
-                return $oa <=>$ob;
+            if ($oa !== null && $ob !== null) {
+                return $oa <=> $ob;
             }
             if ($oa !== null) {
                 return -1;
@@ -344,24 +324,24 @@ class FeedProductController extends Controller
                 return 1;
             }
 
-            return strnatcasecmp($a,$b);
+            return strnatcasecmp($a, $b);
         });
 
         // Помечаем магазины, у которых не передана сетка размеров, когда у других в группе она есть
-        $hasGroupSizes =$allSizes !== [];
+        $hasGroupSizes = $allSizes !== [];
         foreach ($offers as &$o) {
-            $o['sizes_unknown'] =$hasGroupSizes && $o['in_stock'] &&$o['sizes'] === [];
+            $o['sizes_unknown'] = $hasGroupSizes && $o['in_stock'] && $o['sizes'] === [];
         }
         unset($o);
 
-        return [$offers, $allSizes,$leader];
+        return [$offers, $allSizes, $leader];
     }
 
     /**
      * Разводит матрицу «Цвет × Конфигурация» на два чистых селектора без дублей.
      *
      * @param  array<int, array<string, mixed>>  $rawSiblings
-     * @return array{0: \Illuminate\Support\Collection, 1: array<int, array<string, mixed>>, 2: string}
+     * @return array{0: Collection, 1: array<int, array<string, mixed>>, 2: string}
      */
     protected function buildVariantSelectors(FeedProduct $current, array $rawSiblings, CurrencyService $currency): array
     {
@@ -378,9 +358,9 @@ class FeedProductController extends Controller
 
             $isExactCurrent = (string) $row['sku'] === (string) $current->sku;
             $matchesCurVar = $curVariantKey !== '' && mb_strtolower(trim((string) ($row['variant_label'] ?? ''))) === $curVariantKey;
-            $score = ($isExactCurrent ? 10 : 0) + ($matchesCurVar ? 5 : 0) + (!empty($row['in_stock']) ? 1 : 0);
+            $score = ($isExactCurrent ? 10 : 0) + ($matchesCurVar ? 5 : 0) + (! empty($row['in_stock']) ? 1 : 0);
 
-            if (!isset($byColor[$colKey]) || $score > $byColor[$colKey]['score']) {
+            if (! isset($byColor[$colKey]) || $score > $byColor[$colKey]['score']) {
                 $byColor[$colKey] = ['row' => $row, 'score' => $score];
             }
         }
@@ -402,9 +382,9 @@ class FeedProductController extends Controller
             $varKey = mb_strtolower($label);
             $isExactCurrent = (string) $row['sku'] === (string) $current->sku;
             $matchesCurCol = $curColourKey !== '' && $this->normalizeColourKey($row['colour'] ?? null) === $curColourKey;
-            $score = ($isExactCurrent ? 10 : 0) + ($matchesCurCol ? 5 : 0) + (!empty($row['in_stock']) ? 1 : 0);
+            $score = ($isExactCurrent ? 10 : 0) + ($matchesCurCol ? 5 : 0) + (! empty($row['in_stock']) ? 1 : 0);
 
-            if (!isset($byVariant[$varKey]) || $score > $byVariant[$varKey]['score']) {
+            if (! isset($byVariant[$varKey]) || $score > $byVariant[$varKey]['score']) {
                 $byVariant[$varKey] = [
                     'row' => $row,
                     'label' => $label,
@@ -458,7 +438,7 @@ class FeedProductController extends Controller
 
                 foreach ($slugs as $slug) {
                     $cat = $catsBySlug->get($slug);
-                    if (!$cat) {
+                    if (! $cat) {
                         continue;
                     }
                     $label = match ($locale) {
