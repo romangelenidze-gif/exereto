@@ -5,12 +5,41 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\Feeds\RelatedProducts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class RelatedProductsTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Exercise the same serialization boundary as Redis, without a live server.
+        config([
+            'cache.default' => 'serialized_test',
+            'cache.stores.serialized_test' => ['driver' => 'array', 'serialize' => true],
+            'cache.serializable_classes' => false,
+        ]);
+    }
+
+    public function test_old_object_pool_is_ignored_and_repeat_visits_need_no_queries(): void
+    {
+        $first = $this->product('A');
+        $second = $this->product('B');
+        $group = hash('sha256', serialize([$first->feed, $first->category_top, $first->gender]));
+        Cache::put("product:related_pool:v1:{$group}", [(object) $first->getAttributes()], 3600);
+
+        $service = app(RelatedProducts::class);
+        $this->assertSame('B', $service->forProduct($first)->sole()['sku']);
+        $this->assertSame('A', $service->forProduct($second)->sole()['sku']);
+
+        DB::enableQueryLog();
+        $this->assertSame('B', $service->forProduct($first)->sole()['sku']);
+        $this->assertSame([], DB::getQueryLog());
+    }
 
     private function product(string $sku, array $fields = []): FeedProduct
     {
