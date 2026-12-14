@@ -1,0 +1,168 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\FeedCategoryTiles;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Meilisearch\Endpoints\Indexes;
+use Tests\TestCase;
+
+class CatalogPageCacheTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'cache.default' => 'serialized_test',
+            'cache.stores.serialized_test' => ['driver' => 'array', 'serialize' => true],
+            'cache.serializable_classes' => false,
+            'scout.driver' => 'meilisearch',
+            'scout.meilisearch.host' => 'http://example.test',
+            'home_categories.feeds' => [],
+        ]);
+    }
+
+    private function product(string $sku, array $fields = []): int
+    {
+        return DB::table('feed_products')->insertGetId($fields + [
+            'feed' => 'adidas', 'sku' => $sku, 'name' => 'ΜΠΟΥΦΑΝ Sport', 'price' => 80,
+            'deep_link' => 'https://example.org/'.$sku, 'search_text' => 'sport',
+        ]);
+    }
+
+    private function tiles(Indexes $index): FeedCategoryTiles
+    {
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+
+        return $tiles;
+    }
+
+    public function test_first_category_page_shares_one_selection_but_preserves_locale_ranking_and_visibility(): void
+    {
+        $a = $this->product('A');
+        $b = $this->product('B', ['offer_group_key' => 'ean:123', 'offers_count' => 2, 'offer_min_price' => 70]);
+        $hidden = $this->product('C', ['cascade_hidden' => true]);
+        $inactive = $this->product('D', ['is_active' => false]);
+        $sold = $this->product('E', ['in_stock' => false]);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')->willReturn([
+            'hits' => array_map(fn (int $id): array => ['id' => $id], [$b, $hidden, $inactive, $sold, $a]), 'totalHits' => 50,
+        ]);
+        $tiles = $this->tiles($index);
+        $base = $tiles->productsQuery(['slug' => 'coats', 'mode' => 'category', 'category_id' => 1]);
+        DB::enableQueryLog();
+        foreach (['en' => 'Jacket Sport', 'ru' => 'Куртка Sport', 'ka' => 'ქურთუკი Sport'] as $locale => $title) {
+            app()->setLocale($locale);
+            [$cards, $total] = $tiles->paginateGroupedCards($base, 'relevance', 1, 24, 'cat:coats', 2);
+            $this->assertSame(50, $total);
+            $this->assertSame(['B', 'A'], array_column($cards, 'sku'));
+            $this->assertSame($title, $cards[0]['title']);
+            $this->assertSame(70.0, $cards[0]['offer_min_price']);
+            $this->assertSame('g:ean:123', $cards[0]['price_key']);
+        }
+        $queries = collect(DB::getQueryLog())->pluck('query')->filter(fn ($sql) => str_contains($sql, 'feed_products'));
+        $this->assertCount(1, $queries);
+        $this->assertStringNotContainsString('select *', strtolower($queries->first()));
+    }
+
+    public function test_sql_fallback_separates_page_sizes_and_expires_all_locales_together(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->product('A', ['price' => 10]);
+        $this->product('B', ['price' => 20]);
+        $this->product('hidden', ['price' => 5, 'cascade_hidden' => true]);
+        $tiles = app(FeedCategoryTiles::class);
+        $base = $tiles->baseActiveQuery();
+        $load = fn (int $perPage): array => $tiles->paginateGroupedCards($base, 'price_asc', 1, $perPage, 'cat:all', 1)[0];
+        $this->assertSame(['A'], array_column($load(1), 'sku'));
+        $this->assertSame(['A', 'B'], array_column($load(2), 'sku'));
+        $this->travel(5)->hours();
+        app()->setLocale('ru');
+        $this->assertSame(['A', 'B'], array_column($load(2), 'sku'));
+        DB::table('feed_products')->where('sku', 'A')->update(['in_stock' => false]);
+        $this->travel(61)->minutes();
+        $this->assertSame(['B'], array_column($load(2), 'sku'));
+    }
+
+    public function test_single_brand_filter_groups_other_facets_without_restricting_brand_choices(): void
+    {
+        $requests = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('search')->willReturnCallback(
+            function (string $q, array $params) use (&$requests): array {
+                $requests[] = $params;
+                if ($params['facets'] === ['brand']) {
+                    return ['facetDistribution' => ['brand' => ['Adidas' => 3, 'Nike' => 7]]];
+                }
+
+                return ['facetDistribution' => ['feed' => ['modivo' => 3]], 'facetStats' => ['price' => ['min' => 10, 'max' => 10]]];
+            }
+        );
+        $tiles = $this->tiles($index);
+        $filters = ['brands' => ['Adidas']];
+        $facets = $tiles->buildFacetsForSearch('', $filters);
+        $this->assertSame(['Adidas', 'Nike'], array_column($facets['brands'], 'name'));
+        $this->assertSame(3, $facets['stores'][0]['count']);
+        $this->assertStringNotContainsString('brand IN', $requests[0]['filter']);
+        $this->assertStringContainsString('brand IN ["Adidas"]', $requests[1]['filter']);
+        $this->assertEqualsCanonicalizing(['feed', 'price', 'gender', 'colour_main'], $requests[1]['facets']);
+        $this->assertSame($facets, $tiles->buildFacetsForSearch('', $filters));
+    }
+
+    public function test_temporary_meilisearch_outage_does_not_pin_sql_fallback_for_hours(): void
+    {
+        $id = $this->product('A');
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('search')->willReturnOnConsecutiveCalls(
+            $this->throwException(new \RuntimeException('Unavailable')),
+            ['hits' => [['id' => $id]], 'totalHits' => 45]
+        );
+        $tiles = $this->tiles($index);
+        $base = $tiles->productsQuery(['slug' => 'sale', 'mode' => 'virtual', 'virtual_type' => 'sales']);
+        $load = fn (): int => $tiles->paginateGroupedCards($base, 'relevance', 1, 24, 'cat:sale', 1)[1];
+        $this->assertSame(1, $load());
+        $this->assertSame(1, $load());
+        $this->travel(61)->seconds();
+        $this->assertSame(45, $load());
+    }
+
+    public function test_price_range_excludes_only_price_and_other_facets_keep_both_filters(): void
+    {
+        $requests = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(3))->method('search')->willReturnCallback(
+            function (string $q, array $params) use (&$requests): array {
+                foreach ($params['facets'] as $name) {
+                    $requests[$name] = $params['filter'];
+                }
+
+                return ['facetDistribution' => []];
+            }
+        );
+        $this->tiles($index)->buildFacetsForSearch('', ['brands' => ['Adidas'], 'min_price' => 15]);
+        $this->assertStringContainsString('price >= 15', $requests['brand']);
+        $this->assertStringNotContainsString('brand IN', $requests['brand']);
+        $this->assertStringNotContainsString('price >=', $requests['price']);
+        $this->assertStringContainsString('brand IN', $requests['price']);
+        $this->assertStringContainsString('price >= 15', $requests['feed']);
+        $this->assertStringContainsString('brand IN', $requests['feed']);
+    }
+
+    public function test_category_json_reuses_the_page_without_leaking_language_or_hidden_items(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->product('VISIBLE-SALE', ['discount_percent' => 25]);
+        $this->product('HIDDEN-SALE', ['discount_percent' => 30, 'cascade_hidden' => true]);
+        foreach (['/category/sales-offers', '/ru/category/sales-offers', '/ka/category/sales-offers', '/ru/category/sales-offers'] as $url) {
+            $response = $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 1);
+            $html = $response->json('html');
+            $prefix = strstr($url, '/category/', true);
+            $this->assertStringContainsString($prefix.'/product/adidas/VISIBLE-SALE', $html);
+            $this->assertStringNotContainsString('HIDDEN-SALE', $html);
+        }
+    }
+}

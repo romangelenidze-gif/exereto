@@ -2,17 +2,29 @@
 
 namespace App\Models;
 
+use App\Services\Catalog\ContextualFilterTaxonomy;
 use App\Services\Feeds\AwinLink;
+use App\Services\Feeds\ColorNormalizer;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedText;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\SpecNormalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Laravel\Scout\Searchable;
 
 class FeedProduct extends Model
 {
     use Searchable;
+
+    public const CARD_COLUMNS = [
+        'id', 'feed', 'sku', 'model_code', 'name', 'brand', 'colour', 'variant_label',
+        'variants_count', 'has_price_range', 'group_min_price', 'offers_count',
+        'offer_group_key', 'offer_min_price', 'image_url', 'price', 'old_price',
+        'discount_percent', 'currency', 'rating', 'in_stock', 'deep_link', 'merchant_url',
+    ];
 
     protected $guarded = [];
 
@@ -62,12 +74,12 @@ class FeedProduct extends Model
 
     public function searchableAs(): string
     {
-        return config('scout.prefix', '') . 'feed_products';
+        return config('scout.prefix', '').'feed_products';
     }
 
     public function shouldBeSearchable(): bool
     {
-        return (bool) $this->is_active && !(bool) $this->cascade_hidden;
+        return (bool) $this->is_active && ! (bool) $this->cascade_hidden;
     }
 
     public function toSearchableArray(): array
@@ -115,14 +127,14 @@ class FeedProduct extends Model
         $modelBase = ($this->model_code !== null && $this->model_code !== '')
             ? $this->model_code
             : ($rawName !== ''
-                ? substr(md5(mb_strtolower(trim($this->brand . '|' . $rawName . '|' . $this->colour))), 0, 16)
+                ? substr(md5(mb_strtolower(trim($this->brand.'|'.$rawName.'|'.$this->colour))), 0, 16)
                 : $this->sku);
 
-        $groupKey = $this->feed . ':' . $modelBase;
+        $groupKey = $this->feed.':'.$modelBase;
 
         [$tileSlugs, $subKeys] = $this->resolveTilesAndSubKeys();
 
-        $colourMain = \App\Services\Feeds\ColorNormalizer::normalize($this->colour) ?? '';
+        $colourMain = ColorNormalizer::normalize($this->colour) ?? '';
 
         return [
             'id' => (int) $this->id,
@@ -143,12 +155,12 @@ class FeedProduct extends Model
             'category_path' => (string) ($this->category_path ?? ''),
             'category_id' => $this->category_id ? (int) $this->category_id : null,
             'category_slugs' => $this->category_id
-                ? (\App\Models\Category::ancestorSlugsMap()[(int) $this->category_id] ?? [])
+                ? (Category::ancestorSlugsMap()[(int) $this->category_id] ?? [])
                 : [],
             'gender' => (string) ($this->gender ?? 'unisex'),
             'colour_main' => $colourMain,
             'sizes_list' => $this->extractSearchableSizeLabels(),
-            'spec_tags' => \App\Services\Catalog\ContextualFilterTaxonomy::extractForProduct($this),
+            'spec_tags' => ContextualFilterTaxonomy::extractForProduct($this),
             'tile_slugs' => $tileSlugs,
             'sub_keys' => $subKeys,
             'image_url' => (string) ($this->image_url ?? ''),
@@ -198,7 +210,7 @@ class FeedProduct extends Model
                 continue;
             }
 
-            if (!$this->matchesWhereClause((array) ($tile['where'] ?? []), $pathLower, $topLower, $gender, $discount)) {
+            if (! $this->matchesWhereClause((array) ($tile['where'] ?? []), $pathLower, $topLower, $gender, $discount)) {
                 continue;
             }
 
@@ -238,7 +250,7 @@ class FeedProduct extends Model
                         break;
                     }
                 }
-                if (!$matched) {
+                if (! $matched) {
                     return false;
                 }
             }
@@ -254,7 +266,7 @@ class FeedProduct extends Model
     {
         $raw = $this->sizes;
         $arr = is_string($raw) ? json_decode($raw, true) : (array) $raw;
-        if (!is_array($arr)) {
+        if (! is_array($arr)) {
             return [];
         }
 
@@ -265,7 +277,7 @@ class FeedProduct extends Model
                 : $s;
 
             if (is_scalar($val)) {
-                $str = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $val);
+                $str = SpecNormalizer::normalizeClothingSize((string) $val);
                 if ($str !== null && $str !== '' && mb_strlen($str) <= 16) {
                     $labels[$str] = true;
                 }
@@ -308,13 +320,13 @@ class FeedProduct extends Model
      */
     public function extractInStockSizeLabels(): array
     {
-        if (!$this->in_stock) {
+        if (! $this->in_stock) {
             return [];
         }
 
         $raw = $this->sizes;
         $arr = is_string($raw) ? json_decode($raw, true) : (array) $raw;
-        if (!is_array($arr)) {
+        if (! is_array($arr)) {
             return [];
         }
 
@@ -330,7 +342,7 @@ class FeedProduct extends Model
             }
 
             if (is_scalar($val)) {
-                $str = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $val);
+                $str = SpecNormalizer::normalizeClothingSize((string) $val);
                 if ($str !== null && $str !== '' && mb_strlen($str) <= 16) {
                     $labels[$str] = true;
                 }
@@ -344,7 +356,7 @@ class FeedProduct extends Model
     {
         $cacheKey = $locale ?? '_all';
 
-        if (!app()->runningUnitTests() && isset(self::$translationCache[$cacheKey])) {
+        if (! app()->runningUnitTests() && isset(self::$translationCache[$cacheKey])) {
             return self::$translationCache[$cacheKey];
         }
 
@@ -365,7 +377,7 @@ class FeedProduct extends Model
                     $columns[] = 'text_ka';
                 }
 
-                $rows = \Illuminate\Support\Facades\DB::table('entity_translations')
+                $rows = DB::table('entity_translations')
                     ->select($columns)
                     ->whereIn('entity_type', ['title_prefix', 'category_segment', 'color', 'spec'])
                     ->get();
@@ -379,13 +391,13 @@ class FeedProduct extends Model
 
             $dict = app()->runningUnitTests()
                 ? $loadForLocale()
-                : \Illuminate\Support\Facades\Cache::remember(
+                : Cache::remember(
                     "feed_entity_dict:v1:{$locale}",
                     now()->addMinutes(15),
                     $loadForLocale
                 );
 
-            if (!app()->runningUnitTests()) {
+            if (! app()->runningUnitTests()) {
                 self::$translationCache[$cacheKey] = $dict;
             }
 
@@ -408,7 +420,7 @@ class FeedProduct extends Model
                 $dict[$row->entity_type][$row->source_hash] = $row;
             });
 
-        if (!app()->runningUnitTests()) {
+        if (! app()->runningUnitTests()) {
             self::$translationCache[$cacheKey] = $dict;
         }
 
@@ -427,7 +439,7 @@ class FeedProduct extends Model
     public static function makePriceKey(?string $offerGroupKey, string $feed, string $sku): string
     {
         $group = mb_strtolower(trim((string) $offerGroupKey));
-        $raw = $group !== '' ? 'g:' . $group : 'p:' . $feed . ':' . $sku;
+        $raw = $group !== '' ? 'g:'.$group : 'p:'.$feed.':'.$sku;
 
         return mb_substr($raw, 0, 191);
     }

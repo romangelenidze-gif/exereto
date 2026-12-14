@@ -3,14 +3,11 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
-use App\Services\Feeds\FeedEntityLocalizer;
-use App\Services\Feeds\ScriptTransliterator;
+use App\Services\Catalog\ContextualFilterTaxonomy;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Meilisearch\Client;
+use Meilisearch\Endpoints\Indexes;
 
 trait BuildsCatalogQueries
 {
@@ -99,7 +96,7 @@ trait BuildsCatalogQueries
     /**
      * Базовый запрос для режима "В тренде сейчас" (по пулу ID из HomeShowcaseService).
      *
-     * @param array<int, int> $ids
+     * @param  array<int, int>  $ids
      */
     public function trendingBaseQuery(array $ids): Builder
     {
@@ -116,35 +113,35 @@ trait BuildsCatalogQueries
         $q = clone $query;
 
         if ($except !== 'price') {
-            if (!empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
+            if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
                 $q->where('price', '>=', (float) $filters['min_price']);
             }
-            if (!empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
+            if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
                 $q->where('price', '<=', (float) $filters['max_price']);
             }
         }
 
-        if ($except !== 'discount' && !empty($filters['discount'])) {
+        if ($except !== 'discount' && ! empty($filters['discount'])) {
             $q->where('discount_percent', '>', 0);
         }
 
-        if ($except !== 'brands' && !empty($filters['brands'])) {
+        if ($except !== 'brands' && ! empty($filters['brands'])) {
             $q->whereIn('brand', (array) $filters['brands']);
         }
 
-        if ($except !== 'stores' && !empty($filters['stores'])) {
+        if ($except !== 'stores' && ! empty($filters['stores'])) {
             $q->whereIn('feed', (array) $filters['stores']);
         }
 
-        if ($except !== 'genders' && !empty($filters['genders'])) {
+        if ($except !== 'genders' && ! empty($filters['genders'])) {
             $q->whereIn('gender', (array) $filters['genders']);
         }
 
-        if ($except !== 'size' && !empty($filters['size'])) {
-            $q->where('sizes', 'like', '%"' . addslashes((string) $filters['size']) . '"%');
+        if ($except !== 'size' && ! empty($filters['size'])) {
+            $q->where('sizes', 'like', '%"'.addslashes((string) $filters['size']).'"%');
         }
 
-        if ($except !== 'color' && !empty($filters['color'])) {
+        if ($except !== 'color' && ! empty($filters['color'])) {
             $q->whereRaw("TRIM(SUBSTRING_INDEX(colour, '/', 1)) = ?", [(string) $filters['color']]);
         }
 
@@ -167,47 +164,47 @@ trait BuildsCatalogQueries
         if (isset($filters['sub']) && $filters['sub'] !== null && $filters['sub'] !== '') {
             $out['sub'] = (int) $filters['sub'];
         }
-        if (!empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
+        if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
             $out['min_price'] = (float) $filters['min_price'];
         }
-        if (!empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
+        if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
             $out['max_price'] = (float) $filters['max_price'];
         }
-        if (!empty($filters['brands'])) {
+        if (! empty($filters['brands'])) {
             $b = array_values(array_filter((array) $filters['brands']));
             sort($b);
             if ($b !== []) {
                 $out['brands'] = $b;
             }
         }
-        if (!empty($filters['stores'])) {
+        if (! empty($filters['stores'])) {
             $st = array_values(array_filter((array) $filters['stores']));
             sort($st);
             if ($st !== []) {
                 $out['stores'] = $st;
             }
         }
-        if (!empty($filters['genders'])) {
+        if (! empty($filters['genders'])) {
             $g = array_values(array_filter((array) $filters['genders']));
             sort($g);
             if ($g !== []) {
                 $out['genders'] = $g;
             }
         }
-        if (!empty($filters['size'])) {
+        if (! empty($filters['size'])) {
             $out['size'] = trim((string) $filters['size']);
         }
-        if (!empty($filters['color'])) {
+        if (! empty($filters['color'])) {
             $out['color'] = trim((string) $filters['color']);
         }
-        if (!empty($filters['tags'])) {
+        if (! empty($filters['tags'])) {
             $tg = array_values(array_unique(array_filter(array_map('trim', (array) $filters['tags']))));
             sort($tg);
             if ($tg !== []) {
                 $out['tags'] = $tg;
             }
         }
-        if (!empty($filters['discount'])) {
+        if (! empty($filters['discount'])) {
             $out['discount'] = true;
         }
 
@@ -222,10 +219,10 @@ trait BuildsCatalogQueries
             $ctx = $this->meiliContexts[$query];
             $tile = $ctx['tile'] ?? null;
 
-            if (is_array($tile) && !empty($tile['subcategories'])) {
+            if (is_array($tile) && ! empty($tile['subcategories'])) {
                 foreach ($tile['subcategories'] as $idx => $sub) {
                     if (($sub['where'] ?? []) === $where) {
-                        $ctx['sub_key'] = ($tile['slug'] ?? '') . ':' . $idx;
+                        $ctx['sub_key'] = ($tile['slug'] ?? '').':'.$idx;
                         break;
                     }
                 }
@@ -244,42 +241,42 @@ trait BuildsCatalogQueries
         $clauses = [];
 
         if ($except !== 'price') {
-            if (!empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
-                $clauses[] = 'price >= ' . (float) $filters['min_price'];
+            if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
+                $clauses[] = 'price >= '.(float) $filters['min_price'];
             }
-            if (!empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
-                $clauses[] = 'price <= ' . (float) $filters['max_price'];
+            if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
+                $clauses[] = 'price <= '.(float) $filters['max_price'];
             }
         }
 
-        if ($except !== 'discount' && !empty($filters['discount'])) {
+        if ($except !== 'discount' && ! empty($filters['discount'])) {
             $clauses[] = 'discount_percent > 0';
         }
 
-        if ($except !== 'brands' && !empty($filters['brands'])) {
+        if ($except !== 'brands' && ! empty($filters['brands'])) {
             $clauses[] = $this->meiliIn('brand', (array) $filters['brands']);
         }
 
-        if ($except !== 'stores' && !empty($filters['stores'])) {
+        if ($except !== 'stores' && ! empty($filters['stores'])) {
             $clauses[] = $this->meiliIn('feed', (array) $filters['stores']);
         }
 
-        if ($except !== 'genders' && !empty($filters['genders'])) {
+        if ($except !== 'genders' && ! empty($filters['genders'])) {
             $clauses[] = $this->meiliIn('gender', (array) $filters['genders']);
         }
 
-        if ($except !== 'size' && !empty($filters['size'])) {
-            $clauses[] = 'sizes_list = ' . $this->meiliQuote((string) $filters['size']);
+        if ($except !== 'size' && ! empty($filters['size'])) {
+            $clauses[] = 'sizes_list = '.$this->meiliQuote((string) $filters['size']);
         }
 
-        if ($except !== 'color' && !empty($filters['color'])) {
-            $clauses[] = 'colour_main = ' . $this->meiliQuote((string) $filters['color']);
+        if ($except !== 'color' && ! empty($filters['color'])) {
+            $clauses[] = 'colour_main = '.$this->meiliQuote((string) $filters['color']);
         }
 
-        if ($except !== 'tags' && !empty($filters['tags'])) {
-            $groupedTags = \App\Services\Catalog\ContextualFilterTaxonomy::groupActiveTags((array) $filters['tags']);
+        if ($except !== 'tags' && ! empty($filters['tags'])) {
+            $groupedTags = ContextualFilterTaxonomy::groupActiveTags((array) $filters['tags']);
             foreach ($groupedTags as $gKey => $groupValues) {
-                if ($except === 'tags:' . $gKey || $groupValues === []) {
+                if ($except === 'tags:'.$gKey || $groupValues === []) {
                     continue;
                 }
                 $clauses[] = $this->meiliIn('spec_tags', $groupValues);
@@ -292,7 +289,7 @@ trait BuildsCatalogQueries
     private function isMeiliReady(): bool
     {
         return config('scout.driver') === 'meilisearch'
-            && !empty(config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
+            && ! empty(config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
     }
 
     private function meiliClient(): Client
@@ -303,9 +300,9 @@ trait BuildsCatalogQueries
         );
     }
 
-    private function meiliIndex(): \Meilisearch\Endpoints\Indexes
+    protected function meiliIndex(): Indexes
     {
-        return $this->meiliClient()->index((new FeedProduct())->searchableAs());
+        return $this->meiliClient()->index((new FeedProduct)->searchableAs());
     }
 
     /**
@@ -342,14 +339,14 @@ trait BuildsCatalogQueries
 
     private function meiliQuote(string $val): string
     {
-        return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $val) . '"';
+        return '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $val).'"';
     }
 
     private function meiliIn(string $field, array $values): string
     {
         $quoted = array_map(fn ($v) => $this->meiliQuote((string) $v), array_values($values));
 
-        return $field . ' IN [' . implode(', ', $quoted) . ']';
+        return $field.' IN ['.implode(', ', $quoted).']';
     }
 
     private function applyFilter(Builder $query, array $where): void
@@ -368,7 +365,7 @@ trait BuildsCatalogQueries
     {
         $query->where(function (Builder $q) use ($needles) {
             foreach ($needles as $needle) {
-                $q->orWhere('category_path', 'like', '%' . $needle . '%');
+                $q->orWhere('category_path', 'like', '%'.$needle.'%');
             }
         });
     }

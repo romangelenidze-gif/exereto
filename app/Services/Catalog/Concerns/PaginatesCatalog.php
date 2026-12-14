@@ -6,11 +6,7 @@ use App\Models\FeedProduct;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\ScriptTransliterator;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
-use Meilisearch\Client;
 
 trait PaginatesCatalog
 {
@@ -23,25 +19,56 @@ trait PaginatesCatalog
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
-        $pageCacheKey = "catalog_page:v2_{$v}:{$locale}:{$cachePrefix}:{$sort}:p{$page}";
+        $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
+        $pageCacheKey = "catalog_page:v3:{$locale}:{$key}";
+        $cached = Cache::get($pageCacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
 
-        return Cache::remember($pageCacheKey, now()->addHours(6), function () use ($filteredBase, $sort, $page, $perPage, $locale) {
-            $result = null;
-            if ($this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])) {
-                $result = $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage);
+        // Original rows are language-independent. Never cache models or stdClass objects.
+        $rowsKey = $page === 1 && str_starts_with($cachePrefix, 'cat:') ? "catalog_rows:v1:{$key}" : null;
+        $shared = $rowsKey !== null ? Cache::get($rowsKey) : null;
+        if ($shared !== null) {
+            [$rows, $total, $expires] = $shared;
+        } else {
+            $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase]);
+            $result = $useMeili
+                ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage)
+                : null;
+            [$rows, $total] = $result ?? $this->paginateFallbackSql($filteredBase, $sort, $page, $perPage);
+
+            // Retry Meilisearch soon after an outage rather than caching fallback results for six hours.
+            $expires = ($useMeili && $result === null ? now()->addMinute() : now()->addHours(6))->timestamp;
+            if ($rowsKey !== null) {
+                Cache::put($rowsKey, [$rows, $total, $expires], $expires - now()->timestamp);
             }
+        }
 
-            if ($result === null) {
-                $result = $this->paginateFallbackSql($filteredBase, $sort, $page, $perPage);
-            }
+        $cards = [];
+        foreach (FeedProduct::hydrate($rows) as $product) {
+            $formatted = '€'.number_format($product->price, 2, '.', ' ');
+            $cards[] = $product->toCard() + [
+                'original_title' => $product->name,
+                'merchant' => (string) config("feeds.feeds.{$product->feed}.store_name", $product->brand ?: $product->feed),
+                'price_from' => $product->price,
+                'price_formatted' => $formatted,
+                'price_note' => $formatted,
+                'formatted_price' => $formatted,
+                'colorways_count' => 1,
+            ];
+        }
+        if ($cards !== []) {
+            $cards = app(FeedEntityLocalizer::class)->localizeCardTitles($cards, $locale);
+        }
 
-            [$rawCards, $total] = $result;
-            if ($rawCards !== []) {
-                $rawCards = app(FeedEntityLocalizer::class)->localizeCardTitles($rawCards, $locale);
-            }
+        // A later locale must not extend the lifetime of the underlying prices and stock.
+        $ttl = $expires - now()->timestamp;
+        if ($ttl > 0) {
+            Cache::put($pageCacheKey, [$cards, $total], $ttl);
+        }
 
-            return [$rawCards, $total];
-        });
+        return [$cards, $total];
     }
 
     /**
@@ -58,7 +85,7 @@ trait PaginatesCatalog
             if ($mode === 'category') {
                 $slug = (string) ($ctx['tile_slug'] ?? '');
                 if ($slug !== '') {
-                    $clauses[] = 'category_slugs = ' . $this->meiliQuote($slug);
+                    $clauses[] = 'category_slugs = '.$this->meiliQuote($slug);
                 }
             } elseif ($mode === 'virtual') {
                 if (($ctx['virtual_type'] ?? '') === 'sales') {
@@ -69,10 +96,10 @@ trait PaginatesCatalog
             } elseif ($mode === 'tile') {
                 $slug = (string) ($ctx['tile_slug'] ?? '');
                 if ($slug !== '') {
-                    $clauses[] = 'tile_slugs = ' . $this->meiliQuote($slug);
+                    $clauses[] = 'tile_slugs = '.$this->meiliQuote($slug);
                 }
-                if (!empty($ctx['sub_key'])) {
-                    $clauses[] = 'sub_keys = ' . $this->meiliQuote((string) $ctx['sub_key']);
+                if (! empty($ctx['sub_key'])) {
+                    $clauses[] = 'sub_keys = '.$this->meiliQuote((string) $ctx['sub_key']);
                 }
             } elseif ($mode === 'search') {
                 $matchedBrands = (array) ($ctx['matched_brands'] ?? []);
@@ -119,34 +146,17 @@ trait PaginatesCatalog
             }
 
             $primaryIds = array_values(array_filter(array_map(fn ($h) => (int) ($h['id'] ?? 0), $hits)));
-            $productsMap = FeedProduct::query()->whereIn('id', $primaryIds)->get()->keyBy('id');
+            $products = FeedProduct::query()->visible()->where('in_stock', true)
+                ->whereIn('id', $primaryIds)->select(FeedProduct::CARD_COLUMNS)->toBase()->get()->keyBy('id');
 
-            $cards = [];
+            $rows = [];
             foreach ($primaryIds as $id) {
-                /** @var FeedProduct|null $p */
-                $p = $productsMap->get($id);
-                if (!$p) {
-                    continue;
+                if ($product = $products->get($id)) {
+                    $rows[] = (array) $product;
                 }
-
-                $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
-                $formatted = '€' . number_format($p->price, 2, '.', ' ');
-
-                $cards[] = $p->toCard() + [
-                    'price' => $p->price,
-                    'price_amount' => $p->price,
-                    'original_title' => $p->name,
-                    'merchant' => $store,
-                    'price_from' => $p->price,
-                    'price_formatted' => $formatted,
-                    'price_note' => $formatted,
-                    'formatted_price' => $formatted,
-                    'offers_count' => 1,
-                    'colorways_count' => 1,
-                ];
             }
 
-            return [$cards, $total];
+            return [$rows, $total];
         } catch (\Throwable) {
             return null;
         }
@@ -159,7 +169,7 @@ trait PaginatesCatalog
      */
     private function paginateFallbackSql(Builder $filteredBase, string $sort, int $page, int $perPage): array
     {
-        $q = clone $filteredBase;
+        $q = (clone $filteredBase)->where('cascade_hidden', false);
 
         if ($sort === 'price_asc') {
             $q->orderBy('price');
@@ -171,26 +181,10 @@ trait PaginatesCatalog
             $q->orderByDesc('catalog_score')->orderByDesc('id');
         }
 
-        $items = $q->offset(($page - 1) * $perPage)->limit($perPage)->get();
-        $cards = [];
+        $rows = $q->offset(($page - 1) * $perPage)->limit($perPage)
+            ->select(FeedProduct::CARD_COLUMNS)->toBase()->get()
+            ->map(static fn (object $product): array => (array) $product)->all();
 
-        foreach ($items as $p) {
-            $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
-            $formatted = '€' . number_format($p->price, 2, '.', ' ');
-            $cards[] = $p->toCard() + [
-                'price' => $p->price,
-                'price_amount' => $p->price,
-                'original_title' => $p->name,
-                'merchant' => $store,
-                'price_from' => $p->price,
-                'price_formatted' => $formatted,
-                'price_note' => $formatted,
-                'formatted_price' => $formatted,
-                'offers_count' => 1,
-                'colorways_count' => 1,
-            ];
-        }
-
-        return [$cards, count($cards) === $perPage ? ($page * $perPage + $perPage) : (($page - 1) * $perPage + count($cards))];
+        return [$rows, count($rows) === $perPage ? ($page * $perPage + $perPage) : (($page - 1) * $perPage + count($rows))];
     }
 }

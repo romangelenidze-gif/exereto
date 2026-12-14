@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Services\CategoryMatcher;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
-use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\HomeShowcaseService;
 use App\Services\ProductAutocompleteService;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +20,6 @@ class ProductSearchController extends Controller
         Request $request,
         CategoryMatcher $categories,
         FeedCategoryTiles $tiles,
-        FeedEntityLocalizer $localizer,
         CurrencyService $currency,
         HomeShowcaseService $showcase
     ): View|RedirectResponse|JsonResponse {
@@ -76,11 +74,11 @@ class ProductSearchController extends Controller
         if ($query !== '') {
             $query = mb_substr($query, 0, 200);
 
-            if ($page === 1 && !$request->expectsJson()) {
+            if ($page === 1 && ! $request->expectsJson()) {
                 $this->trackQueryHit($query);
             }
 
-            if (!$hasAnyExtraFilter && !$request->expectsJson() && ($slug = $categories->resolve($query))) {
+            if (! $hasAnyExtraFilter && ! $request->expectsJson() && ($slug = $categories->resolve($query))) {
                 return redirect()->route('feed-category.show', array_filter([
                     'slug' => $slug,
                     'sort' => in_array($filters['sort'], ['price_asc', 'price_desc', 'discount_desc'], true) ? $filters['sort'] : null,
@@ -92,9 +90,9 @@ class ProductSearchController extends Controller
                 $base->whereNotNull('offer_group_key')->where('offers_count', '>=', 2);
             }
             $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'search:' . md5(mb_strtolower($query) . ':' . ($compareOnly ? 'cmp:' : '') . json_encode($filters));
+            $cachePrefix = 'search:'.md5(mb_strtolower($query).':'.($compareOnly ? 'cmp:' : '').json_encode($filters));
 
-            [$rawCards, $total] = $tiles->paginateGroupedCards(
+            [$products, $total] = $tiles->paginateGroupedCards(
                 $filteredBase,
                 $filters['sort'],
                 $page,
@@ -102,13 +100,12 @@ class ProductSearchController extends Controller
                 $cachePrefix
             );
 
-            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         } elseif ($compareOnly) {
             $base = $tiles->compareBaseQuery();
             $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'catalog_compare:' . md5(json_encode($filters));
+            $cachePrefix = 'catalog_compare:'.md5(json_encode($filters));
 
-            [$rawCards, $total] = $tiles->paginateGroupedCards(
+            [$products, $total] = $tiles->paginateGroupedCards(
                 $filteredBase,
                 $filters['sort'],
                 $page,
@@ -116,15 +113,14 @@ class ProductSearchController extends Controller
                 $cachePrefix
             );
 
-            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         } elseif ($mode === 'trending') {
             $trendingIds = $showcase->getTrendingPoolIds();
 
             if ($trendingIds === []) {
                 $filteredBase = $tiles->applyUserFilters($tiles->searchBaseQuery(''), $filters);
-                $cachePrefix = 'catalog_all:' . md5(json_encode($filters));
+                $cachePrefix = 'catalog_all:'.md5(json_encode($filters));
 
-                [$rawCards, $total] = $tiles->paginateGroupedCards(
+                [$products, $total] = $tiles->paginateGroupedCards(
                     $filteredBase,
                     $filters['sort'],
                     $page,
@@ -132,9 +128,9 @@ class ProductSearchController extends Controller
                     $cachePrefix
                 );
             } else {
-                $poolSig = md5(implode(',', array_slice($trendingIds, 0, 20)) . ':' . count($trendingIds) . ':' . json_encode($filters));
-                $trendingPrefix = 'catalog_trending_v2:' . $poolSig;
-                $regularPrefix = 'catalog_trending_rest_v2:' . $poolSig;
+                $poolSig = md5(implode(',', array_slice($trendingIds, 0, 20)).':'.count($trendingIds).':'.json_encode($filters));
+                $trendingPrefix = 'catalog_trending_v2:'.$poolSig;
+                $regularPrefix = 'catalog_trending_rest_v2:'.$poolSig;
 
                 $makeTrendingBase = fn () => $tiles->applyUserFilters($tiles->trendingBaseQuery($trendingIds), $filters);
                 $makeRegularBase = fn () => $tiles->applyUserFilters($tiles->searchBaseQuery('')->whereNotIn('id', $trendingIds), $filters);
@@ -157,24 +153,24 @@ class ProductSearchController extends Controller
                         $regularPrefix
                     );
 
-                    $rawCards = $tCards;
-                    if (count($rawCards) < $perPage && $rPage1 !== []) {
+                    $products = $tCards;
+                    if (count($products) < $perPage && $rPage1 !== []) {
                         $seen = [];
-                        foreach ($rawCards as $c) {
-                            $k = ($c['feed'] ?? '') . ':' . ($c['sku'] ?? ($c['id'] ?? ''));
+                        foreach ($products as $c) {
+                            $k = ($c['feed'] ?? '').':'.($c['sku'] ?? ($c['id'] ?? ''));
                             if ($k !== ':') {
                                 $seen[$k] = true;
                             }
                         }
                         foreach ($rPage1 as $c) {
-                            if (count($rawCards) >= $perPage) {
+                            if (count($products) >= $perPage) {
                                 break;
                             }
-                            $k = ($c['feed'] ?? '') . ':' . ($c['sku'] ?? ($c['id'] ?? ''));
+                            $k = ($c['feed'] ?? '').':'.($c['sku'] ?? ($c['id'] ?? ''));
                             if ($k !== ':' && isset($seen[$k])) {
                                 continue;
                             }
-                            $rawCards[] = $c;
+                            $products[] = $c;
                         }
                     }
                     $total = $trendingTotal + $regularTotal;
@@ -191,8 +187,8 @@ class ProductSearchController extends Controller
                         $regularPrefix
                     );
 
-                    $rawCards = array_slice($r1, $skipInFirst, $perPage);
-                    if (count($rawCards) < $perPage && ($firstRegPage * $perPage) < $regularTotal) {
+                    $products = array_slice($r1, $skipInFirst, $perPage);
+                    if (count($products) < $perPage && ($firstRegPage * $perPage) < $regularTotal) {
                         [$r2] = $tiles->paginateGroupedCards(
                             $makeRegularBase(),
                             $filters['sort'],
@@ -200,20 +196,19 @@ class ProductSearchController extends Controller
                             $perPage,
                             $regularPrefix
                         );
-                        $rawCards = array_merge($rawCards, array_slice($r2, 0, $perPage - count($rawCards)));
+                        $products = array_merge($products, array_slice($r2, 0, $perPage - count($products)));
                     }
                     $total = $trendingTotal + $regularTotal;
                 }
             }
 
-            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         } else {
             // Центральный каталог: при чистом /product-search сразу показываем весь живой ассортимент
             $base = $tiles->searchBaseQuery('');
             $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'catalog_all:' . md5(json_encode($filters));
+            $cachePrefix = 'catalog_all:'.md5(json_encode($filters));
 
-            [$rawCards, $total] = $tiles->paginateGroupedCards(
+            [$products, $total] = $tiles->paginateGroupedCards(
                 $filteredBase,
                 $filters['sort'],
                 $page,
@@ -221,7 +216,6 @@ class ProductSearchController extends Controller
                 $cachePrefix
             );
 
-            $products = $localizer->localizeCardTitles($rawCards, app()->getLocale());
         }
 
         $pagination = [
@@ -257,10 +251,10 @@ class ProductSearchController extends Controller
             'index' => $idx,
             'label' => $cat['label'],
             'count' => $cat['count'] ?? 0,
-            'image' => !empty($cat['image'])
+            'image' => ! empty($cat['image'])
                 ? $cat['image']
-                : (!empty($cat['img']) && file_exists(public_path('images/categories/' . $cat['img']))
-                    ? asset('images/categories/' . $cat['img'])
+                : (! empty($cat['img']) && file_exists(public_path('images/categories/'.$cat['img']))
+                    ? asset('images/categories/'.$cat['img'])
                     : null),
             'url' => $cat['url'],
         ])->all();

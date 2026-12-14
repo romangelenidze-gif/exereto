@@ -13,13 +13,6 @@ class RelatedProducts
 
     private const CARD_LIMIT = 12;
 
-    private const COLUMNS = [
-        'id', 'feed', 'sku', 'model_code', 'name', 'brand', 'colour', 'variant_label',
-        'variants_count', 'has_price_range', 'group_min_price', 'offers_count',
-        'offer_group_key', 'offer_min_price', 'image_url', 'price', 'old_price',
-        'discount_percent', 'currency', 'rating', 'in_stock', 'deep_link', 'merchant_url',
-    ];
-
     public function __construct(private FeedEntityLocalizer $localizer) {}
 
     /** @return Collection<int, array<string, mixed>> */
@@ -72,7 +65,7 @@ class RelatedProducts
     {
         $rows = Cache::remember($key, now()->addHours(4), function () use ($product, $excludeModel): array {
             $query = FeedProduct::query()->visible()
-                ->select(self::COLUMNS)
+                ->select(FeedProduct::CARD_COLUMNS)
                 ->where('feed', $product->feed)
                 ->where('in_stock', true)
                 ->when($product->category_top, fn (Builder $query, string $top) => $query->where('category_top', $top))
