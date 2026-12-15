@@ -94,6 +94,15 @@ class AffiliateLinksTest extends TestCase
         $this->assertSame(self::LINKWISE, $links['notos']);
     }
 
+    public function test_linkwise_parameters_cannot_switch_the_network_on_the_buy_button(): void
+    {
+        $url = self::LINKWISE.'&m=123&a=456';
+        $product = $this->importProduct('notos', $url);
+
+        $this->assertSame($url, $product->toCard()['product_url']);
+        $this->get($product->detailUrl())->assertOk()->assertViewHas('outboundUrl', $url);
+    }
+
     private function importProduct(string $feed, string $url): FeedProduct
     {
         $row = AwinFeedImporter::mapRow([

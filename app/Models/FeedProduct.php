@@ -437,6 +437,11 @@ class FeedProduct extends Model
 
     public function outboundUrl(): string
     {
+        $network = strtolower((string) config("feeds.feeds.{$this->feed}.network", 'awin'));
+        if ($network === 'linkwise') {
+            return $this->deep_link;
+        }
+
         return AwinLink::forProduct(
             $this->deep_link,
             $this->merchant_url,

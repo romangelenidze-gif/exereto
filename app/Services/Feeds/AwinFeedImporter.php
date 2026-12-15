@@ -197,7 +197,9 @@ class AwinFeedImporter
         }
 
         $minRatio = (float) config('feeds.min_import_ratio', 0.5);
-        $deactivationSkipped = $limit > 0 || (!$forceDeactivate && $activeBefore > 0 && max($imported, $validRows) < $activeBefore * $minRatio);
+        // Compare unique SKUs on both sides. A single product can span many size rows.
+        $deactivationSkipped = $limit > 0
+            || (! $forceDeactivate && $activeBefore > 0 && $imported < $activeBefore * $minRatio);
         $deactivated = 0;
 
         if ($deactivationSkipped) {

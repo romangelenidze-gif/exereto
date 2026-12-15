@@ -81,6 +81,96 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->assertFalse(FeedProduct::where('feed', 'toysgr')->where('sku', '11307-2')->firstOrFail()->is_active);
     }
 
+    private function importRows(string $feed, array $rows, int $limit = 0, bool $force = false): array
+    {
+        $this->tmpCsv ??= tempnam(sys_get_temp_dir(), 'feed_rows_');
+        $stream = fopen($this->tmpCsv, 'wb');
+        try {
+            fputcsv($stream, array_keys($rows[0]), ';', '"', '');
+            foreach ($rows as $row) {
+                fputcsv($stream, array_values($row), ';', '"', '');
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        return app(AwinFeedImporter::class)->import($feed, $this->tmpCsv, $limit, $force);
+    }
+
+    private function variant(string $sku, string $price = '99', string $stock = 'Y'): array
+    {
+        return [
+            'sku' => $sku, 'product_name' => 'Adidas Samba', 'brand_name' => 'Adidas',
+            'price' => $price, 'in_stock' => $stock, 'image_url' => 'https://store.example/'.$sku.'.jpg',
+            'tracking_url' => 'https://go.linkwi.se/z/123-0/CD999/?subid='.$sku.'%2B1&lnkurl=https%3A%2F%2Fstore.example%2F'.$sku,
+            'site_url' => 'https://store.example/'.$sku, 'size' => '',
+        ];
+    }
+
+    public function test_repeated_rows_cannot_bypass_the_unique_sku_deactivation_threshold(): void
+    {
+        config(['feeds.min_import_ratio' => 0.5]);
+        $rows = array_map(fn ($id) => $this->variant('ITEM'.$id), range(1, 4));
+        $this->assertSame(4, $this->importRows('notos', $rows)['imported']);
+        $this->travel(2)->seconds();
+
+        $stats = $this->importRows('notos', array_fill(0, 5, $rows[0]));
+        $this->assertSame(1, $stats['imported']);
+        $this->assertTrue($stats['deactivation_skipped']);
+        $this->assertSame(4, FeedProduct::query()->active()->count());
+
+        $this->assertTrue($this->importRows('notos', $rows, 1, true)['deactivation_skipped']);
+        $this->assertSame(2, $this->importRows('notos', array_slice($rows, 0, 2))['deactivated']);
+        $this->travel(2)->seconds();
+        $this->importRows('notos', $rows);
+        $this->travel(2)->seconds();
+        $this->assertSame(3, $this->importRows('notos', [$rows[0]], 0, true)['deactivated']);
+    }
+
+    public function test_linkwise_merged_price_and_both_urls_follow_the_in_stock_winner_across_batches(): void
+    {
+        $first = $this->variant('SHOES01-40', '90');
+        $first['size'] = '40';
+        $winner = $this->variant('SHOES01-41', '80');
+        $winner['size'] = '41';
+        $sold = $this->variant('SHOES01-42', '55', 'N');
+        $sold['size'] = '42';
+        $rows = [$first];
+        foreach (range(1, 499) as $id) {
+            $rows[] = $this->variant('ITEM'.$id);
+        }
+        $rows[] = $winner;
+        $rows[] = $sold;
+        $stats = $this->importRows('notos', $rows);
+        $this->assertSame(500, $stats['imported']);
+        $product = FeedProduct::query()->where('sku', 'SHOES01')->firstOrFail();
+        $this->assertSame(80.0, (float) $product->price);
+        $this->assertSame($winner['site_url'], $product->merchant_url);
+        $this->assertSame($winner['tracking_url'], $product->deep_link);
+        $this->get($product->detailUrl())->assertOk()->assertViewHas('outboundUrl', $winner['tracking_url']);
+    }
+
+    public function test_awin_reimport_replaces_tracking_and_destination_together(): void
+    {
+        config(['feeds.feeds.adidas.english_url' => [
+            'find' => 'https://store.example/gr/', 'replace' => 'https://store.example/en/',
+        ]]);
+        $row = [
+            'merchant_product_id' => 'AD123', 'product_name' => 'Adidas Samba',
+            'search_price' => '99', 'in_stock' => 'Y', 'merchant_image_url' => 'https://store.example/item.jpg',
+            'aw_deep_link' => 'https://www.awin1.com/pclick.php?p=1&m=2&a=3',
+            'merchant_deep_link' => 'https://store.example/gr/previous',
+        ];
+        $this->importRows('adidas', [$row]);
+        $row['aw_deep_link'] = 'https://www.awin1.com/pclick.php?p=7&m=8&a=9&clickref=A%2BB';
+        $row['merchant_deep_link'] = 'https://store.example/gr/item?size=42&color=A%2BB#details';
+        $this->importRows('adidas', [$row]);
+        $product = FeedProduct::query()->sole();
+        $this->assertSame($row['aw_deep_link'], $product->deep_link);
+        $this->assertSame($row['merchant_deep_link'], $product->merchant_url);
+        $this->assertSame('https://www.awin1.com/cread.php?awinmid=8&awinaffid=9&ued=https%3A%2F%2Fstore.example%2Fen%2Fitem%3Fsize%3D42%26color%3DA%252BB%23details', $product->outboundUrl());
+    }
+
     public function test_stock_aware_cascade_switches_winner_and_never_touches_other_feeds(): void
     {
         $common = ['price' => 50, 'currency' => 'EUR', 'deep_link' => 'https://track.test/x', 'is_active' => true, 'cascade_hidden' => false, 'priority_score' => 80, 'search_text' => ''];
