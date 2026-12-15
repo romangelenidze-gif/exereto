@@ -31,9 +31,8 @@ final readonly class CatalogListing
         $signature = $this->signature($params);
         if ($query !== '' || $compareOnly) {
             $base = $this->tiles->searchBaseQuery($query, $compareOnly);
-            $prefix = $compareOnly ? 'catalog_compare_v2:' : 'search:';
 
-            return $this->page($base, $params, $prefix.md5(json_encode([mb_strtolower($query), $compareOnly, $signature])));
+            return $this->page($base, $params, self::searchPrefix($query, $compareOnly, $signature));
         }
 
         // Spec tags only exist in the index. Keep tagged searches on its filtered results.
@@ -44,7 +43,18 @@ final readonly class CatalogListing
             }
         }
 
-        return $this->page($this->tiles->searchBaseQuery(''), $params, 'catalog_all:'.$signature);
+        return $this->page($this->tiles->searchBaseQuery(''), $params, self::searchPrefix('', false, $signature));
+    }
+
+    public static function searchPrefix(string $query, bool $compareOnly, string $signature): string
+    {
+        if ($query === '' && ! $compareOnly) {
+            return 'catalog_all:'.$signature;
+        }
+
+        $prefix = $compareOnly ? 'catalog_compare_v2:' : 'search:';
+
+        return $prefix.md5(json_encode([mb_strtolower($query), $compareOnly, $signature]));
     }
 
     private function signature(CatalogFilters $params): string
@@ -85,7 +95,7 @@ final readonly class CatalogListing
 
         // The ordinary catalog already includes the pool. Reuse its first page for the index total.
         $catalog = $this->tiles->applyUserFilters($this->tiles->searchBaseQuery(''), $params->filters);
-        [, $total] = $this->tiles->paginateGroupedCards($catalog, $sort, 1, $size, 'catalog_all:'.$signature, $version);
+        [, $total] = $this->tiles->paginateGroupedCards($catalog, $sort, 1, $size, self::searchPrefix('', false, $signature), $version);
 
         $slots = $size - count($products);
         if ($slots === 0 && ($offset + $size < $trendCount || $total > $trendCount)) {

@@ -4,18 +4,41 @@ namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogIndexQuery;
+use App\Services\Catalog\CatalogListing;
 use App\Services\Feeds\FeedEntityLocalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 
 trait PaginatesCatalog
 {
+    /** Prepare only the two unfiltered landing pages before publishing a new catalog version. */
+    public function warmSearchPages(int $targetVersion): void
+    {
+        $originalLocale = app()->getLocale();
+        $size = max(1, (int) config('feeds.search_limit', 24));
+        $signature = md5(json_encode($this->normalizeFiltersForCache([])));
+
+        try {
+            foreach ([false, true] as $compareOnly) {
+                $prefix = CatalogListing::searchPrefix('', $compareOnly, $signature);
+                $base = $this->searchBaseQuery('', $compareOnly);
+                $this->buildFacetsForSearch('', [], $compareOnly, $targetVersion);
+                foreach (['en', 'ru', 'ka', 'el'] as $locale) {
+                    app()->setLocale($locale);
+                    $this->paginateGroupedCards($base, 'relevance', 1, $size, $prefix, $targetVersion, shareRows: true);
+                }
+            }
+        } finally {
+            app()->setLocale($originalLocale);
+        }
+    }
+
     /**
      * Возвращает переведённые карточки страницы и $total из Redis (строго чистые массивы).
      *
      * @return array{0: array<int, array<string, mixed>>, 1: int}
      */
-    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null): array
+    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null, bool $shareRows = false): array
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
@@ -27,7 +50,7 @@ trait PaginatesCatalog
         }
 
         // Original rows are language-independent. Never cache models or stdClass objects.
-        $rowsKey = $page === 1 && str_starts_with($cachePrefix, 'cat:') ? "catalog_rows:v1:{$key}" : null;
+        $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v1:{$key}" : null;
         $shared = $rowsKey !== null ? Cache::get($rowsKey) : null;
         if ($shared !== null) {
             [$rows, $total, $expires] = $shared;

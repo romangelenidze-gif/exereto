@@ -646,6 +646,7 @@ trait BuildsCategoryTree
         }
 
         app()->setLocale($originalLocale);
+        $this->warmSearchPages($nextVersion);
         Cache::forever('catalog:version', $nextVersion);
     }
 

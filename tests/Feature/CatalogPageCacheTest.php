@@ -2,8 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Services\Catalog\CatalogFilters;
+use App\Services\Catalog\CatalogListing;
+use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
@@ -39,6 +44,45 @@ class CatalogPageCacheTest extends TestCase
         $tiles->method('meiliIndex')->willReturn($index);
 
         return $tiles;
+    }
+
+    public function test_search_warmup_prepares_both_modes_once_for_four_locales_without_publishing_early(): void
+    {
+        $single = $this->product('SINGLE');
+        $group = $this->product('GROUP', ['offer_group_key' => 'ean:1', 'offers_count' => 2]);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(4))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use ($single, $group): array {
+                $compare = str_contains($params['filter'], 'has_multiple_offers');
+                if (isset($params['facets'])) {
+                    return ['facetDistribution' => ['brand' => ['Adidas' => $compare ? 1 : 2]]];
+                }
+
+                return ['hits' => [['id' => $compare ? $group : $single]], 'totalHits' => $compare ? 1 : 2];
+            }
+        );
+        $tiles = $this->tiles($index);
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $listing = app(CatalogListing::class);
+        $params = CatalogFilters::fromRequest(Request::create('/product-search'), app(CurrencyService::class));
+        Cache::forever('catalog:version', 7);
+        app()->setLocale('ru');
+        DB::enableQueryLog();
+        $tiles->warmSearchPages(8);
+        $this->assertSame(7, $tiles->catalogVersion());
+        $this->assertSame('ru', app()->getLocale());
+
+        Cache::forever('catalog:version', 8);
+        foreach (['en', 'ru', 'ka', 'el'] as $locale) {
+            app()->setLocale($locale);
+            foreach ([false, true] as $compare) {
+                $page = $listing->search('', null, $compare, $params);
+                $this->assertSame($compare ? 'GROUP' : 'SINGLE', $page->products[0]['sku']);
+                $facets = $tiles->buildFacetsForSearch('', $params->filters, $compare);
+                $this->assertSame($compare ? 1 : 2, $facets['brands'][0]['count']);
+            }
+        }
+        $this->assertCount(2, collect(DB::getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'feed_products')));
     }
 
     public function test_first_category_page_shares_one_selection_but_preserves_locale_ranking_and_visibility(): void

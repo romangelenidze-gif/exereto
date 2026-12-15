@@ -30,10 +30,10 @@ trait BuildsCatalogFacets
         });
     }
 
-    public function buildFacetsForSearch(string $query, array $activeFilters = [], bool $compareOnly = false): array
+    public function buildFacetsForSearch(string $query, array $activeFilters = [], bool $compareOnly = false, ?int $targetVersion = null): array
     {
         $q = trim($query);
-        $v = $this->catalogVersion();
+        $v = $targetVersion ?? $this->catalogVersion();
         $filters = $this->normalizeFiltersForCache($activeFilters);
         $scope = $compareOnly ? 'compare' : 'all';
         $cacheKey = "search.facets.v10.{$v}.{$scope}.".md5(mb_strtolower($q).':'.json_encode($filters));
