@@ -2,18 +2,13 @@
 
 namespace App\Services\Feeds;
 
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class AwinFeedImporter
 {
     protected const BATCH = 500;
-    protected const REQUIRED_COLUMNS_AWIN = ['aw_deep_link', 'product_name', 'merchant_product_id', 'search_price'];
-    protected const REQUIRED_COLUMNS_LINKWISE = ['tracking_url', 'product_name', 'price'];
 
     protected const UPDATE_COLUMNS = [
         'image_urls', 'model_code', 'ean', 'brand', 'name', 'colour', 'category_path', 'category_top', 'gender', 'price',
@@ -44,7 +39,9 @@ class AwinFeedImporter
     ];
 
     public function __construct(
-        protected FeedImportGatekeeper $gatekeeper
+        protected FeedImportGatekeeper $gatekeeper,
+        private readonly FeedSource $sourceLoader,
+        private readonly FeedCsvReader $reader,
     ) {}
 
     /**
@@ -54,7 +51,7 @@ class AwinFeedImporter
     {
         $cfg = config("feeds.feeds.{$feedKey}");
 
-        if (!is_array($cfg)) {
+        if (! is_array($cfg)) {
             throw new \InvalidArgumentException("Неизвестный фид: {$feedKey}");
         }
 
@@ -64,133 +61,76 @@ class AwinFeedImporter
 
         $source = $source ?: ($cfg['url'] ?? null);
 
-        if (!$source) {
+        if (! $source) {
             $envPrefix = strtoupper((string) ($cfg['network'] ?? 'AWIN'));
-            throw new \RuntimeException("Не задан URL фида: добавьте {$envPrefix}_" . strtoupper($feedKey) . '_FEED_URL в .env или передайте --source.');
+            throw new \RuntimeException("Не задан URL фида: добавьте {$envPrefix}_".strtoupper($feedKey).'_FEED_URL в .env или передайте --source.');
         }
 
         $startedAt = now()->toDateTimeString();
-        [$path, $temporary] = $this->resolveSource($source);
+        $stats = $this->sourceLoader->withFile($source, fn (string $path): array => $this->process(
+            $feedKey, $cfg, $path, $startedAt, max(0, $limit), $forceDeactivate
+        ));
+        Cache::forget("home.category_chips.v2.{$feedKey}");
+        Cache::forget('autocomplete.brands.all.v1');
 
-        try {
-            $stats = $this->process($feedKey, $cfg, $path, $startedAt, max(0, $limit), $forceDeactivate);
-            Cache::forget("home.category_chips.v2.{$feedKey}");
-            Cache::forget('autocomplete.brands.all.v1');
-
-            return $stats;
-        } finally {
-            if ($temporary) {
-                @unlink($path);
-            }
-        }
+        return $stats;
     }
 
     protected function process(string $feedKey, array $cfg, string $path, string $startedAt, int $limit = 0, bool $forceDeactivate = false): array
     {
-        $magic = @file_get_contents($path, false, null, 0, 2);
-        $streamPath = ($magic === "\x1f\x8b") ? ('compress.zlib://' . $path) : $path;
-
-        $handle = @fopen($streamPath, 'r');
-
-        if ($handle === false) {
-            throw new \RuntimeException('Не удалось открыть файл фида.');
-        }
-
         $network = strtolower((string) ($cfg['network'] ?? 'awin'));
-        $requiredColumns = $network === 'linkwise'
-            ? self::REQUIRED_COLUMNS_LINKWISE
-            : self::REQUIRED_COLUMNS_AWIN;
+        $activeBefore = DB::table('feed_products')->where('feed', $feedKey)->where('is_active', true)->count();
 
-        try {
-            $firstLine = (string) fgets($handle);
-            rewind($handle);
+        $total = 0;
+        $validRows = 0;
+        $skipped = 0;
+        $batch = [];
+        $seenSkus = [];
+        $mergedMeta = [];
+        $dedupeKeyToSku = [];
 
-            $delimiters = [',' => 0, ';' => 0, "\t" => 0, '|' => 0];
-            foreach (array_keys($delimiters) as $d) {
-                $delimiters[$d] = substr_count($firstLine, $d);
-            }
-            arsort($delimiters);
-            $delimiter = (string) array_key_first($delimiters);
+        foreach ($this->reader->rows($path, $network) as $row) {
+            $total++;
+            $mapped = self::mapRow($row, $feedKey, $cfg, $startedAt, $this->gatekeeper);
 
-            $header = fgetcsv($handle, 0, $delimiter, '"', '');
+            if ($mapped === null) {
+                $skipped++;
 
-            if (!is_array($header) || count($header) < 5) {
-                throw new \RuntimeException('Файл не похож на CSV-фид (пустой заголовок). Проверьте URL и ключ.');
-            }
-
-            $header[0] = ltrim((string) $header[0], "\xEF\xBB\xBF");
-            $header = array_map('trim', $header);
-
-            foreach ($requiredColumns as $required) {
-                if (!in_array($required, $header, true)) {
-                    throw new \RuntimeException("В фиде нет обязательной колонки {$required}. Найдены: " . implode(', ', $header));
-                }
+                continue;
             }
 
-            $columns = count($header);
-            $activeBefore = DB::table('feed_products')->where('feed', $feedKey)->where('is_active', true)->count();
+            $validRows++;
 
-            $total = 0;
-            $validRows = 0;
-            $skipped = 0;
-            $batch = [];
-            $seenSkus = [];
-            $mergedMeta = [];
-            $dedupeKeyToSku = [];
-
-            while (($row = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
-                if ($row === [null]) {
-                    continue;
-                }
-
-                $total++;
-
-                if (count($row) !== $columns) {
-                    $row = array_pad(array_slice($row, 0, $columns), $columns, '');
-                }
-
-                $mapped = self::mapRow(array_combine($header, $row), $feedKey, $cfg, $startedAt, $this->gatekeeper);
-
-                if ($mapped === null) {
-                    $skipped++;
-                    continue;
-                }
-
-                $validRows++;
-
-                if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true)) {
-                    $dedupeKey = self::buildLinkwiseDedupeKey($mapped);
-                    if ($dedupeKey !== null) {
-                        if (isset($dedupeKeyToSku[$dedupeKey])) {
-                            $mapped['sku'] = $dedupeKeyToSku[$dedupeKey];
-                        } else {
-                            $dedupeKeyToSku[$dedupeKey] = (string) $mapped['sku'];
-                        }
+            if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true)) {
+                $dedupeKey = self::buildLinkwiseDedupeKey($mapped);
+                if ($dedupeKey !== null) {
+                    if (isset($dedupeKeyToSku[$dedupeKey])) {
+                        $mapped['sku'] = $dedupeKeyToSku[$dedupeKey];
+                    } else {
+                        $dedupeKeyToSku[$dedupeKey] = (string) $mapped['sku'];
                     }
-
-                    $mapped = $this->mergeLinkwiseVariant($mapped, $mergedMeta, $feedKey);
                 }
 
-                $seenSkus[$mapped['sku']] = true;
-                $batch[$mapped['sku']] = $mapped;
-
-                if ($limit > 0 && count($seenSkus) >= $limit) {
-                    $this->flush($batch);
-                    $batch = [];
-                    break;
-                }
-
-                if (count($batch) >= self::BATCH) {
-                    $this->flush($batch);
-                    $batch = [];
-                }
+                $mapped = $this->mergeLinkwiseVariant($mapped, $mergedMeta, $feedKey);
             }
 
-            $this->flush($batch);
-            $imported = count($seenSkus);
-        } finally {
-            fclose($handle);
+            $seenSkus[$mapped['sku']] = true;
+            $batch[$mapped['sku']] = $mapped;
+
+            if ($limit > 0 && count($seenSkus) >= $limit) {
+                $this->flush($batch);
+                $batch = [];
+                break;
+            }
+
+            if (count($batch) >= self::BATCH) {
+                $this->flush($batch);
+                $batch = [];
+            }
         }
+
+        $this->flush($batch);
+        $imported = count($seenSkus);
 
         if ($imported === 0) {
             throw new \RuntimeException('В фиде не нашлось ни одного пригодного товара: база не изменена.');
@@ -353,38 +293,6 @@ class AwinFeedImporter
         DB::table('feed_products')->upsert($rows, ['feed', 'sku'], self::UPDATE_COLUMNS);
 
         return count($rows);
-    }
-
-    /**
-     * @return array{0: string, 1: bool}
-     */
-    protected function resolveSource(string $source): array
-    {
-        if (!preg_match('#^https?://#i', $source)) {
-            if (!is_file($source)) {
-                throw new \RuntimeException("Файл не найден: {$source}");
-            }
-
-            return [$source, false];
-        }
-
-        $tmp = tempnam(sys_get_temp_dir(), 'feed_');
-
-        try {
-            Http::timeout(300)
-                ->withHeaders(['Accept-Encoding' => 'gzip'])
-                ->withOptions(['sink' => $tmp, 'decode_content' => false])
-                ->get($source)
-                ->throw();
-        } catch (RequestException $e) {
-            @unlink($tmp);
-            throw new \RuntimeException('Не удалось скачать фид: HTTP ' . $e->response->status());
-        } catch (ConnectionException) {
-            @unlink($tmp);
-            throw new \RuntimeException('Не удалось скачать фид: нет соединения с сервером.');
-        }
-
-        return [$tmp, true];
     }
 
     public static function mapRow(
