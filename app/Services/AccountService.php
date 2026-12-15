@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Customer;
+use App\Models\User;
+use App\Models\UserAlertPreference;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+
+class AccountService
+{
+    /** @param array{name: string, email: string, password: string, phone?: ?string, price_alerts_opt_in?: ?bool} $data */
+    public function register(array $data): User
+    {
+        return DB::transaction(function () use ($data): User {
+            $user = new User([
+                'email' => $data['email'],
+                'password' => Hash::make($data['password']),
+                'role' => 'customer',
+                'status' => 'active',
+            ]);
+
+            $this->saveProfile($user, $data);
+            $preferences = UserAlertPreference::forUser($user);
+            $preferences->email_enabled = (bool) ($data['price_alerts_opt_in'] ?? false);
+            $preferences->save();
+
+            return $user;
+        });
+    }
+
+    /** @param array{name: string, phone?: ?string}|array{first_name: string, last_name?: ?string, phone?: ?string} $data */
+    public function updateProfile(User $user, array $data): void
+    {
+        DB::transaction(function () use ($user, $data): void {
+            $this->saveProfile($user, $data);
+        });
+    }
+
+    /** @param array{name: string, phone?: ?string}|array{first_name: string, last_name?: ?string, phone?: ?string} $data */
+    private function saveProfile(User $user, array $data): void
+    {
+        if (isset($data['name'])) {
+            [$first, $last] = array_pad(explode(' ', trim($data['name']), 2), 2, '');
+        } else {
+            $first = $data['first_name'];
+            $last = $data['last_name'] ?? '';
+        }
+
+        $customer = $user->customer ?? new Customer(['email' => $user->email, 'status' => 'active']);
+        $customer->first_name = trim($first);
+        $customer->last_name = trim($last);
+        $customer->phone = trim($data['phone'] ?? '');
+        $customer->save();
+
+        $user->customer()->associate($customer);
+        $user->name = trim($customer->first_name.' '.$customer->last_name);
+        $user->save();
+    }
+}

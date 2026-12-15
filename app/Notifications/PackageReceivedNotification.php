@@ -26,9 +26,8 @@ class PackageReceivedNotification extends Notification implements ShouldQueue
         return (new MailMessage)
             ->subject("Посылка #{$this->package->public_package_number} получена на складе в Греции")
             ->greeting("Здравствуйте, {$notifiable->first_name}!")
-            ->line("Ваша посылка поступила на наш склад в Греции.")
-            ->line("Магазин / Трек: " . ($this->package->store_tracking_number ?? 'Не указан'))
-            ->line("Вес: " . ($this->package->weight_kg ? "{$this->package->weight_kg} кг" : 'Уточняется'))
-            ->action('Посмотреть посылку', url('/cabinet/packages/' . $this->package->id));
+            ->line('Ваша посылка поступила на наш склад в Греции.')
+            ->line('Магазин / Трек: '.($this->package->store_tracking_number ?? 'Не указан'))
+            ->line('Вес: '.($this->package->weight_kg ? "{$this->package->weight_kg} кг" : 'Уточняется'));
     }
 }

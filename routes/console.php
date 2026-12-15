@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('quotes:expire')->hourly();
 Schedule::command('autocomplete:sync-hits')->everyTenMinutes();
 
 // Автосинк сезонных трендов для витрины (1-го и 15-го числа в 03:00 перед ночным импортом)

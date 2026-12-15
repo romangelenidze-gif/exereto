@@ -1,25 +1,11 @@
 @php
-    $showDormant = (bool) config('services.exereto.show_dormant', false);
-
     $primaryLinks = [
         ['route' => 'home', 'label' => __('Главная')],
     ];
 
-    if ($showDormant) {
-        $primaryLinks[] = ['route' => 'how-it-works', 'label' => __('Как это работает')];
-        $primaryLinks[] = ['route' => 'buy-for-me',   'label' => __('Выкупите за меня')];
-        $primaryLinks[] = ['route' => 'forwarding',   'label' => __('Форвардинг')];
-    }
-
     $secondaryLinks = [
         ['route' => 'help', 'label' => __('Помощь')],
     ];
-
-    if ($showDormant) {
-        $secondaryLinks[] = auth()->check()
-            ? ['route' => 'dashboard', 'label' => __('Личный кабинет')]
-            : ['route' => 'login', 'label' => __('Войти в аккаунт')];
-    }
 
     $offset = count($primaryLinks);
 @endphp

@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Customer;
+use App\Services\AccountService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -22,70 +22,18 @@ class ProfileController extends Controller
         return view('app.profile', compact('user', 'customer'));
     }
 
-    public function update(Request $request): RedirectResponse
+    public function update(Request $request, AccountService $accounts): RedirectResponse
     {
-        $user = Auth::user();
-        $customer = $user->customer;
+        $nameRules = $request->has('first_name')
+            ? ['first_name' => ['required', 'string', 'max:255'], 'last_name' => ['nullable', 'string', 'max:255']]
+            : ['name' => ['required', 'string', 'max:255']];
 
-        if ($request->has('name') && !$request->has('first_name')) {
-            $validated = $request->validate([
-                'name' => ['required', 'string', 'max:255'],
-                'phone' => ['nullable', 'string', 'max:50'],
-                'camex_personal_number' => ['nullable', 'string', 'max:100'],
-                'city' => ['nullable', 'string', 'max:100'],
-                'address' => ['nullable', 'string', 'max:500'],
-            ]);
+        $validated = $request->validate([
+            ...$nameRules,
+            'phone' => ['nullable', 'string', 'max:50'],
+        ]);
 
-            $fullName = trim((string) $validated['name']);
-            $parts = explode(' ', $fullName, 2);
-            $firstName = $parts[0] ?? $fullName;
-            $lastName = $parts[1] ?? '';
-        } else {
-            $validated = $request->validate([
-                'first_name' => ['required', 'string', 'max:255'],
-                'last_name' => ['nullable', 'string', 'max:255'],
-                'phone' => ['nullable', 'string', 'max:50'],
-                'camex_personal_number' => ['nullable', 'string', 'max:100'],
-                'city' => ['nullable', 'string', 'max:100'],
-                'address' => ['nullable', 'string', 'max:500'],
-            ]);
-
-            $firstName = trim((string) $validated['first_name']);
-            $lastName = trim((string) ($validated['last_name'] ?? ''));
-            $fullName = trim($firstName . ' ' . $lastName);
-        }
-
-        $phone = trim((string) ($validated['phone'] ?? ''));
-
-        if (!$customer) {
-            $customer = Customer::create([
-                'first_name' => $firstName,
-                'last_name' => $lastName,
-                'email' => $user->email,
-                'phone' => $phone,
-                'camex_personal_number' => $validated['camex_personal_number'] ?? null,
-                'city' => $validated['city'] ?? null,
-                'address' => $validated['address'] ?? null,
-                'status' => 'active',
-            ]);
-
-            $user->customer_id = $customer->id;
-        } else {
-            $payload = [
-                'first_name' => $firstName,
-                'last_name' => $lastName,
-                'phone' => $phone,
-            ];
-            foreach (['camex_personal_number', 'city', 'address'] as $opt) {
-                if ($request->has($opt)) {
-                    $payload[$opt] = $validated[$opt] ?? null;
-                }
-            }
-            $customer->update($payload);
-        }
-
-        $user->name = $fullName;
-        $user->save();
+        $accounts->updateProfile($request->user(), $validated);
 
         return redirect()->back()->with('success', __('Профиль успешно обновлён.'));
     }
@@ -137,7 +85,7 @@ class ProfileController extends Controller
                     $customer->update([
                         'first_name' => 'Deleted',
                         'last_name' => 'User',
-                        'email' => 'deleted-' . $customer->id . '@anonymized.local',
+                        'email' => 'deleted-'.$customer->id.'@anonymized.local',
                         'phone' => '',
                         'camex_personal_number' => null,
                         'city' => null,

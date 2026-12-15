@@ -1,9 +1,9 @@
-<x-layouts.public title="{{ __('Вход в кабинет | Buyer Greece') }}">
+<x-layouts.public title="{{ __('Войти в аккаунт') }} | Exereto">
     <div class="min-h-[calc(100vh-16rem)] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-[#f5f5f7]">
         <div class="max-w-md w-full space-y-6 apple-card">
             <div class="text-center space-y-2">
-                <h1 class="app-text-title">{{ __('Вход в личный кабинет') }}</h1>
-                <p class="app-text-sub">{{ __('Введите ваш email и пароль для доступа к заказам') }}</p>
+                <h1 class="app-text-title">{{ __('Войти в аккаунт') }}</h1>
+                <p class="app-text-sub">{{ __('Сохраняйте избранное на всех устройствах и следите за снижением цен') }}</p>
             </div>
 
             <form action="{{ route('login') }}" method="POST" class="space-y-4">
@@ -34,7 +34,7 @@
                 </div>
 
                 <button type="submit" class="apple-btn-primary w-full">
-                    {{ __('Войти в кабинет') }}
+                    {{ __('Войти в аккаунт') }}
                 </button>
             </form>
 

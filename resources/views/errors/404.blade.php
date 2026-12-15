@@ -1,4 +1,4 @@
-<x-layouts.public title="{{ __('Страница не найдена') }} | Buyer Greece">
+<x-layouts.public title="{{ __('Страница не найдена') }} | Exereto">
     <div class="min-h-[calc(100vh-16rem)] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
         <div class="apple-card max-w-md w-full text-center space-y-5 bg-white">
             
@@ -23,8 +23,8 @@
                 </a>
                 
                 @auth
-                    <a href="{{ route('dashboard') }}" class="w-full sm:w-auto px-6 py-3 bg-black/[0.04] hover:bg-black/[0.08] text-[#1d1d1f] font-medium app-text-sub rounded-full transition-all duration-300 text-center">
-                        {{ __('В личный кабинет') }}
+                    <a href="{{ route('favorites.index') }}" class="w-full sm:w-auto px-6 py-3 bg-black/[0.04] hover:bg-black/[0.08] text-[#1d1d1f] font-medium app-text-sub rounded-full transition-all duration-300 text-center">
+                        {{ __('Избранное') }}
                     </a>
                 @endauth
             </div>

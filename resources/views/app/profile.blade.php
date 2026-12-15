@@ -1,5 +1,4 @@
 @php
-    $showDormant = (bool) config('services.exereto.show_dormant', false);
     $isVerified = $user && method_exists($user, 'hasVerifiedEmail') && $user->hasVerifiedEmail();
     $canResendVerify = \Illuminate\Support\Facades\Route::has('verification.send');
 @endphp
@@ -101,41 +100,6 @@
                         @enderror
                     </div>
                 </div>
-
-                @if($showDormant)
-                    <div class="pt-4 border-t border-black/[0.06] space-y-4">
-                        <h3 class="text-sm font-bold text-[#1d1d1f]">{{ __('Доставка в Грузию (Camex)') }}</h3>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div>
-                                <label for="camex_personal_number" class="block text-xs font-semibold text-[#515154] mb-1.5">
-                                    {{ __('Персональный код Camex (Personal ID / Code)') }}
-                                </label>
-                                <input type="text"
-                                       name="camex_personal_number"
-                                       id="camex_personal_number"
-                                       value="{{ old('camex_personal_number', $customer->camex_personal_number ?? '') }}"
-                                       placeholder="CAMEX-12345"
-                                       class="w-full px-3.5 py-2.5 rounded-xl bg-black/[0.03] border border-black/[0.08] text-sm text-[#1d1d1f] focus:bg-white focus:border-[#0071e3] outline-none">
-                            </div>
-                            <div>
-                                <label for="city" class="block text-xs font-semibold text-[#515154] mb-1.5">{{ __('Город в Грузии') }}</label>
-                                <input type="text"
-                                       name="city"
-                                       id="city"
-                                       value="{{ old('city', $customer->city ?? '') }}"
-                                       class="w-full px-3.5 py-2.5 rounded-xl bg-black/[0.03] border border-black/[0.08] text-sm text-[#1d1d1f] focus:bg-white focus:border-[#0071e3] outline-none">
-                            </div>
-                            <div class="sm:col-span-2">
-                                <label for="address" class="block text-xs font-semibold text-[#515154] mb-1.5">{{ __('Адрес получателя') }}</label>
-                                <input type="text"
-                                       name="address"
-                                       id="address"
-                                       value="{{ old('address', $customer->address ?? '') }}"
-                                       class="w-full px-3.5 py-2.5 rounded-xl bg-black/[0.03] border border-black/[0.08] text-sm text-[#1d1d1f] focus:bg-white focus:border-[#0071e3] outline-none">
-                            </div>
-                        </div>
-                    </div>
-                @endif
 
                 <div class="pt-2 flex flex-wrap items-center justify-end gap-3">
                     <button type="submit"

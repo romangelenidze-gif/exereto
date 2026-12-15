@@ -1,12 +1,5 @@
 @php
-    $showDormant = (bool) config('services.exereto.show_dormant', false);
-
     $links = [];
-    if ($showDormant) {
-        $links[] = ['route' => 'how-it-works', 'label' => __('Как это работает')];
-        $links[] = ['route' => 'buy-for-me',   'label' => __('Выкупите за меня')];
-        $links[] = ['route' => 'forwarding',   'label' => __('Форвардинг')];
-    }
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
     $links[] = ['route' => 'terms',   'label' => __('Условия обслуживания')];
     $links[] = ['route' => 'privacy', 'label' => __('Политика конфиденциальности')];

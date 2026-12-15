@@ -7,11 +7,7 @@
     $basePath = preg_replace('#^(ru|ka)(/|$)#', '', $rawPath) ?? $rawPath;
     $basePath = trim($basePath, '/');
 
-    $showDormant = (bool) config('services.exereto.show_dormant', false);
-    $isDormantRoute = request()->routeIs([
-        'how-it-works', '*.how-it-works',
-        'buy-for-me', '*.buy-for-me',
-        'forwarding', '*.forwarding',
+    $isAccountRoute = request()->routeIs([
         'login', '*.login',
         'register', '*.register',
         'password.*', '*.password.*',
@@ -33,7 +29,7 @@
     // 1. Robots
     if (isset($robots)) {
         $seoRobots = $robots;
-    } elseif (!$showDormant && $isDormantRoute) {
+    } elseif ($isAccountRoute) {
         $seoRobots = 'noindex, nofollow';
     } elseif ($isSearchRoute || $hasCategoryFilters) {
         $seoRobots = 'noindex, follow';

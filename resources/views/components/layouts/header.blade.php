@@ -1,6 +1,5 @@
 @php
     $headerCategories = app(\App\Services\FeedCategoryTiles::class)->get();
-    $showDormant = (bool) config('services.exereto.show_dormant', false);
 @endphp
 
 <header class="sticky top-0 lg:static z-40 text-[#1d1d1f] w-full transition-transform duration-300 ease-out will-change-transform"
@@ -104,11 +103,6 @@
                                 <a href="{{ route('profile.show') }}" class="block px-3 py-2.5 rounded-xl text-[14px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                     {{ __('Настройки профиля') }}
                                 </a>
-                                @if($showDormant)
-                                    <a href="{{ route('dashboard') }}" class="block px-3 py-2.5 rounded-xl text-[14px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                        {{ __('Личный кабинет') }}
-                                    </a>
-                                @endif
                                 <div class="my-1 border-t border-black/[0.06]"></div>
                                 <form method="POST" action="{{ route('logout') }}">
                                     @csrf
@@ -162,8 +156,8 @@
             </div>
         </div>
         <!-- ДЕСКТОПНАЯ ШАПКА (>= lg) -->
-        <div class="hidden lg:flex items-center {{ $showDormant ? 'justify-between' : 'justify-center' }} gap-6 h-20">
-            <div class="flex items-center gap-6 {{ $showDormant ? 'flex-1 min-w-0 max-w-3xl' : 'w-full max-w-[720px] min-w-0' }}">
+        <div class="hidden lg:flex items-center justify-center gap-6 h-20">
+            <div class="flex items-center gap-6 w-full max-w-[720px] min-w-0">
                 <a href="{{ route('home') }}" class="text-[28px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0 hover:opacity-85 transition-opacity">
                     exereto
                 </a>
@@ -217,17 +211,6 @@
                 </a>
 
                 <nav class="flex items-center gap-0.5 shrink-0">
-                    @if($showDormant)
-                        <a href="{{ route('how-it-works') }}" class="apple-nav-link {{ request()->routeIs(['how-it-works', '*.how-it-works']) ? 'active' : '' }}">
-                            {{ __('Как это работает') }}
-                        </a>
-                        <a href="{{ route('buy-for-me') }}" class="apple-nav-link {{ request()->routeIs(['buy-for-me', '*.buy-for-me']) ? 'active' : '' }}">
-                            {{ __('Выкупите за меня') }}
-                        </a>
-                        <a href="{{ route('forwarding') }}" class="apple-nav-link {{ request()->routeIs(['forwarding', '*.forwarding']) ? 'active' : '' }}">
-                            {{ __('Форвардинг') }}
-                        </a>
-                    @endif
                     <a href="{{ route('help') }}" class="apple-nav-link {{ request()->routeIs(['help', '*.help']) ? 'active' : '' }}">
                         {{ __('Помощь') }}
                     </a>
@@ -256,11 +239,6 @@
                             <a href="{{ route('profile.show') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
                                 {{ __('Настройки профиля') }}
                             </a>
-                            @if($showDormant)
-                                <a href="{{ route('dashboard') }}" class="block px-3 py-2 rounded-xl text-[13px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]">
-                                    {{ __('Личный кабинет') }}
-                                </a>
-                            @endif
                             <div class="my-1 border-t border-black/[0.06]"></div>
                             <form method="POST" action="{{ route('logout') }}">
                                 @csrf

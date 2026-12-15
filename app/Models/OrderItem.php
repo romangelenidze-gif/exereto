@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class OrderItem extends Model
@@ -32,14 +32,5 @@ class OrderItem extends Model
     public function order(): BelongsTo
     {
         return $this->belongsTo(Order::class);
-    }
-
-    public function getScreenshotUrlAttribute(): ?string
-    {
-        if (! $this->screenshot_path) {
-            return null;
-        }
-
-        return route('orders.items.screenshot', [$this->order_id, $this->id]);
     }
 }

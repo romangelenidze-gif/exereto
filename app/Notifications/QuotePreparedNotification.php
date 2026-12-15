@@ -25,14 +25,11 @@ class QuotePreparedNotification extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $url = url('/cabinet/orders/' . $this->order->id);
-
         return (new MailMessage)
             ->subject("Готов расчёт по заказу #{$this->order->public_order_number}")
             ->greeting("Здравствуйте, {$notifiable->first_name}!")
             ->line("Менеджер подготовил коммерческий расчёт для вашего заказа #{$this->order->public_order_number}.")
             ->line("Итоговая сумма к оплате: {$this->quote->total} {$this->quote->currency}")
-            ->action('Просмотреть и принять расчёт', $url)
             ->line('Обратите внимание: расчёт действителен в течение 48 часов.');
     }
 }

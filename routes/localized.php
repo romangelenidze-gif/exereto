@@ -4,17 +4,12 @@ use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\FavoriteController;
-use App\Http\Controllers\PriceAlertChannelController;
 use App\Http\Controllers\FeedCategoryController;
 use App\Http\Controllers\FeedProductController;
 use App\Http\Controllers\HomeController;
-use App\Http\Controllers\OrderController;
-use App\Http\Controllers\OrderMediaController;
-use App\Http\Controllers\PackageController;
-use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PriceAlertChannelController;
 use App\Http\Controllers\ProductSearchController;
 use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\ShipmentController;
 use Illuminate\Foundation\Auth\EmailVerificationRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -23,9 +18,6 @@ use Illuminate\Support\Facades\Route;
 // --- Публичные маршруты ---
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/home/thematic-blocks', [HomeController::class, 'thematicBlocks'])->name('home.thematic-blocks');
-Route::view('/how-it-works', 'public.how-it-works')->name('how-it-works');
-Route::get('/buy-for-me', [OrderController::class, 'create'])->name('buy-for-me');
-Route::view('/forwarding', 'public.forwarding')->name('forwarding');
 Route::view('/help', 'public.help')->name('help');
 Route::view('/terms', 'public.terms')->name('terms');
 Route::view('/privacy', 'public.privacy')->name('privacy');
@@ -72,7 +64,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $request) {
         $request->fulfill();
 
-        return redirect()->route('dashboard')->with('success', 'Почта успешно подтверждена!');
+        return redirect()->route('favorites.index')->with('success', 'Почта успешно подтверждена!');
     })->middleware('signed')->name('verification.verify');
 
     Route::post('/email/verification-notification', function (Request $request) {
@@ -125,18 +117,5 @@ Route::middleware('auth')->group(function () {
     })->name('logout');
 });
 
-// --- Личный кабинет ---
-Route::middleware(['auth', 'verified'])->group(function () {
-    Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
-    Route::get('/dashboard', [OrderController::class, 'index'])->name('dashboard');
-    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
-    Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
-    Route::post('/orders/{order}/quotes/{quote}/accept', [OrderController::class, 'acceptQuote'])->name('orders.quotes.accept');
-    Route::post('/orders/{order}/quotes/{quote}/reject', [OrderController::class, 'rejectQuote'])->name('orders.quotes.reject');
-    Route::post('/orders/{order}/payments', [PaymentController::class, 'store'])->name('orders.payments.store');
-    Route::get('/packages', [PackageController::class, 'index'])->name('packages.index');
-    Route::get('/shipments', [ShipmentController::class, 'index'])->name('shipments.index');
-    Route::get('/orders/{order}/payments/{payment}/receipt', [OrderMediaController::class, 'downloadReceipt'])->name('orders.payments.receipt');
-    Route::get('/packages/{package}/photo', [OrderMediaController::class, 'downloadPackagePhoto'])->name('packages.photo');
-    Route::get('/orders/{order}/items/{item}/screenshot', [OrderMediaController::class, 'downloadItemScreenshot'])->name('orders.items.screenshot');
-});
+Route::get('/dashboard', fn () => redirect()->route('favorites.index'))
+    ->middleware('auth')->name('dashboard');

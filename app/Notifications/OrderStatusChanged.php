@@ -30,7 +30,6 @@ class OrderStatusChanged extends Notification implements ShouldQueue
             ->greeting("Здравствуйте, {$notifiable->first_name}!")
             ->line("Статус вашего заказа № **{$this->order->public_order_number}** был изменен.")
             ->line("Новый статус: **{$statusLabel}**")
-            ->action('Просмотреть заказ', url('/dashboard/orders/' . $this->order->id))
             ->line('Благодарим за использование нашего сервиса!');
     }
 

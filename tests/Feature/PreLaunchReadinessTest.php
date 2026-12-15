@@ -21,7 +21,7 @@ class PreLaunchReadinessTest extends TestCase
         $this->assertNotEmpty($files);
 
         foreach ($files as $file) {
-            if (!str_ends_with($file->getFilename(), '.blade.php')) {
+            if (! str_ends_with($file->getFilename(), '.blade.php')) {
                 continue;
             }
 
@@ -78,8 +78,8 @@ class PreLaunchReadinessTest extends TestCase
         Http::preventStrayRequests();
 
         foreach (['', '/ru', '/ka'] as $prefix) {
-            foreach (['/how-it-works', '/forwarding', '/help', '/terms', '/privacy'] as $path) {
-                $this->get($prefix . $path)->assertOk();
+            foreach (['/help', '/terms', '/privacy'] as $path) {
+                $this->get($prefix.$path)->assertOk();
             }
         }
     }

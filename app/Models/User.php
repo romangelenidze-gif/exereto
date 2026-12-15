@@ -2,20 +2,20 @@
 
 namespace App\Models;
 
-use Filament\Models\Contracts\FilamentUser;
 use App\Traits\Auditable;
+use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Auth\Notifications\ResetPassword as ResetPasswordNotification;
+use Illuminate\Auth\Notifications\VerifyEmail as VerifyEmailNotification;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
-use Illuminate\Notifications\Notifiable;
-use Illuminate\Auth\Notifications\VerifyEmail as VerifyEmailNotification;
-use Illuminate\Auth\Notifications\ResetPassword as ResetPasswordNotification;
 use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notifiable;
 
 class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 {
-    use HasFactory, Auditable, Notifiable;
+    use Auditable, HasFactory, Notifiable;
 
     protected $fillable = [
         'customer_id',
@@ -42,10 +42,6 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
             return in_array($this->role, ['manager', 'finance']);
         }
 
-        if ($panel->getId() === 'customer') {
-            return $this->role === 'customer';
-        }
-
         return false;
     }
 
@@ -59,7 +55,8 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
      */
     public function sendEmailVerificationNotification()
     {
-        $this->notify(new class extends VerifyEmailNotification {
+        $this->notify(new class extends VerifyEmailNotification
+        {
             public function toMail($notifiable)
             {
                 $verificationUrl = $this->verificationUrl($notifiable);
@@ -81,7 +78,8 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
             'email' => $this->getEmailForPasswordReset(),
         ], false));
 
-        $this->notify(new class($resetUrl) extends ResetPasswordNotification {
+        $this->notify(new class($resetUrl) extends ResetPasswordNotification
+        {
             public $resetUrl;
 
             public function __construct($resetUrl)

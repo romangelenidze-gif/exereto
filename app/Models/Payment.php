@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\PaymentMethod;
-use App\Traits\Auditable;
 use App\Enums\PaymentStatus;
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Payment extends Model
 {
-    use HasFactory, Auditable, SoftDeletes;
+    use Auditable, HasFactory, SoftDeletes;
 
     protected $fillable = [
         'order_id',
@@ -54,12 +54,5 @@ class Payment extends Model
     public function confirmedByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'confirmed_by_user_id');
-    }
-    
-    public function getReceiptUrlAttribute(): ?string
-    {
-        return $this->receipt_file_path && $this->order_id
-            ? route('orders.payments.receipt', [$this->order_id, $this->id])
-            : null;
     }
 }
