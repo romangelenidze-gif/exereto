@@ -85,15 +85,11 @@ class SystemMonitorService
                 if ($cmd === 'feeds:sync-all' && $ok && isset($run['audit'])) {
                     $meta = $run['audit'];
                     $meta['drops'] = $svc->computeFeedStats($meta)['drops'];
-                } elseif ($cmd === 'showcase:sync-trends' && $ok && Schema::hasTable('showcase_trend_rules')) {
-                    $row = DB::table('showcase_trend_rules')
-                        ->where('source', 'llm')
-                        ->selectRaw('COUNT(*) as cnt, SUM(CASE WHEN matched_count > 0 THEN 1 ELSE 0 END) as matched')
-                        ->first();
-                    $meta = [
-                        'total_rules' => (int) ($row->cnt ?? 0),
-                        'matched_rules' => (int) ($row->matched ?? 0),
-                    ];
+                } elseif ($cmd === 'showcase:sync-trends' && $ok) {
+                    $trends = LlmStatistics::trends();
+                    if ($trends !== null) {
+                        $meta = ['total_rules' => $trends['total'], 'matched_rules' => $trends['matched']];
+                    }
                 }
 
                 if (isset($run['stages'])) {
@@ -258,6 +254,25 @@ class SystemMonitorService
      */
     public function collectLiveMetrics(bool $includeHttpProbe = true): array
     {
+        $metrics = $this->collectHealthMetrics($includeHttpProbe);
+        $translations = LlmStatistics::translations();
+        $trends = LlmStatistics::trends();
+        $metrics['llm'] += [
+            'translations_total' => $translations['total'] ?? 0,
+            'translations_24h' => $translations['last_24h'] ?? 0,
+            'translations_7d' => $translations['last_7d'] ?? 0,
+            'translations_last' => $translations['last_at'] ?? null,
+            'trends_total' => $trends['total'] ?? 0,
+            'trends_matched' => $trends['matched'] ?? 0,
+            'trends_last' => $trends['last_at'] ?? null,
+        ];
+
+        return $metrics;
+    }
+
+    /** Health probes and alerts do not need translation or trend aggregates. */
+    private function collectHealthMetrics(bool $includeHttpProbe): array
+    {
         $http = ['status' => null, 'ms' => null, 'cache' => null, 'error' => null];
         if ($includeHttpProbe) {
             $url = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/';
@@ -376,36 +391,12 @@ class SystemMonitorService
         // Logs (errors 15m / 24h + LLM warnings 24h)
         $logStats = $this->parseLogErrors();
 
-        // LLM & Translations & Trends
         $llm = [
             'gemini_set' => trim((string) config('services.gemini.api_key', '')) !== '',
             'gemini_model' => (string) config('services.gemini.model', 'gemini-3.1-flash-lite'),
             'groq_disabled' => trim((string) config('services.groq.api_key', '')) === '',
-            'translations_total' => 0,
-            'translations_24h' => 0,
-            'translations_7d' => 0,
-            'translations_last' => null,
-            'trends_total' => 0,
-            'trends_matched' => 0,
-            'trends_last' => null,
             'warnings_24h' => $logStats['llm_warnings_24h'],
         ];
-
-        if (Schema::hasTable('entity_translations')) {
-            $llm['translations_total'] = (int) DB::table('entity_translations')->count();
-            $llm['translations_24h'] = (int) DB::table('entity_translations')->where('updated_at', '>=', now()->subDay())->count();
-            $llm['translations_7d'] = (int) DB::table('entity_translations')->where('updated_at', '>=', now()->subDays(7))->count();
-            $llm['translations_last'] = DB::table('entity_translations')->max('updated_at');
-        }
-        if (Schema::hasTable('showcase_trend_rules')) {
-            $row = DB::table('showcase_trend_rules')
-                ->where('source', 'llm')
-                ->selectRaw('COUNT(*) as cnt, SUM(CASE WHEN matched_count > 0 THEN 1 ELSE 0 END) as matched, MAX(updated_at) as last_upd')
-                ->first();
-            $llm['trends_total'] = (int) ($row->cnt ?? 0);
-            $llm['trends_matched'] = (int) ($row->matched ?? 0);
-            $llm['trends_last'] = $row->last_upd ?? null;
-        }
 
         return [
             'captured_at' => now(),
@@ -450,7 +441,7 @@ class SystemMonitorService
      */
     public function captureSnapshot(): array
     {
-        $m = $this->collectLiveMetrics(true);
+        $m = $this->collectHealthMetrics(true);
 
         if (Schema::hasTable('system_health_snapshots')) {
             DB::table('system_health_snapshots')->insert([
@@ -882,7 +873,8 @@ class SystemMonitorService
      */
     public function buildDailyDigestHtml(bool $withLiveLlm = true): string
     {
-        $m = $this->collectLiveMetrics(true);
+        $m = $this->collectHealthMetrics(true);
+        $m['llm']['translations_24h'] = LlmStatistics::translations()['last_24h'] ?? 0;
         $llmProbe = $withLiveLlm ? $this->probeLlmLive() : null;
         $feedStats = $this->computeFeedStats();
         $tasks = $this->digestTasks($feedStats['run_id']);
