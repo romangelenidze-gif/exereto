@@ -84,9 +84,8 @@ final class DailyDigest
             }
         }
 
-        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/admin/system-command-center';
         $lines[] = '';
-        $lines[] = "<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
+        $lines[] = TelegramNotifier::dashboardLink();
 
         return implode("\n", $lines);
     }

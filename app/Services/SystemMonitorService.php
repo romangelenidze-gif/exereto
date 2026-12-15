@@ -4,6 +4,9 @@ namespace App\Services;
 
 use App\Services\Monitoring\DailyDigest;
 use App\Services\Monitoring\HealthHistory;
+use App\Services\Monitoring\InfrastructureMetrics;
+use App\Services\Monitoring\LogStatistics;
+use App\Services\Monitoring\TelegramNotifier;
 use Carbon\CarbonInterval;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -13,8 +16,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 
 class SystemMonitorService
@@ -43,7 +44,12 @@ class SystemMonitorService
 
     private static int $slowWritesThisRequest = 0;
 
-    public function __construct(private readonly DailyDigest $digest) {}
+    public function __construct(
+        private readonly DailyDigest $digest,
+        private readonly InfrastructureMetrics $infrastructure,
+        private readonly LogStatistics $logs,
+        private readonly TelegramNotifier $telegram,
+    ) {}
 
     public static function registerHooks(Application $app): void
     {
@@ -277,122 +283,10 @@ class SystemMonitorService
     /** Health probes and alerts do not need translation or trend aggregates. */
     private function collectHealthMetrics(bool $includeHttpProbe): array
     {
-        $http = ['status' => null, 'ms' => null, 'cache' => null, 'error' => null];
-        if ($includeHttpProbe) {
-            $url = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/';
-            $t0 = microtime(true);
-            try {
-                $resp = Http::connectTimeout(3)
-                    ->timeout(8)
-                    ->withHeaders(['User-Agent' => 'ExeretoMonitor/1.0'])
-                    ->get($url);
-                $http['status'] = $resp->status();
-                $http['ms'] = (int) round((microtime(true) - $t0) * 1000);
-                $http['cache'] = $resp->header('X-FastCGI-Cache')
-                    ?: $resp->header('X-Cache')
-                    ?: $resp->header('CF-Cache-Status')
-                    ?: null;
-            } catch (\Throwable $e) {
-                $http['status'] = 0;
-                $http['ms'] = (int) round((microtime(true) - $t0) * 1000);
-                $http['error'] = mb_substr(DiagnosticPrivacy::message($e->getMessage()), 0, 180);
-            }
-        }
-
-        // Load Average (Linux)
-        $load = function_exists('sys_getloadavg') ? (sys_getloadavg() ?: [null, null, null]) : [null, null, null];
-
-        // RAM (/proc/meminfo)
-        $ramTotalGb = null;
-        $ramUsedGb = null;
-        $ramUsedPct = null;
-        if (is_readable('/proc/meminfo')) {
-            $mem = (string) file_get_contents('/proc/meminfo');
-            if (
-                preg_match('/MemTotal:\s+(\d+)\s+kB/', $mem, $mt)
-                && preg_match('/MemAvailable:\s+(\d+)\s+kB/', $mem, $ma)
-            ) {
-                $totalKb = (int) $mt[1];
-                $availKb = (int) $ma[1];
-                if ($totalKb > 0) {
-                    $usedKb = max(0, $totalKb - $availKb);
-                    $ramTotalGb = round($totalKb / 1048576, 2);
-                    $ramUsedGb = round($usedKb / 1048576, 2);
-                    $ramUsedPct = round(($usedKb / $totalKb) * 100, 1);
-                }
-            }
-        }
-
-        // Disk /
-        $diskPath = DIRECTORY_SEPARATOR === '/' ? '/' : base_path();
-        $diskTotal = @disk_total_space($diskPath) ?: 0;
-        $diskFree = @disk_free_space($diskPath) ?: 0;
-        $diskUsedPct = $diskTotal > 0 ? round((($diskTotal - $diskFree) / $diskTotal) * 100, 1) : null;
-        $diskFreeGb = $diskTotal > 0 ? round($diskFree / 1073741824, 1) : null;
-        $diskTotalGb = $diskTotal > 0 ? round($diskTotal / 1073741824, 1) : null;
-
-        // /dev/shm (Nginx FastCGI microcache)
-        $shmUsedPct = null;
-        $shmUsedMb = null;
-        $shmTotalMb = null;
-        if (DIRECTORY_SEPARATOR === '/' && is_dir('/dev/shm')) {
-            $shmTotal = @disk_total_space('/dev/shm') ?: 0;
-            $shmFree = @disk_free_space('/dev/shm') ?: 0;
-            if ($shmTotal > 0) {
-                $shmUsedPct = round((($shmTotal - $shmFree) / $shmTotal) * 100, 1);
-                $shmUsedMb = round(($shmTotal - $shmFree) / 1048576, 1);
-                $shmTotalMb = round($shmTotal / 1048576, 0);
-            }
-        }
-
-        // Redis memory & keys
-        $redisMb = null;
-        $redisKeys = null;
-        try {
-            $r = Redis::connection('cache');
-            $info = $r->info('memory');
-            $usedBytes = (int) ($info['used_memory'] ?? ($info['Memory']['used_memory'] ?? 0));
-            if ($usedBytes > 0) {
-                $redisMb = round($usedBytes / 1048576, 1);
-            }
-            $redisKeys = (int) $r->dbsize();
-        } catch (\Throwable) {
-        }
-
-        // Meilisearch health
-        $meiliOk = false;
-        $meiliMs = null;
-        $meiliHost = rtrim((string) (config('scout.meilisearch.host') ?: env('MEILISEARCH_HOST', 'http://127.0.0.1:7700')), '/');
-        $mt0 = microtime(true);
-        try {
-            $mr = Http::connectTimeout(2)->timeout(3)->get($meiliHost.'/health');
-            $meiliMs = (int) round((microtime(true) - $mt0) * 1000);
-            $meiliOk = $mr->successful() && ($mr->json('status') === 'available');
-        } catch (\Throwable) {
-            $meiliMs = (int) round((microtime(true) - $mt0) * 1000);
-            $meiliOk = false;
-        }
-
-        // Queues
-        $pendingJobs = Schema::hasTable('jobs') ? (int) DB::table('jobs')->count() : 0;
-        $failedJobs = Schema::hasTable('failed_jobs') ? (int) DB::table('failed_jobs')->count() : 0;
-        $oldestJobAgeMin = 0;
-        if ($pendingJobs > 0 && Schema::hasTable('jobs')) {
-            $minCreated = DB::table('jobs')->min('created_at');
-            if ($minCreated) {
-                $oldestJobAgeMin = (int) max(0, floor((time() - (int) $minCreated) / 60));
-            }
-        }
-
-        // Slow events (15m & 24h)
-        $slow15m = 0;
-        $slow24h = 0;
-        if (Schema::hasTable('system_slow_events')) {
-            $slow15m = (int) DB::table('system_slow_events')->where('created_at', '>=', now()->subMinutes(15))->count();
-            $slow24h = (int) DB::table('system_slow_events')->where('created_at', '>=', now()->subDay())->count();
-        }
-
-        // Logs (errors 15m / 24h + LLM warnings 24h)
+        $http = $this->infrastructure->homepage($includeHttpProbe);
+        $infra = $this->infrastructure->collect();
+        $queues = $this->infrastructure->queues();
+        $slow = $this->slowEventCounts();
         $logStats = $this->parseLogErrors();
 
         $llm = [
@@ -406,36 +300,28 @@ class SystemMonitorService
             'captured_at' => now(),
             'currency' => $this->currencyStatus(),
             'http' => $http,
-            'infra' => [
-                'load_1m' => $load[0] !== null ? round((float) $load[0], 2) : null,
-                'load_5m' => $load[1] !== null ? round((float) $load[1], 2) : null,
-                'load_15m' => $load[2] !== null ? round((float) $load[2], 2) : null,
-                'ram_used_pct' => $ramUsedPct,
-                'ram_used_gb' => $ramUsedGb,
-                'ram_total_gb' => $ramTotalGb,
-                'disk_used_pct' => $diskUsedPct,
-                'disk_free_gb' => $diskFreeGb,
-                'disk_total_gb' => $diskTotalGb,
-                'shm_used_pct' => $shmUsedPct,
-                'shm_used_mb' => $shmUsedMb,
-                'shm_total_mb' => $shmTotalMb,
-                'redis_mb' => $redisMb,
-                'redis_keys' => $redisKeys,
-                'meili_ok' => $meiliOk,
-                'meili_ms' => $meiliMs,
-            ],
-            'queues' => [
-                'pending' => $pendingJobs,
-                'failed' => $failedJobs,
-                'oldest_age_min' => $oldestJobAgeMin,
-            ],
-            'slow' => [
-                'last_15m' => $slow15m,
-                'last_24h' => $slow24h,
-            ],
+            'infra' => $infra,
+            'queues' => $queues,
+            'slow' => $slow,
             'logs' => $logStats,
             'llm' => $llm,
         ];
+    }
+
+    /** @return array{last_15m: int, last_24h: int} */
+    private function slowEventCounts(): array
+    {
+        if (! Schema::hasTable('system_slow_events')) {
+            return ['last_15m' => 0, 'last_24h' => 0];
+        }
+
+        $now = now()->toImmutable();
+        $events = DB::table('system_slow_events')
+            ->where('created_at', '>=', $now->subDay())
+            ->selectRaw('COUNT(CASE WHEN created_at >= ? THEN 1 END) AS recent, COUNT(*) AS total', [$now->subMinutes(15)])
+            ->first();
+
+        return ['last_15m' => (int) $events->recent, 'last_24h' => (int) $events->total];
     }
 
     /**
@@ -472,7 +358,8 @@ class SystemMonitorService
             ]);
 
             // Самоочистка старой телеметрии (раз в ~час)
-            if (Cache::add('sysmon:prune_lock', 1, now()->addMinutes(55))) {
+            $prune = rescue(fn () => Cache::add('sysmon:prune_lock', 1, now()->addMinutes(55)), false, report: false);
+            if ($prune) {
                 DB::table('system_health_snapshots')->where('captured_at', '<', now()->subDays(14))->delete();
                 if (Schema::hasTable('system_slow_events')) {
                     DB::table('system_slow_events')->where('created_at', '<', now()->subDays(14))->delete();
@@ -570,11 +457,11 @@ class SystemMonitorService
 
         // 6. Всплеск ошибок в laravel.log (>= 10 за 15 мин)
         if (($m['logs']['errors_15m'] ?? 0) >= 10) {
-            $top = $m['logs']['grouped_24h'][0]['message'] ?? '';
+            $top = $m['logs']['top_error_15m'] ?? '';
             if ($this->sendTelegramAlert(
                 'log_error_spike',
                 "Всплеск ошибок в laravel.log ({$m['logs']['errors_15m']} за 15 мин)",
-                "Последняя частая ошибка:\n<code>".e(mb_substr($top, 0, 220)).'</code>',
+                "Частая ошибка за 15 минут:\n<code>".e(mb_substr($top, 0, 220)).'</code>',
                 60
             )) {
                 $sent[] = 'log_error_spike';
@@ -748,89 +635,9 @@ class SystemMonitorService
         ];
     }
 
-    /**
-     * Парсинг хвоста storage/logs/laravel.log (макс. 512 КБ, нулевой риск OOM).
-     *
-     * @return array{errors_15m: int, errors_24h: int, llm_warnings_24h: int, grouped_24h: array<int, array{level: string, message: string, count: int, last_at: string}>}
-     */
     public function parseLogErrors(): array
     {
-        $logPath = storage_path('logs/laravel.log');
-        if (! is_file($logPath) || ! is_readable($logPath)) {
-            return ['errors_15m' => 0, 'errors_24h' => 0, 'llm_warnings_24h' => 0, 'grouped_24h' => []];
-        }
-
-        $maxBytes = 524288; // 512 KB
-        $size = (int) (@filesize($logPath) ?: 0);
-        $fh = @fopen($logPath, 'rb');
-        if (! $fh) {
-            return ['errors_15m' => 0, 'errors_24h' => 0, 'llm_warnings_24h' => 0, 'grouped_24h' => []];
-        }
-        if ($size > $maxBytes) {
-            fseek($fh, $size - $maxBytes);
-        }
-        $chunk = (string) fread($fh, $maxBytes);
-        fclose($fh);
-
-        $cutoff24h = now()->subDay()->timestamp;
-        $cutoff15m = now()->subMinutes(15)->timestamp;
-
-        $errors15m = 0;
-        $errors24h = 0;
-        $llmWarnings24h = 0;
-        $grouped = [];
-
-        foreach (preg_split('/\r\n|\r|\n/', $chunk) ?: [] as $line) {
-            if (! preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+[a-zA-Z0-9_-]+\.(ERROR|CRITICAL|ALERT|EMERGENCY|WARNING):\s+(.*)$/', $line, $m)) {
-                continue;
-            }
-            $ts = strtotime($m[1]);
-            if ($ts === false || $ts < $cutoff24h) {
-                continue;
-            }
-
-            $level = $m[2];
-            $msg = trim($m[3]);
-
-            if ($level === 'WARNING') {
-                if (preg_match('/gemini|groq|TranslateFeedEntitiesJob|HomeTrendSync/i', $msg)) {
-                    $llmWarnings24h++;
-                }
-
-                continue;
-            }
-
-            $errors24h++;
-            if ($ts >= $cutoff15m) {
-                $errors15m++;
-            }
-
-            // Группировка дублей (убираем JSON-хвост контекста)
-            $clean = preg_replace('/\s*\{.*$/u', '', $msg) ?? $msg;
-            $clean = mb_substr(DiagnosticPrivacy::message(trim($clean)), 0, 180);
-            $key = md5($level.'|'.$clean);
-
-            if (! isset($grouped[$key])) {
-                $grouped[$key] = [
-                    'level' => $level,
-                    'message' => $clean,
-                    'count' => 1,
-                    'last_at' => $m[1],
-                ];
-            } else {
-                $grouped[$key]['count']++;
-                $grouped[$key]['last_at'] = $m[1];
-            }
-        }
-
-        usort($grouped, static fn (array $a, array $b): int => [$b['count'], $b['last_at']] <=> [$a['count'], $a['last_at']]);
-
-        return [
-            'errors_15m' => $errors15m,
-            'errors_24h' => $errors24h,
-            'llm_warnings_24h' => $llmWarnings24h,
-            'grouped_24h' => array_slice(array_values($grouped), 0, 12),
-        ];
+        return $this->logs->read(storage_path('logs/laravel.log'));
     }
 
     public function buildDailyDigestHtml(bool $withLiveLlm = true): string
@@ -844,54 +651,13 @@ class SystemMonitorService
 
     public function sendTelegramAlert(string $dedupKey, string $title, string $body, int $cooldownMinutes = 60): bool
     {
-        $lockKey = 'sysmon:alert:'.md5($dedupKey);
-        if (! Cache::add($lockKey, now()->toIso8601String(), now()->addMinutes($cooldownMinutes))) {
-            return false;
-        }
-
-        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/admin/system-command-center';
-        $msg = '🚨 <b>Exereto Alert: '.e($title)."</b>\n\n{$body}\n\n<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
-
-        $res = $this->sendTelegramRaw($msg);
-        if (! $res['ok']) {
-            Cache::forget($lockKey);
-
-            return false;
-        }
-
-        return true;
+        return $this->telegram->alert($dedupKey, $title, $body, $cooldownMinutes);
     }
 
-    /**
-     * @return array{ok: bool, error: ?string}
-     */
+    /** @return array{ok: bool, error: ?string} */
     public function sendTelegramRaw(string $htmlMessage): array
     {
-        $token = trim((string) config('services.telegram.bot_token', ''));
-        $chatId = trim((string) config('services.telegram.admin_chat_id', ''));
-
-        if ($token === '' || $chatId === '') {
-            return ['ok' => false, 'error' => 'Не задан TELEGRAM_BOT_TOKEN или TELEGRAM_ADMIN_CHAT_ID в .env'];
-        }
-
-        try {
-            $res = Http::connectTimeout(4)
-                ->timeout(10)
-                ->post("https://api.telegram.org/bot{$token}/sendMessage", [
-                    'chat_id' => $chatId,
-                    'text' => $htmlMessage,
-                    'parse_mode' => 'HTML',
-                    'disable_web_page_preview' => true,
-                ]);
-
-            if ($res->successful() && (bool) $res->json('ok', false)) {
-                return ['ok' => true, 'error' => null];
-            }
-
-            return ['ok' => false, 'error' => 'HTTP '.$res->status()];
-        } catch (\Throwable $e) {
-            return ['ok' => false, 'error' => mb_substr(DiagnosticPrivacy::message($e->getMessage()), 0, 180)];
-        }
+        return $this->telegram->send($htmlMessage);
     }
 
     /**
@@ -975,8 +741,7 @@ class SystemMonitorService
             'feed_stats' => $this->computeFeedStats(),
             'top_slow_requests' => $topSlowRequests,
             'top_slow_sql' => $topSlowSql,
-            'telegram_configured' => trim((string) config('services.telegram.bot_token', '')) !== ''
-                && trim((string) config('services.telegram.admin_chat_id', '')) !== '',
+            'telegram_configured' => $this->telegram->configured(),
         ];
     }
 }

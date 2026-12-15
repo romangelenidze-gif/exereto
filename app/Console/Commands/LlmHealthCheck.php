@@ -4,9 +4,8 @@ namespace App\Console\Commands;
 
 use App\Services\GroqAiService;
 use App\Services\LlmStatistics;
+use App\Services\Monitoring\InfrastructureMetrics;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class LlmHealthCheck extends Command
 {
@@ -14,7 +13,7 @@ class LlmHealthCheck extends Command
 
     protected $description = 'Verify LLM translation pipeline, queue health, and trend grounding freshness';
 
-    public function handle(GroqAiService $groq): int
+    public function handle(GroqAiService $groq, InfrastructureMetrics $infrastructure): int
     {
         $ok = true;
 
@@ -34,8 +33,7 @@ class LlmHealthCheck extends Command
 
         $this->newLine();
         $this->line('--- Queues & Translations ---');
-        $pending = Schema::hasTable('jobs') ? DB::table('jobs')->count() : 0;
-        $failed = Schema::hasTable('failed_jobs') ? DB::table('failed_jobs')->count() : 0;
+        ['pending' => $pending, 'failed' => $failed] = $infrastructure->queues();
         $this->line("Pending jobs: {$pending} | Failed jobs: {$failed}");
         if ($failed > 0) {
             $this->warn("WARN: {$failed} failed jobs in queue.");
