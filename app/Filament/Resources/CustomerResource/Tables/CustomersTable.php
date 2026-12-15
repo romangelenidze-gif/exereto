@@ -5,6 +5,7 @@ namespace App\Filament\Resources\CustomerResource\Tables;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
@@ -15,36 +16,33 @@ class CustomersTable
         return $table
             ->columns([
                 TextColumn::make('customer_number')
-                    ->searchable(),
+                    ->label('№ Клиента')
+                    ->searchable()
+                    ->sortable(),
+
                 TextColumn::make('first_name')
+                    ->label('Имя')
                     ->searchable(),
+
                 TextColumn::make('last_name')
+                    ->label('Фамилия')
                     ->searchable(),
+
                 TextColumn::make('email')
-                    ->label('Email address')
+                    ->label('Email')
                     ->searchable(),
+
                 TextColumn::make('phone')
-                    ->searchable(),
-                TextColumn::make('camex_personal_number')
-                    ->searchable(),
-                TextColumn::make('city')
-                    ->searchable(),
-                TextColumn::make('status')
-                    ->searchable(),
+                    ->label('Телефон'),
+
                 TextColumn::make('created_at')
-                    ->dateTime()
-                    ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
-                    ->dateTime()
-                    ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: true),
-            ])
-            ->filters([
-                //
+                    ->label('Зарегистрирован')
+                    ->dateTime('d.m.Y H:i')
+                    ->sortable(),
             ])
             ->recordActions([
                 EditAction::make(),
+                ViewAction::make(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

@@ -3,39 +3,35 @@
 namespace App\Traits;
 
 use App\Models\AuditLog;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 
 trait Auditable
 {
     public static function bootAuditable(): void
     {
-        static::created(function ($model) {
-            AuditLog::create([
-                'user_id' => auth()->id(),
-                'action' => 'Создание записи ' . class_basename($model),
-                'auditable_type' => get_class($model),
-                'auditable_id' => $model->getKey(),
-                'details' => $model->getAttributes(),
-            ]);
+        static::created(function (Model $model): void {
+            self::recordAudit($model, 'Создание', $model->getAttributes());
         });
 
-        static::updated(function ($model) {
-            AuditLog::create([
-                'user_id' => auth()->id(),
-                'action' => 'Обновление записи ' . class_basename($model),
-                'auditable_type' => get_class($model),
-                'auditable_id' => $model->getKey(),
-                'details' => $model->getChanges(), // Записываются только измененные поля
-            ]);
+        static::updated(function (Model $model): void {
+            self::recordAudit($model, 'Обновление', $model->getChanges());
         });
 
-        static::deleted(function ($model) {
-            AuditLog::create([
-                'user_id' => auth()->id(),
-                'action' => 'Удаление записи ' . class_basename($model),
-                'auditable_type' => get_class($model),
-                'auditable_id' => $model->getKey(),
-                'details' => $model->toArray(),
-            ]);
+        static::deleted(function (Model $model): void {
+            self::recordAudit($model, 'Удаление', $model->getAttributes());
         });
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private static function recordAudit(Model $model, string $action, array $attributes): void
+    {
+        AuditLog::create([
+            'user_id' => auth()->id(),
+            'action' => $action.' записи '.class_basename($model),
+            'auditable_type' => $model::class,
+            'auditable_id' => $model->getKey(),
+            'details' => Arr::except($attributes, $model->getHidden()),
+        ]);
     }
 }

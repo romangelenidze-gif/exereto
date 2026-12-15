@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\CustomerResource\Pages\EditCustomer;
+use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -44,5 +46,62 @@ class CustomerAuditE2ETest extends TestCase
             'id' => $customer->id,
             'country' => 'Греция',
         ]);
+
+        $change = AuditLog::where('auditable_type', Customer::class)
+            ->where('auditable_id', $customer->id)->latest('id')->firstOrFail();
+        $this->assertSame($this->admin->id, $change->user_id);
+        $this->assertSame('Греция', $change->details['country']);
+    }
+
+    public function test_customer_edit_preserves_retired_fields_and_accepts_a_single_name(): void
+    {
+        $customer = Customer::factory()->create([
+            'last_name' => '', 'phone' => '', 'city' => 'Existing city', 'address' => 'Existing address',
+        ]);
+
+        Livewire::test(EditCustomer::class, ['record' => $customer->getRouteKey()])
+            ->assertFormFieldDoesNotExist('city')
+            ->assertFormFieldDoesNotExist('address')
+            ->assertFormFieldDoesNotExist('camex_personal_number')
+            ->fillForm(['first_name' => 'Alex'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('customers', [
+            'id' => $customer->id, 'first_name' => 'Alex', 'last_name' => '', 'phone' => '',
+            'city' => 'Existing city', 'address' => 'Existing address',
+        ]);
+    }
+
+    public function test_credentials_are_never_written_to_user_audit_events(): void
+    {
+        $user = User::factory()->create();
+        $user->forceFill(['password' => 'test-hash', 'remember_token' => 'test-token'])->save();
+        $user->delete();
+
+        $rows = DB::table('audit_logs')->where('auditable_type', User::class)
+            ->where('auditable_id', $user->id)->pluck('details');
+        $this->assertCount(3, $rows);
+        foreach ($rows as $json) {
+            $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+            $this->assertArrayNotHasKey('password', $data);
+            $this->assertArrayNotHasKey('remember_token', $data);
+        }
+    }
+
+    public function test_historical_credentials_are_filtered_without_rewriting_history(): void
+    {
+        $id = DB::table('audit_logs')->insertGetId([
+            'action' => 'Legacy event',
+            'auditable_type' => User::class,
+            'auditable_id' => $this->admin->id,
+            'details' => json_encode(['name' => 'Alex', 'password' => 'test-hash', 'remember_token' => 'test-token']),
+        ]);
+
+        $log = AuditLog::findOrFail($id);
+        $this->assertSame(['name' => 'Alex'], $log->details);
+        $this->assertSame(['name' => 'Alex'], $log->toArray()['details']);
+        $this->get('/admin/audit-logs')->assertOk()->assertDontSee('test-hash')->assertDontSee('test-token');
+        $this->assertStringContainsString('test-hash', DB::table('audit_logs')->where('id', $id)->value('details'));
     }
 }

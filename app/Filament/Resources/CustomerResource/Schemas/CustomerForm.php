@@ -3,7 +3,7 @@
 namespace App\Filament\Resources\CustomerResource\Schemas;
 
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Textarea;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 
 class CustomerForm
@@ -12,28 +12,36 @@ class CustomerForm
     {
         return $schema
             ->components([
-                TextInput::make('customer_number')
-                    ->required(),
-                TextInput::make('first_name')
-                    ->required(),
-                TextInput::make('last_name')
-                    ->required(),
-                TextInput::make('email')
-                    ->label('Email address')
-                    ->email()
-                    ->required(),
-                TextInput::make('phone')
-                    ->tel()
-                    ->required(),
-                TextInput::make('camex_personal_number'),
-                TextInput::make('city'),
-                Textarea::make('address')
-                    ->columnSpanFull(),
-                Textarea::make('notes')
-                    ->columnSpanFull(),
-                TextInput::make('status')
-                    ->required()
-                    ->default('active'),
+                Section::make('Информация о клиенте')
+                    ->schema([
+                        TextInput::make('customer_number')
+                            ->label('Номер клиента')
+                            ->default(fn () => 'CUST-'.strtoupper(substr(md5((string) time()), 0, 8)))
+                            ->required()
+                            ->unique(ignoreRecord: true),
+
+                        TextInput::make('first_name')
+                            ->label('Имя')
+                            ->required(),
+
+                        TextInput::make('last_name')
+                            ->label('Фамилия')
+                            ->dehydrateStateUsing(fn (?string $state): string => $state ?? ''),
+
+                        TextInput::make('email')
+                            ->label('Email')
+                            ->email()
+                            ->required()
+                            ->unique(ignoreRecord: true),
+
+                        TextInput::make('phone')
+                            ->label('Телефон')
+                            ->tel()
+                            ->dehydrateStateUsing(fn (?string $state): string => $state ?? ''),
+
+                        TextInput::make('country')
+                            ->label('Страна'),
+                    ])->columns(2),
             ]);
     }
 }
