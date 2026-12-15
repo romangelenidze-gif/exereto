@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
-use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\HomeShowcaseBlocks;
 use App\Services\HomeShowcaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,12 +15,13 @@ use Illuminate\View\View;
 class HomeController extends Controller
 {
     public const HTML_CACHE_TTL_MINUTES = 15;
+
     private const TOP_SECTION_KEYS = ['trending', 'deals'];
 
     public function index(
         Request $request,
         FeedCategoryTiles $categoryTiles,
-        FeedEntityLocalizer $localizer,
+        HomeShowcaseBlocks $blocks,
         HomeShowcaseService $showcase,
         CurrencyService $currency
     ): View {
@@ -32,9 +33,7 @@ class HomeController extends Controller
             'top',
             $locale,
             $currencyCode,
-            $categoryTiles,
-            $localizer,
-            $showcase
+            $blocks
         );
 
         return view('public.home', [
@@ -47,9 +46,7 @@ class HomeController extends Controller
     }
 
     public function thematicBlocks(
-        FeedCategoryTiles $categoryTiles,
-        FeedEntityLocalizer $localizer,
-        HomeShowcaseService $showcase,
+        HomeShowcaseBlocks $blocks,
         CurrencyService $currency
     ): Response {
         $locale = app()->getLocale();
@@ -59,9 +56,7 @@ class HomeController extends Controller
             'thematic',
             $locale,
             $currencyCode,
-            $categoryTiles,
-            $localizer,
-            $showcase
+            $blocks
         );
 
         return response($html, 200, [
@@ -103,28 +98,20 @@ class HomeController extends Controller
         string $slice,
         string $locale,
         string $currencyCode,
-        FeedCategoryTiles $categoryTiles,
-        FeedEntityLocalizer $localizer,
-        HomeShowcaseService $showcase
+        HomeShowcaseBlocks $blocks
     ): string {
         $cacheKey = "home.html.{$slice}.v1.{$locale}.{$currencyCode}";
 
         return (string) Cache::remember(
             $cacheKey,
             now()->addMinutes(self::HTML_CACHE_TTL_MINUTES),
-            function () use ($slice, $locale, $categoryTiles, $localizer, $showcase): string {
-                $tiles = $categoryTiles->get();
-                $allBlocks = $showcase->getLocalizedBlocks(
-                    $locale,
-                    $tiles,
-                    $localizer,
-                    fn (array $card) => $this->localizeCardUrl($card)
-                );
+            function () use ($slice, $locale, $blocks): string {
+                $allBlocks = $blocks->get($locale);
 
                 // Исключаем блок "Сравни цены" с главной (/product-search?compare=1 остаётся активным)
                 $activeBlocks = array_values(array_filter(
                     $allBlocks,
-                    static fn (array $b): bool => ($b['key'] ?? '') !== 'compare' && !empty($b['products'])
+                    static fn (array $b): bool => ($b['key'] ?? '') !== 'compare' && ! empty($b['products'])
                 ));
 
                 if ($slice === 'top') {
@@ -138,7 +125,7 @@ class HomeController extends Controller
                 } else {
                     $selected = array_values(array_filter(
                         $activeBlocks,
-                        static fn (array $b): bool => !in_array((string) ($b['key'] ?? ''), self::TOP_SECTION_KEYS, true)
+                        static fn (array $b): bool => ! in_array((string) ($b['key'] ?? ''), self::TOP_SECTION_KEYS, true)
                     ));
                 }
 
@@ -202,22 +189,6 @@ class HomeController extends Controller
         }
 
         return $pills;
-    }
-
-    /**
-     * @param  array<string, mixed>  $card
-     * @return array<string, mixed>
-     */
-    private function localizeCardUrl(array $card): array
-    {
-        if (!empty($card['feed']) && !empty($card['sku'])) {
-            $card['url'] = route('feed-product.show', [
-                'feed' => $card['feed'],
-                'sku' => $card['sku'],
-            ]);
-        }
-
-        return $card;
     }
 
     public function brandsIndex(HomeShowcaseService $showcase): JsonResponse
