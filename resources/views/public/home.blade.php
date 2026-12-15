@@ -189,7 +189,10 @@
                         scrollCards(dir) {
                             const el = this.$refs.track;
                             if (!el) return;
-                            el.scrollBy({ left: dir * 544, behavior: 'smooth' });
+                            const [first, second] = el.children;
+                            if (!second) return;
+                            const step = second.offsetLeft - first.offsetLeft;
+                            el.scrollBy({ left: dir * step * 2, behavior: 'smooth' });
                         },
                         startDrag(e) {
                             if (e.button !== 0) return;
@@ -261,19 +264,18 @@
 
                         <button type="button"
                                 @click="if (dragged) { return; } $dispatch('open-brands')"
-                                style="background: transparent; border: 0; border-radius: 0; box-shadow: none !important; transform: none !important; padding: 0 12px 4px 28px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; text-align: left;"
-                                class="home-brand-card group cursor-pointer">
-                            <span style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 400; letter-spacing: 0.14em; line-height: 1; color: #6e6e73; text-transform: uppercase;">
+                                class="home-brand-card home-brand-card--all group cursor-pointer">
+                            <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; letter-spacing: 0.14em; line-height: 1; color: #6e6e73; text-transform: uppercase;">
                                 <span>A</span>
                                 <span style="display: inline-block; width: 16px; height: 1px; background: currentColor; opacity: 0.55;"></span>
                                 <span>Z</span>
                             </span>
 
-                            <span style="margin-top: 8px; margin-left: -0.05em; font-size: clamp(44px, 4vw, 60px); font-weight: 700; letter-spacing: -0.04em; line-height: 0.92; color: #1d1d1f; font-variant-numeric: tabular-nums; white-space: nowrap;">
+                            <span class="home-brand-card__count">
                                 {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
                             </span>
 
-                            <span style="margin-top: 12px;" class="home-section-link">
+                            <span class="home-section-link">
                                 <span>{{ __('Все бренды') }}</span>
                                 <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
                             </span>
