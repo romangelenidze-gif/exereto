@@ -7,6 +7,7 @@ use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -146,15 +147,15 @@ class SystemMonitorService
             ) {
                 return;
             }
-            $normalized = preg_replace('/\s+/', ' ', trim($sql)) ?? $sql;
+            $normalized = DiagnosticPrivacy::sql($sql);
             $prefix = $app->runningInConsole() ? '[cli] ' : '[web] ';
             self::recordSlowEvent(
                 'sql',
                 mb_substr($prefix.$normalized, 0, 250),
                 (int) round($query->time),
                 $app->runningInConsole()
-                    ? implode(' ', array_slice((array) ($_SERVER['argv'] ?? []), 1, 4))
-                    : mb_substr((string) request()->fullUrl(), 0, 400)
+                    ? DiagnosticPrivacy::commandName($_SERVER['argv'] ?? [])
+                    : DiagnosticPrivacy::requestPath(request())
             );
         });
 
@@ -167,15 +168,8 @@ class SystemMonitorService
                         CarbonInterval::milliseconds(self::SLOW_HTTP_MS),
                         function ($startedAt, $request, $response): void {
                             $ms = (int) round($startedAt->diffInMilliseconds(now()));
-                            $path = '/'.ltrim((string) $request->path(), '/');
-                            $sig = strtoupper((string) $request->method()).' '.$path;
                             $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 0;
-                            self::recordSlowEvent(
-                                'request',
-                                mb_substr($sig, 0, 250),
-                                $ms,
-                                "HTTP {$status} | ".mb_substr((string) $request->fullUrl(), 0, 400)
-                            );
+                            self::recordSlowRequest($request, $status, $ms);
                         }
                     );
                 }
@@ -184,7 +178,13 @@ class SystemMonitorService
         }
     }
 
-    public static function recordSlowEvent(string $type, string $signature, int $durationMs, ?string $context = null): void
+    public static function recordSlowRequest(Request $request, int $status, int $durationMs): void
+    {
+        $path = DiagnosticPrivacy::requestPath($request);
+        self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, "HTTP {$status}");
+    }
+
+    private static function recordSlowEvent(string $type, string $signature, int $durationMs, ?string $context = null): void
     {
         if (self::$recordingSlow || ! self::hasMonitoringTables()) {
             return;
@@ -291,7 +291,7 @@ class SystemMonitorService
             } catch (\Throwable $e) {
                 $http['status'] = 0;
                 $http['ms'] = (int) round((microtime(true) - $t0) * 1000);
-                $http['error'] = mb_substr($e->getMessage(), 0, 180);
+                $http['error'] = mb_substr(DiagnosticPrivacy::message($e->getMessage()), 0, 180);
             }
         }
 
@@ -643,7 +643,7 @@ class SystemMonitorService
                 'ms' => (int) round((microtime(true) - $t0) * 1000),
                 'model' => (string) config('services.gemini.model', 'unknown'),
                 'sample' => '',
-                'error' => mb_substr($e->getMessage(), 0, 180),
+                'error' => mb_substr(DiagnosticPrivacy::message($e->getMessage()), 0, 180),
             ];
         }
     }
@@ -651,7 +651,7 @@ class SystemMonitorService
     public static function recordCommandFailure(string $command, string $reason): void
     {
         if (isset(self::$activeCommands[$command])) {
-            self::$activeCommands[$command]['error'] = $reason;
+            self::$activeCommands[$command]['error'] = DiagnosticPrivacy::message($reason);
         }
     }
 
@@ -803,7 +803,7 @@ class SystemMonitorService
 
             // Группировка дублей (убираем JSON-хвост контекста)
             $clean = preg_replace('/\s*\{.*$/u', '', $msg) ?? $msg;
-            $clean = mb_substr(trim($clean), 0, 180);
+            $clean = mb_substr(DiagnosticPrivacy::message(trim($clean)), 0, 180);
             $key = md5($level.'|'.$clean);
 
             if (! isset($grouped[$key])) {
@@ -1029,9 +1029,9 @@ class SystemMonitorService
                 return ['ok' => true, 'error' => null];
             }
 
-            return ['ok' => false, 'error' => 'HTTP '.$res->status().': '.mb_substr($res->body(), 0, 180)];
+            return ['ok' => false, 'error' => 'HTTP '.$res->status()];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'error' => mb_substr($e->getMessage(), 0, 180)];
+            return ['ok' => false, 'error' => mb_substr(DiagnosticPrivacy::message($e->getMessage()), 0, 180)];
         }
     }
 
@@ -1102,7 +1102,7 @@ class SystemMonitorService
                     'duration_s' => $r->duration_ms !== null ? round($r->duration_ms / 1000, 2) : null,
                     'started_at' => (string) $r->started_at,
                     'finished_at' => $r->finished_at ? (string) $r->finished_at : null,
-                    'error_summary' => $r->error_summary,
+                    'error_summary' => $r->error_summary === null ? null : DiagnosticPrivacy::message($r->error_summary),
                 ];
                 if (! isset($latestTasks[$item['command']])) {
                     if ($item['command'] === 'feeds:sync-all') {
@@ -1128,7 +1128,7 @@ class SystemMonitorService
                 ->orderByDesc('max_ms')
                 ->limit(10)
                 ->get()
-                ->map(fn ($r) => (array) $r)
+                ->map(fn ($r) => ['signature' => DiagnosticPrivacy::message($r->signature)] + (array) $r)
                 ->all();
 
             $topSlowSql = DB::table('system_slow_events')
@@ -1139,7 +1139,7 @@ class SystemMonitorService
                 ->orderByDesc('max_ms')
                 ->limit(10)
                 ->get()
-                ->map(fn ($r) => (array) $r)
+                ->map(fn ($r) => ['signature' => DiagnosticPrivacy::sql($r->signature)] + (array) $r)
                 ->all();
         }
 

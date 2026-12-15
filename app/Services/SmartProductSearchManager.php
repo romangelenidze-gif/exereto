@@ -9,14 +9,14 @@ use Illuminate\Support\Facades\Log;
 class SmartProductSearchManager
 {
     protected const CACHE_VERSION = 'v13';
+
     protected const CACHE_TTL = 3600; // 1 час
 
     public function __construct(
         protected GroqAiService $groqService,
         protected LocalQueryAnalyzer $localAnalyzer,
         protected FeedProductSearch $feedSearch
-    ) {
-    }
+    ) {}
 
     public function search(string $userQuery, string $locale = 'ru', array $userFilters = [], int $page = 1): array
     {
@@ -32,8 +32,8 @@ class SmartProductSearchManager
         $page = max(1, $page);
 
         $normalizedQuery = mb_strtolower(trim((string) preg_replace('/[^\p{L}\p{N}\s]+/u', '', $userQuery)));
-        $cacheKey = 'buyer_greece_search_' . self::CACHE_VERSION . '_'
-            . md5($normalizedQuery . '_' . $targetLang . '_p' . $page . '_' . json_encode($userFilters));
+        $cacheKey = 'buyer_greece_search_'.self::CACHE_VERSION.'_'
+            .md5($normalizedQuery.'_'.$targetLang.'_p'.$page.'_'.json_encode($userFilters));
 
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
@@ -94,7 +94,7 @@ class SmartProductSearchManager
 
         return [
             'query_summary' => $userQuery,
-            'recommendation' => __('Найдено моделей: ') . $paginated['total'],
+            'recommendation' => __('Найдено моделей: ').$paginated['total'],
             'products' => $paginated['cards'],
             'pagination' => [
                 'total' => $paginated['total'],
@@ -109,7 +109,7 @@ class SmartProductSearchManager
                 'language_used' => $targetLang,
                 'fallback_used' => ($analysis['source'] ?? '') === 'groq',
                 'brand_mismatch' => false,
-                'source' => $feedKey ? 'feed:' . $feedKey : 'feeds:all',
+                'source' => $feedKey ? 'feed:'.$feedKey : 'feeds:all',
             ],
         ];
     }
@@ -136,7 +136,7 @@ class SmartProductSearchManager
         if (is_numeric($max) && (float) $max > 0) {
             $out['price_max'] = (float) $max;
         }
-        if (!empty($filters['sort']) && in_array($filters['sort'], ['price_asc', 'price_desc'], true)) {
+        if (! empty($filters['sort']) && in_array($filters['sort'], ['price_asc', 'price_desc'], true)) {
             $out['sort'] = $filters['sort'];
         }
 
@@ -169,7 +169,7 @@ class SmartProductSearchManager
                 'path' => storage_path('logs/search.log'),
                 'days' => 30,
             ])->info('search', [
-                'q' => $query,
+                'query_length' => mb_strlen($query),
                 'lang' => $lang,
                 'route' => $route ?? ($analysis['source'] ?? 'taxonomy'),
                 'products' => $result['pagination']['total'] ?? count($result['products'] ?? []),

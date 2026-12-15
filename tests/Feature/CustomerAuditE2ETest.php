@@ -105,6 +105,30 @@ class CustomerAuditE2ETest extends TestCase
         $this->assertStringContainsString('test-hash', DB::table('audit_logs')->where('id', $id)->value('details'));
     }
 
+    public function test_audit_cleanup_is_opt_in_scoped_to_user_credentials_and_idempotent(): void
+    {
+        $details = '{"name":"Alex","password":"old-hash","remember_token":null,"metadata":{"preserved":true}}';
+        foreach ([User::class, Customer::class] as $type) {
+            DB::table('audit_logs')->insert([
+                'action' => 'Historical event',
+                'auditable_type' => $type,
+                'auditable_id' => $this->admin->id,
+                'details' => $details,
+            ]);
+        }
+
+        $events = DB::table('audit_logs')->where('action', 'Historical event');
+        $this->artisan('audit:redact-credentials')->expectsOutput('Preview: matched=1 updated=0 skipped=0')->assertSuccessful();
+        $this->assertSame(2, (clone $events)->where('details', $details)->count());
+
+        $this->artisan('audit:redact-credentials --apply')->expectsOutput('Apply: matched=1 updated=1 skipped=0')->assertSuccessful();
+        $this->assertSame($details, (clone $events)->where('auditable_type', Customer::class)->value('details'));
+        $clean = (clone $events)->where('auditable_type', User::class)->value('details');
+        $this->assertSame(['name' => 'Alex', 'metadata' => ['preserved' => true]], json_decode($clean, true));
+
+        $this->artisan('audit:redact-credentials --apply')->expectsOutput('Apply: matched=0 updated=0 skipped=0')->assertSuccessful();
+    }
+
     public function test_audit_history_can_be_displayed_after_retiring_order_models(): void
     {
         AuditLog::create([
