@@ -54,17 +54,11 @@ Schedule::command('img-cache:warm-queue --limit=120 --max-per-host=24 --concurre
     ->everyMinute()
     ->withoutOverlapping(5);
 
-// Командный пункт: сбор метрик + красные алерты (каждые 5 мин) и утренний дайджест (08:30 Tbilisi)
+// Командный пункт: сбор метрик и оповещения каждые 5 минут.
 Schedule::command('site:monitor')
     ->everyFiveMinutes()
     ->withoutOverlapping(4);
 
-Schedule::command('site:daily-digest')
-    ->dailyAt('08:30')
-    ->timezone('Asia/Tbilisi')
-    ->withoutOverlapping(10);
-
-// Сначала выполняются короткие задачи 04:30, включая утреннюю сводку.
 // Долгий импорт заканчивается в переменное время. Разрешение действует только в день запуска (UTC).
 $followUps = ['sitemap:generate' => '05:30', 'prices:notify-drops' => '06:00'];
 $night = now('UTC')->startOfDay();
@@ -95,3 +89,9 @@ Schedule::command('site:warm --keep-existing')
     ->hourlyAt(15)
     ->withoutOverlapping(10)
     ->skip(static fn (): bool => $import->mutex->exists($import));
+
+// Сводка отправляется и при задержке или сбое импорта.
+Schedule::command('site:daily-digest')
+    ->dailyAt('11:00')
+    ->timezone('Asia/Tbilisi')
+    ->withoutOverlapping(10);

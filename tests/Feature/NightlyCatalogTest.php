@@ -3,14 +3,18 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\SyncAllFeedsCommand;
+use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
+use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Redis;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -30,6 +34,91 @@ class NightlyCatalogTest extends TestCase
     private function at(string $time): void
     {
         $this->travelTo(now('UTC')->setTimeFromTimeString($time));
+    }
+
+    public function test_daily_digest_is_due_at_11_in_tbilisi_even_when_import_is_late(): void
+    {
+        $this->at('04:30');
+        $digest = $this->task('site:daily-digest');
+        $this->assertFalse($digest->isDue($this->app));
+        $this->at('07:00');
+        $this->assertTrue($digest->isDue($this->app));
+        $this->assertTrue($digest->filtersPass($this->app));
+    }
+
+    private function prepareDigest(): void
+    {
+        $this->travelTo('2026-12-15 07:00:00');
+        Http::fake(['*' => Http::response(['status' => 'available'])]);
+        Redis::shouldReceive('connection')->with('cache')->andThrow(new \RuntimeException('Offline'));
+        app(CurrencyService::class)->storeNbgRate(2.7844, now()->toDateString());
+    }
+
+    public function test_daily_digest_shows_current_catalog_and_server_counters_without_sending(): void
+    {
+        $this->prepareDigest();
+        DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'started_at' => '2026-12-15 04:30:21',
+            'finished_at' => '2026-12-15 06:18:35', 'status' => 'ok', 'duration_ms' => 6494740,
+            'meta' => json_encode(['feeds' => ['demo' => 254222]]),
+        ]);
+        DB::table('system_task_runs')->insert([
+            'command' => 'sitemap:generate', 'started_at' => '2026-12-15 06:20:05', 'status' => 'ok',
+        ]);
+        foreach ([1, 0] as $i) {
+            DB::table('system_health_snapshots')->insert([
+                'captured_at' => now()->subMinutes(5 - $i * 5), 'http_status' => 200, 'http_ms' => 300,
+                'meta' => json_encode(['activity' => [
+                    'uptime' => 300 * $i, 'innodb_buffer_pool_reads' => 300 * $i,
+                    'innodb_buffer_pool_read_requests' => 3000 * $i, 'pswpin' => 15 * $i, 'pswpout' => 10 * $i,
+                ]]),
+            ]);
+        }
+        $this->assertSame(0, Artisan::call('site:daily-digest', ['--dry-run' => true, '--no-llm' => true]));
+        $text = Artisan::output();
+        $this->assertStringContainsString('🟢 Exereto — Утренняя сводка (15.12.2026 11:00)', $text);
+        $this->assertStringContainsString('254 222 активных товаров', $text);
+        $this->assertStringContainsString('снимок 2026-12-15 06:18:35 UTC', $text);
+        $this->assertStringContainsString('кеш 90%', $text);
+        $this->assertStringContainsString('прочитано 15 | записано 10 стр.', $text);
+        $this->assertStringContainsString('✅ feeds:sync-all (108.2 мин)', $text);
+        $this->assertStringContainsString('✅ sitemap:generate', $text);
+        Http::assertSentCount(2);
+    }
+
+    public static function incompleteImports(): array
+    {
+        return [
+            [null, 'запуск импорта не зарегистрирован'],
+            ['running', 'Импорт ещё выполняется'],
+            ['failed', 'Импорт завершился с ошибкой'],
+            ['ok', 'без нового снимка каталога'],
+        ];
+    }
+
+    #[DataProvider('incompleteImports')]
+    public function test_daily_digest_marks_old_catalog_and_ignores_previous_follow_ups(?string $status, string $message): void
+    {
+        $this->prepareDigest();
+        DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'started_at' => '2026-12-14 08:00:00',
+            'finished_at' => '2026-12-14 09:00:00', 'status' => 'ok',
+            'meta' => json_encode(['feeds' => ['demo' => 255125]]),
+        ]);
+        DB::table('system_task_runs')->insert([
+            'command' => 'prices:notify-drops', 'started_at' => '2026-12-14 09:05:00', 'status' => 'ok',
+        ]);
+        if ($status !== null) {
+            DB::table('system_task_runs')->insert([
+                'command' => 'feeds:sync-all', 'started_at' => '2026-12-15 04:30:00',
+                'status' => $status, 'finished_at' => $status === 'running' ? null : now(),
+            ]);
+        }
+        $messageHtml = app(SystemMonitorService::class)->buildDailyDigestHtml(false);
+        $this->assertStringStartsWith('🟡', $messageHtml);
+        $this->assertStringContainsString($message, $messageHtml);
+        $this->assertStringContainsString('прошлый снимок 2026-12-14 09:00:00 UTC', $messageHtml);
+        $this->assertStringNotContainsString('prices:notify-drops', $messageHtml);
     }
 
     public function test_early_import_respects_both_original_times_and_prevents_repeated_dispatch(): void

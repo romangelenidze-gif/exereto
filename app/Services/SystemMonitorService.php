@@ -716,11 +716,11 @@ class SystemMonitorService
         if (Schema::hasTable('system_task_runs')) {
             $runs = DB::table('system_task_runs')->where('command', 'feeds:sync-all')
                 ->where('status', 'ok')->whereNotNull('meta')->orderByDesc('id')
-                ->limit(2)->get(['meta', 'finished_at']);
+                ->limit(2)->get(['id', 'meta', 'finished_at']);
             foreach ($runs as $run) {
                 $meta = json_decode($run->meta, true);
                 if (is_array($meta['feeds'] ?? null)) {
-                    $snapshots[] = ['captured_at' => $run->finished_at] + $meta;
+                    $snapshots[] = ['run_id' => $run->id, 'captured_at' => $run->finished_at] + $meta;
                 }
             }
         }
@@ -747,6 +747,7 @@ class SystemMonitorService
         }
 
         return [
+            'run_id' => $snapshots[0]['run_id'] ?? null,
             'captured_at' => $snapshots[0]['captured_at'] ?? null,
             'total_active' => array_sum($counts), 'feeds' => $feeds, 'counts_map' => $counts, 'drops' => $drops,
         ];
@@ -837,6 +838,45 @@ class SystemMonitorService
         ];
     }
 
+    /** @return array{lines: list<string>, warning: ?string, failed: bool} */
+    private function digestTasks(?int $snapshotRunId): array
+    {
+        $now = now('UTC');
+        $runs = Schema::hasTable('system_task_runs')
+            ? DB::table('system_task_runs')
+                ->where('started_at', '>=', $now->copy()->startOfDay())
+                ->orderByDesc('id')
+                ->get(['id', 'command', 'status', 'duration_ms', 'started_at', 'finished_at'])
+                ->unique('command')->keyBy('command')
+            : collect();
+
+        $import = $runs->get('feeds:sync-all');
+        $warning = match ($import?->status) {
+            'ok' => $snapshotRunId === $import->id && $import->finished_at !== null
+                ? null : 'Импорт завершён без нового снимка каталога.',
+            'running' => 'Импорт ещё выполняется.',
+            'failed' => 'Импорт завершился с ошибкой.',
+            default => 'Сегодня запуск импорта не зарегистрирован.',
+        };
+        $lines = [];
+        $failed = false;
+        foreach ($runs as $r) {
+            if (in_array($r->command, ['sitemap:generate', 'prices:notify-drops'], true)
+                && ($import?->status !== 'ok' || ! $import->finished_at || $r->started_at < $import->finished_at)) {
+                continue;
+            }
+            $icon = match ($r->status) {
+                'ok' => '✅', 'failed' => '❌', default => '⏳',
+            };
+            $failed = $failed || $r->status === 'failed';
+            $duration = $r->duration_ms === null ? '—' : ($r->duration_ms >= 60000
+                ? round($r->duration_ms / 60000, 1).' мин' : round($r->duration_ms / 1000, 1).' с');
+            $lines[] = "{$icon} <code>".e($r->command)."</code> ({$duration})";
+        }
+
+        return ['lines' => $lines, 'warning' => $warning, 'failed' => $failed];
+    }
+
     /**
      * Формирование компактного утреннего дайджеста в Telegram.
      */
@@ -845,16 +885,20 @@ class SystemMonitorService
         $m = $this->collectLiveMetrics(true);
         $llmProbe = $withLiveLlm ? $this->probeLlmLive() : null;
         $feedStats = $this->computeFeedStats();
+        $tasks = $this->digestTasks($feedStats['run_id']);
 
         // Статистика 24ч по снимкам
         $avgMs = $m['http']['ms'] ?? 0;
         $p95Ms = $m['http']['ms'] ?? 0;
         $downtimeChecks = 0;
         $totalChecks = 0;
+        $activity = [];
         if (Schema::hasTable('system_health_snapshots')) {
             $snaps = DB::table('system_health_snapshots')
                 ->where('captured_at', '>=', now()->subDay())
-                ->get(['http_status', 'http_ms']);
+                ->orderBy('captured_at')
+                ->get(['captured_at', 'http_status', 'http_ms', 'ram_used_pct', 'meta']);
+            $activity = ServerActivity::summarize($snaps);
             $totalChecks = $snaps->count();
             $times = [];
             foreach ($snaps as $s) {
@@ -872,26 +916,7 @@ class SystemMonitorService
             }
         }
 
-        // Ночные задачи за 24ч
-        $taskLines = [];
-        $hasFailedTask = false;
-        if (Schema::hasTable('system_task_runs')) {
-            $runs = DB::table('system_task_runs')
-                ->where('started_at', '>=', now()->subDay())
-                ->orderByDesc('id')
-                ->get()
-                ->unique('command');
-            foreach ($runs as $r) {
-                $icon = $r->status === 'ok' ? '✅' : ($r->status === 'failed' ? '❌' : '⏳');
-                if ($r->status === 'failed') {
-                    $hasFailedTask = true;
-                }
-                $dur = $r->duration_ms !== null ? round($r->duration_ms / 1000, 1).'с' : '—';
-                $taskLines[] = "{$icon} <code>{$r->command}</code> ({$dur})";
-            }
-        }
-
-        $hasProblems = $hasFailedTask
+        $hasProblems = $tasks['failed'] || $tasks['warning'] !== null
             || ($m['currency']['stale'] ?? true)
             || ! empty($feedStats['drops'])
             || ($m['queues']['failed'] > 0)
@@ -920,9 +945,13 @@ class SystemMonitorService
         $lines[] = "<b>⚙️ Очереди:</b> pending {$m['queues']['pending']} | failed <b>{$m['queues']['failed']}</b> | Meilisearch: ".($m['infra']['meili_ok'] ? 'OK' : '❌ DOWN');
         $lines[] = '<b>EUR/GEL:</b> '.($m['currency']['rate'] ?? '—').' с '.($m['currency']['date'] ?? '—')
             .(($m['currency']['stale'] ?? true) ? ' ⚠️ Проверьте обновление' : '');
+        if ($tasks['warning'] !== null) {
+            $lines[] = '⚠️ '.$tasks['warning'];
+        }
         $lines[] = '<b>📦 Каталог:</b> '.($feedStats['captured_at'] === null
-            ? 'ожидается первый успешный синк'
-            : number_format($feedStats['total_active'], 0, '.', ' ').' активных товаров ('.count($feedStats['counts_map']).' фидов)');
+            ? 'нет сохранённого снимка'
+            : number_format($feedStats['total_active'], 0, '.', ' ').' активных товаров ('.count($feedStats['counts_map']).' фидов)'
+                .' · '.($tasks['warning'] !== null ? 'прошлый снимок ' : 'снимок ').$feedStats['captured_at'].' UTC');
 
         if (! empty($feedStats['drops'])) {
             foreach ($feedStats['drops'] as $d) {
@@ -936,12 +965,21 @@ class SystemMonitorService
             .' | /dev/shm '.($m['infra']['shm_used_pct'] ?? '—').'%'
             .' | Redis '.($m['infra']['redis_mb'] ?? '—').' МБ';
 
+        if (isset($activity['peak_read_rate'])) {
+            $hitRate = isset($activity['hit_pct']) ? $activity['hit_pct'].'%' : 'н/д';
+            $lines[] = "<b>InnoDB (24ч):</b> кеш {$hitRate} | пик чтений {$activity['peak_read_rate']}/с в {$activity['peak_time']} UTC";
+        }
+        if (isset($activity['swap_in'], $activity['swap_out'])) {
+            $lines[] = '<b>SWAP (24ч):</b> прочитано '.number_format($activity['swap_in'], 0, '.', ' ')
+                .' | записано '.number_format($activity['swap_out'], 0, '.', ' ').' стр.';
+        }
+
         $lines[] = "<b>🔎 Логи и тормоза (24ч):</b> ошибок {$m['logs']['errors_24h']} | медленных запросов/SQL: {$m['slow']['last_24h']}";
 
-        if ($taskLines !== []) {
+        if ($tasks['lines'] !== []) {
             $lines[] = '';
-            $lines[] = '<b>🌙 Ночные задачи (24ч):</b>';
-            foreach (array_slice($taskLines, 0, 8) as $tl) {
+            $lines[] = '<b>🌙 Ночные задачи (с 00:00 UTC):</b>';
+            foreach ($tasks['lines'] as $tl) {
                 $lines[] = $tl;
             }
         }
