@@ -51,7 +51,7 @@ class HomeShowcaseBlocks
 
         $modelsById = FeedProduct::query()
             ->whereIn('id', $allIds)
-            ->where('is_active', true)
+            ->visible()
             ->where('in_stock', true)
             ->get()
             ->keyBy('id');

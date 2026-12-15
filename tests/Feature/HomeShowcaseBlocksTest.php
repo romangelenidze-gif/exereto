@@ -30,10 +30,11 @@ class HomeShowcaseBlocksTest extends TestCase
     {
         $first = $this->product('FIRST');
         $second = $this->product('SECOND');
+        $hidden = $this->product('HIDDEN', ['cascade_hidden' => true]);
         $sold = $this->product('SOLD', ['in_stock' => false]);
         $toy = $this->product('TOY');
         Cache::put(HomeShowcaseService::IDS_CACHE_KEY, [
-            'sections' => ['trending' => [$second, $sold, $first], 'toys' => [$toy]],
+            'sections' => ['trending' => [$second, $sold, $hidden, $first], 'toys' => [$toy]],
             'trending_pool' => [$second, $first],
         ]);
         app()->setLocale('ru');
