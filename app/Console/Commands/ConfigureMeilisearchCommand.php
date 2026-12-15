@@ -24,7 +24,7 @@ class ConfigureMeilisearchCommand extends Command
         }
 
         $client = new Client($host, $key ?: null);
-        $indexName = (new FeedProduct())->searchableAs();
+        $indexName = (new FeedProduct)->searchableAs();
         $index = $client->index($indexName);
 
         $this->info("Настройка индекса «{$indexName}»...");
@@ -70,6 +70,7 @@ class ConfigureMeilisearchCommand extends Command
                 'search_text',
             ],
             'filterableAttributes' => [
+                'has_multiple_offers',
                 'is_active',
                 'in_stock',
                 'feed',

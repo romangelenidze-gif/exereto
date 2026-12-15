@@ -3,7 +3,8 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
-use App\Services\Catalog\ContextualFilterTaxonomy;
+use App\Services\Catalog\CatalogIndexQuery;
+use App\Services\Feeds\FeedText;
 use Illuminate\Database\Eloquent\Builder;
 use InvalidArgumentException;
 use Meilisearch\Client;
@@ -40,14 +41,8 @@ trait BuildsCatalogQueries
         }
 
         $this->meiliContexts[$query] = [
-            'mode' => $mode,
-            'virtual_type' => $tile['virtual_type'] ?? null,
             'tile' => $tile,
-            'tile_slug' => (string) ($tile['slug'] ?? ''),
             'sub_key' => null,
-            'extra_where' => [],
-            'search_query' => '',
-            'matched_brands' => [],
             'user_filters' => [],
             'except' => null,
         ];
@@ -56,25 +51,29 @@ trait BuildsCatalogQueries
     }
 
     /** Базовый запрос для поиска / страницы бренда (с привязкой контекста Meilisearch). */
-    public function searchBaseQuery(string $searchQuery): Builder
+    public function searchBaseQuery(string $searchQuery, bool $compareOnly = false): Builder
     {
-        $base = $this->baseActiveQuery();
+        $base = $compareOnly ? $this->compareBaseQuery() : $this->baseActiveQuery();
         $q = trim($searchQuery);
 
         $matchedBrands = $q !== '' ? $this->resolveMatchingBrands($q) : [];
         if ($matchedBrands !== []) {
             $base->whereIn('brand', $matchedBrands);
+        } elseif ($compareOnly && $q !== '') {
+            // Keep the search constraint if the index is unavailable during rollout.
+            $terms = FeedText::normalize($q);
+            if ($terms === '') {
+                $base->whereRaw('1 = 0');
+            } else {
+                foreach (array_unique(explode(' ', $terms)) as $term) {
+                    $base->where('search_text', 'like', '%'.$term.'%');
+                }
+            }
         }
 
         $this->meiliContexts[$base] = [
-            'mode' => 'search',
-            'virtual_type' => null,
-            'tile' => null,
-            'tile_slug' => null,
-            'sub_key' => null,
-            'extra_where' => [],
-            'search_query' => $q,
-            'matched_brands' => $matchedBrands,
+            'index_query' => CatalogIndexQuery::search($q, $matchedBrands, $compareOnly),
+            'compare_only' => $compareOnly,
             'user_filters' => [],
             'except' => null,
         ];
@@ -87,10 +86,7 @@ trait BuildsCatalogQueries
      */
     public function compareBaseQuery(): Builder
     {
-        return $this->baseActiveQuery()
-            ->whereNotNull('offer_group_key')
-            ->where('offer_group_key', '!=', '')
-            ->where('offers_count', '>=', 2);
+        return $this->baseActiveQuery()->comparable();
     }
 
     /**
@@ -233,59 +229,6 @@ trait BuildsCatalogQueries
         }
     }
 
-    /**
-     * @return array<int, string>
-     */
-    private function buildUserFilterClauses(array $filters, ?string $except): array
-    {
-        $clauses = [];
-
-        if ($except !== 'price') {
-            if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
-                $clauses[] = 'price >= '.(float) $filters['min_price'];
-            }
-            if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
-                $clauses[] = 'price <= '.(float) $filters['max_price'];
-            }
-        }
-
-        if ($except !== 'discount' && ! empty($filters['discount'])) {
-            $clauses[] = 'discount_percent > 0';
-        }
-
-        if ($except !== 'brands' && ! empty($filters['brands'])) {
-            $clauses[] = $this->meiliIn('brand', (array) $filters['brands']);
-        }
-
-        if ($except !== 'stores' && ! empty($filters['stores'])) {
-            $clauses[] = $this->meiliIn('feed', (array) $filters['stores']);
-        }
-
-        if ($except !== 'genders' && ! empty($filters['genders'])) {
-            $clauses[] = $this->meiliIn('gender', (array) $filters['genders']);
-        }
-
-        if ($except !== 'size' && ! empty($filters['size'])) {
-            $clauses[] = 'sizes_list = '.$this->meiliQuote((string) $filters['size']);
-        }
-
-        if ($except !== 'color' && ! empty($filters['color'])) {
-            $clauses[] = 'colour_main = '.$this->meiliQuote((string) $filters['color']);
-        }
-
-        if ($except !== 'tags' && ! empty($filters['tags'])) {
-            $groupedTags = ContextualFilterTaxonomy::groupActiveTags((array) $filters['tags']);
-            foreach ($groupedTags as $gKey => $groupValues) {
-                if ($except === 'tags:'.$gKey || $groupValues === []) {
-                    continue;
-                }
-                $clauses[] = $this->meiliIn('spec_tags', $groupValues);
-            }
-        }
-
-        return $clauses;
-    }
-
     private function isMeiliReady(): bool
     {
         return config('scout.driver') === 'meilisearch'
@@ -339,14 +282,12 @@ trait BuildsCatalogQueries
 
     private function meiliQuote(string $val): string
     {
-        return '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $val).'"';
+        return CatalogIndexQuery::meiliQuote($val);
     }
 
     private function meiliIn(string $field, array $values): string
     {
-        $quoted = array_map(fn ($v) => $this->meiliQuote((string) $v), array_values($values));
-
-        return $field.' IN ['.implode(', ', $quoted).']';
+        return CatalogIndexQuery::meiliIn($field, $values);
     }
 
     private function applyFilter(Builder $query, array $where): void

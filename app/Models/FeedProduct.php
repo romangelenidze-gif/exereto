@@ -72,6 +72,13 @@ class FeedProduct extends Model
         return $query->where('is_active', true)->where('cascade_hidden', false);
     }
 
+    public function scopeComparable(Builder $query): Builder
+    {
+        return $query->whereNotNull('offer_group_key')
+            ->where('offer_group_key', '!=', '')
+            ->where('offers_count', '>=', 2);
+    }
+
     public function searchableAs(): string
     {
         return config('scout.prefix', '').'feed_products';
@@ -142,6 +149,7 @@ class FeedProduct extends Model
             'sku' => (string) $this->sku,
             'model_code' => (string) ($this->model_code ?? ''),
             'group_key' => $groupKey,
+            'has_multiple_offers' => trim((string) $this->offer_group_key) !== '' && $this->offers_count >= 2,
             'brand' => (string) ($this->brand ?? ''),
             'title_el' => $titleEl,
             'title_en' => $titleEn,

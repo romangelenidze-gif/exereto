@@ -3,9 +3,9 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\ContextualFilterTaxonomy;
 use App\Services\Feeds\ColorNormalizer;
-use App\Services\Feeds\ScriptTransliterator;
 use Illuminate\Support\Facades\Cache;
 use Meilisearch\Contracts\SearchQuery;
 
@@ -21,67 +21,44 @@ trait BuildsCatalogFacets
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
         $cacheKey = "category.facets.v8.{$v}.{$slug}.".md5(json_encode($normalizedFilters));
 
-        return Cache::remember($cacheKey, now()->addHours(6), function () use ($tile, $normalizedFilters) {
-            $baseClauses = $this->buildTileBaseClauses($tile, $normalizedFilters);
+        return $this->cachedFacets($cacheKey, 6, function () use ($tile, $normalizedFilters) {
+            $sub = $normalizedFilters['sub'] ?? null;
+            $subKey = $sub !== null && isset($tile['subcategories'][$sub]) ? $tile['slug'].':'.$sub : null;
             $profile = array_merge($this->resolveCategoryFilterProfile($tile), $this->resolveCategoryContext($tile));
 
-            return $this->computeMeiliFacets(
-                searchQuery: '',
-                baseClauses: $baseClauses,
-                filters: $normalizedFilters,
-                profile: $profile
-            );
+            return $this->computeMeiliFacets(CatalogIndexQuery::category($tile, $subKey), $normalizedFilters, $profile);
         });
     }
 
-    /**
-     * Фасетные фильтры для страницы поиска / бренда через Meilisearch.
-     */
-    public function buildFacetsForSearch(string $query, array $activeFilters = []): array
+    public function buildFacetsForSearch(string $query, array $activeFilters = [], bool $compareOnly = false): array
     {
         $q = trim($query);
         $v = $this->catalogVersion();
-        $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
-        $cacheKey = "search.facets.v9.{$v}.".md5(mb_strtolower($q).':'.json_encode($normalizedFilters));
+        $filters = $this->normalizeFiltersForCache($activeFilters);
+        $scope = $compareOnly ? 'compare' : 'all';
+        $cacheKey = "search.facets.v10.{$v}.{$scope}.".md5(mb_strtolower($q).':'.json_encode($filters));
 
-        return Cache::remember($cacheKey, now()->addHours(4), function () use ($q, $normalizedFilters) {
+        return $this->cachedFacets($cacheKey, 4, function () use ($q, $filters, $compareOnly) {
             $profile = ['show_size' => false, 'show_gender' => true, 'show_context_groups' => false, 'size_mode' => 'none', 'root_slug' => '', 'chain_slugs' => []];
+            $brands = $q === '' ? [] : $this->resolveMatchingBrands($q);
 
-            if ($q === '') {
-                return $this->computeMeiliFacets(
-                    searchQuery: '',
-                    baseClauses: ['is_active = true', 'in_stock = true'],
-                    filters: $normalizedFilters,
-                    profile: $profile
-                );
-            }
-
-            $matchedBrands = $this->resolveMatchingBrands($q);
-
-            if ($matchedBrands !== []) {
-                return $this->computeMeiliFacets(
-                    searchQuery: '',
-                    baseClauses: [
-                        'is_active = true',
-                        'in_stock = true',
-                        $this->meiliIn('brand', $matchedBrands),
-                    ],
-                    filters: $normalizedFilters,
-                    profile: $profile
-                );
-            }
-
-            $prepared = class_exists(ScriptTransliterator::class)
-                ? ScriptTransliterator::prepareForMeilisearch($q)
-                : $q;
-
-            return $this->computeMeiliFacets(
-                searchQuery: $prepared,
-                baseClauses: ['is_active = true', 'in_stock = true'],
-                filters: $normalizedFilters,
-                profile: $profile
-            );
+            return $this->computeMeiliFacets(CatalogIndexQuery::search($q, $brands, $compareOnly), $filters, $profile);
         });
+    }
+
+    private function cachedFacets(string $key, int $hours, callable $load): array
+    {
+        $cached = Cache::get($key);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $result = $load();
+        $empty = ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
+        // An unavailable index should not hide filters for the full cache lifetime.
+        Cache::put($key, $result ?? $empty, $result === null ? now()->addMinute() : now()->addHours($hours));
+
+        return $result ?? $empty;
     }
 
     /**
@@ -208,41 +185,10 @@ trait BuildsCatalogFacets
         return ['root_slug' => $root, 'chain_slugs' => $chainSlugs];
     }
 
-    private function buildTileBaseClauses(array $tile, array $normalizedFilters = []): array
-    {
-        $clauses = ['is_active = true', 'in_stock = true'];
-        $mode = (string) ($tile['mode'] ?? 'tile');
-        $slug = (string) ($tile['slug'] ?? '');
-
-        if ($mode === 'category') {
-            if ($slug !== '') {
-                $clauses[] = 'category_slugs = '.$this->meiliQuote($slug);
-            }
-        } elseif ($mode === 'virtual') {
-            if (($tile['virtual_type'] ?? '') === 'sales') {
-                $clauses[] = 'discount_percent > 0';
-            } elseif (($tile['virtual_type'] ?? '') === 'kids') {
-                $clauses[] = 'gender = "kids"';
-            }
-        } else {
-            if ($slug !== '') {
-                $clauses[] = 'tile_slugs = '.$this->meiliQuote($slug);
-            }
-            if (isset($normalizedFilters['sub']) && isset($tile['subcategories'][$normalizedFilters['sub']])) {
-                $clauses[] = 'sub_keys = '.$this->meiliQuote("{$slug}:".(int) $normalizedFilters['sub']);
-            }
-        }
-
-        return $clauses;
-    }
-
-    /**
-     * @param  array{show_size: bool, show_gender: bool, size_mode: string}  $profile
-     */
-    private function computeMeiliFacets(string $searchQuery, array $baseClauses, array $filters, array $profile): array
+    private function computeMeiliFacets(CatalogIndexQuery $query, array $filters, array $profile): ?array
     {
         if (! $this->isMeiliReady()) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
+            return null;
         }
 
         try {
@@ -257,18 +203,12 @@ trait BuildsCatalogFacets
                 $fields['tags'] = 'spec_tags';
             }
 
-            // Each facet ignores its own filter. Identical remaining conditions share one request.
-            $groups = [];
-            foreach ($fields as $except => $field) {
-                $clauses = array_merge($baseClauses, $this->buildUserFilterClauses($filters, $except));
-                $groups[implode(' AND ', $clauses)][] = $field;
-            }
-
+            $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
             $index = $this->meiliIndex();
             foreach ($groups as $condition => $facets) {
-                $res = $index->search($searchQuery, [
+                $res = $index->search($query->text, [
                     'filter' => $condition, 'facets' => $facets,
                     'matchingStrategy' => 'all', 'limit' => 0,
                 ]);
@@ -292,11 +232,11 @@ trait BuildsCatalogFacets
                 )
                 : [];
             $formatted['price_range'] = $priceStats === null ? null
-                : $this->computePriceHistogram($searchQuery, $baseClauses, $filters, $priceStats, $dist['price']);
+                : $this->computePriceHistogram($query, $filters, $priceStats, $dist['price']);
 
             return $formatted;
         } catch (\Throwable) {
-            return ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
+            return null;
         }
     }
 
@@ -304,15 +244,13 @@ trait BuildsCatalogFacets
      * 12-столбцовая гистограмма цен через Meilisearch multiSearch с умной отсечкой хвоста (p90).
      */
     private function computePriceHistogram(
-        string $searchQuery,
-        array $baseClauses,
+        CatalogIndexQuery $query,
         array $filters,
         array $priceStats,
         array $priceDist
     ): ?array {
         try {
-            $clauses = array_merge($baseClauses, $this->buildUserFilterClauses($filters, 'price'));
-            $baseFilter = implode(' AND ', $clauses);
+            $baseFilter = $query->filter($filters, 'price');
 
             if (! isset($priceStats['min'], $priceStats['max'])) {
                 return null;
@@ -406,7 +344,7 @@ trait BuildsCatalogFacets
                         }
                         $sq = (new SearchQuery)
                             ->setIndexUid($indexUid)
-                            ->setQuery($searchQuery)
+                            ->setQuery($query->text)
                             ->setFilter($baseFilter.' AND '.$rangeClause)
                             ->setLimit(0);
                         if (method_exists($sq, 'setMatchingStrategy')) {

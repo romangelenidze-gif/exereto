@@ -29,17 +29,11 @@ final readonly class CatalogListing
     public function search(string $query, ?string $mode, bool $compareOnly, CatalogFilters $params): CatalogPage
     {
         $signature = $this->signature($params);
-        if ($query !== '') {
-            $base = $this->tiles->searchBaseQuery($query);
-            if ($compareOnly) {
-                $base->whereNotNull('offer_group_key')->where('offers_count', '>=', 2);
-            }
+        if ($query !== '' || $compareOnly) {
+            $base = $this->tiles->searchBaseQuery($query, $compareOnly);
+            $prefix = $compareOnly ? 'catalog_compare_v2:' : 'search:';
 
-            return $this->page($base, $params, 'search:'.md5(json_encode([mb_strtolower($query), $compareOnly, $signature])));
-        }
-
-        if ($compareOnly) {
-            return $this->page($this->tiles->compareBaseQuery(), $params, 'catalog_compare:'.$signature);
+            return $this->page($base, $params, $prefix.md5(json_encode([mb_strtolower($query), $compareOnly, $signature])));
         }
 
         // Spec tags only exist in the index. Keep tagged searches on its filtered results.

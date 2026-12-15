@@ -3,8 +3,8 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Feeds\FeedEntityLocalizer;
-use App\Services\Feeds\ScriptTransliterator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 
@@ -78,46 +78,10 @@ trait PaginatesCatalog
     private function paginateViaMeilisearch(array $ctx, string $sort, int $page, int $perPage): ?array
     {
         try {
-            $clauses = ['is_active = true', 'in_stock = true'];
-            $searchQuery = '';
-            $mode = (string) ($ctx['mode'] ?? '');
-
-            if ($mode === 'category') {
-                $slug = (string) ($ctx['tile_slug'] ?? '');
-                if ($slug !== '') {
-                    $clauses[] = 'category_slugs = '.$this->meiliQuote($slug);
-                }
-            } elseif ($mode === 'virtual') {
-                if (($ctx['virtual_type'] ?? '') === 'sales') {
-                    $clauses[] = 'discount_percent > 0';
-                } elseif (($ctx['virtual_type'] ?? '') === 'kids') {
-                    $clauses[] = 'gender = "kids"';
-                }
-            } elseif ($mode === 'tile') {
-                $slug = (string) ($ctx['tile_slug'] ?? '');
-                if ($slug !== '') {
-                    $clauses[] = 'tile_slugs = '.$this->meiliQuote($slug);
-                }
-                if (! empty($ctx['sub_key'])) {
-                    $clauses[] = 'sub_keys = '.$this->meiliQuote((string) $ctx['sub_key']);
-                }
-            } elseif ($mode === 'search') {
-                $matchedBrands = (array) ($ctx['matched_brands'] ?? []);
-                if ($matchedBrands !== []) {
-                    $clauses[] = $this->meiliIn('brand', $matchedBrands);
-                } else {
-                    $rawQ = (string) ($ctx['search_query'] ?? '');
-                    $searchQuery = class_exists(ScriptTransliterator::class)
-                        ? ScriptTransliterator::prepareForMeilisearch($rawQ)
-                        : $rawQ;
-                }
-            }
-
-            $userFilters = (array) ($ctx['user_filters'] ?? []);
-            $clauses = array_merge($clauses, $this->buildUserFilterClauses($userFilters, $ctx['except'] ?? null));
-
+            $query = $ctx['index_query'] ?? CatalogIndexQuery::category($ctx['tile'], $ctx['sub_key']);
+            $searchQuery = $query->text;
             $meiliParams = [
-                'filter' => implode(' AND ', $clauses),
+                'filter' => $query->filter($ctx['user_filters'], $ctx['except']),
                 'matchingStrategy' => 'all',
                 'page' => max(1, $page),
                 'hitsPerPage' => $perPage,
@@ -142,11 +106,12 @@ trait PaginatesCatalog
                 : (int) ($res['totalHits'] ?? $res['estimatedTotalHits'] ?? $res['nbHits'] ?? count($hits));
 
             if ($hits === []) {
-                return [[], 0];
+                return [[], $total];
             }
 
             $primaryIds = array_values(array_filter(array_map(fn ($h) => (int) ($h['id'] ?? 0), $hits)));
             $products = FeedProduct::query()->visible()->where('in_stock', true)
+                ->when($ctx['compare_only'] ?? false, static fn (Builder $builder) => $builder->comparable())
                 ->whereIn('id', $primaryIds)->select(FeedProduct::CARD_COLUMNS)->toBase()->get()->keyBy('id');
 
             $rows = [];

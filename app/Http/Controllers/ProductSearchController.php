@@ -91,7 +91,7 @@ class ProductSearchController extends Controller
             'allCategories' => $allCategories,
             'subcategories' => $subcategories,
             'activeSubIndex' => null,
-            'facets' => $tiles->buildFacetsForSearch($query, $filters),
+            'facets' => $tiles->buildFacetsForSearch($query, $filters, $compareOnly),
             'products' => $page->products,
             'pagination' => $page->pagination,
             'filters' => $params->display,
