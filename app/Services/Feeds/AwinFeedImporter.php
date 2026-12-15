@@ -17,27 +17,6 @@ class AwinFeedImporter
         'last_seen_at', 'updated_at',
     ];
 
-    protected const SIZE_ORDER = [
-        'xxxs' => 1, '3xs' => 1,
-        'xxs' => 2, '2xs' => 2,
-        'xs' => 3,
-        'xs/s' => 4,
-        's' => 5,
-        's/m' => 6,
-        'm' => 7,
-        'm/l' => 8,
-        'l' => 9,
-        'l/xl' => 10,
-        'xl' => 11,
-        'xl/xxl' => 12,
-        'xxl' => 13, '2xl' => 13,
-        'xxxl' => 14, '3xl' => 14,
-        '4xl' => 15,
-        '5xl' => 16,
-        '6xl' => 17,
-        'os' => 99, 'one size' => 99, 'onesize' => 99,
-    ];
-
     public function __construct(
         protected FeedImportGatekeeper $gatekeeper,
         private readonly FeedSource $sourceLoader,
@@ -179,14 +158,14 @@ class AwinFeedImporter
     {
         $sku = (string) $mapped['sku'];
         $incomingSizes = $mapped['sizes'] !== null ? json_decode((string) $mapped['sizes'], true) : [];
-        if (!is_array($incomingSizes)) {
+        if (! is_array($incomingSizes)) {
             $incomingSizes = [];
         }
 
         $incomingImages = $mapped['image_urls'] !== null ? json_decode((string) $mapped['image_urls'], true) : [];
         $incomingImageCount = is_array($incomingImages) ? count($incomingImages) : 0;
 
-        if (!isset($mergedMeta[$sku])) {
+        if (! isset($mergedMeta[$sku])) {
             $sizeMap = [];
             foreach ($incomingSizes as $entry) {
                 $label = trim((string) ($entry['size'] ?? ''));
@@ -222,7 +201,7 @@ class AwinFeedImporter
                 continue;
             }
             $k = mb_strtolower($label);
-            if (!isset($meta['sizes'][$k]) || (empty($meta['sizes'][$k]['ean']) && !empty($entry['ean']))) {
+            if (! isset($meta['sizes'][$k]) || (empty($meta['sizes'][$k]['ean']) && ! empty($entry['ean']))) {
                 $meta['sizes'][$k] = $entry;
             }
         }
@@ -255,11 +234,11 @@ class AwinFeedImporter
         }
 
         $meta['gender'] = self::mergeGender($meta['gender'], $mapped['gender'] ?? null);
-        if ($meta['model_code'] === null && !empty($mapped['model_code'])) {
+        if ($meta['model_code'] === null && ! empty($mapped['model_code'])) {
             $meta['model_code'] = $mapped['model_code'];
         }
 
-        $sortedSizes = self::sortSizes(array_values($meta['sizes']));
+        $sortedSizes = FeedRowNormalizer::sortSizes(array_values($meta['sizes']));
 
         $mapped['sizes'] = $sortedSizes === [] ? null : json_encode($sortedSizes, JSON_UNESCAPED_UNICODE);
         $mapped['in_stock'] = $meta['in_stock'];
@@ -306,14 +285,14 @@ class AwinFeedImporter
         $network = strtolower((string) ($cfg['network'] ?? 'awin'));
 
         $mapped = $network === 'linkwise'
-            ? self::mapRowLinkwise($r, $feedKey, $cfg, $seenAt)
-            : self::mapRowAwin($r, $feedKey, $cfg, $seenAt);
+            ? LinkwiseRowMapper::map($r, $feedKey, $cfg, $seenAt)
+            : AwinRowMapper::map($r, $feedKey, $cfg, $seenAt);
 
         if ($mapped === null) {
             return null;
         }
 
-        if (!$gatekeeper->shouldImport($feedKey, $mapped)) {
+        if (! $gatekeeper->shouldImport($feedKey, $mapped)) {
             return null;
         }
 
@@ -324,395 +303,6 @@ class AwinFeedImporter
         );
 
         return $mapped;
-    }
-
-    protected static function mapRowLinkwise(array $r, string $feedKey, array $cfg, string $seenAt): ?array
-    {
-        $get = fn (string $key): string => trim((string) ($r[$key] ?? ''));
-
-        $rawSku = $get('sku') ?: ($get('lw_product_id') ?: $get('product_id'));
-        $sku = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $rawSku), '-');
-        $name = html_entity_decode($get('product_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $deepLink = $get('tracking_url');
-        $price = self::decimal($get('price'));
-
-        if ($sku === '' || $name === '' || $price === null || $price <= 0 || !filter_var($deepLink, FILTER_VALIDATE_URL)) {
-            return null;
-        }
-
-        $old = self::decimal($get('full_price'));
-        $oldPrice = ($old !== null && $old > $price) ? $old : null;
-        $discount = $oldPrice !== null
-            ? (int) max(1, min(99, round(($oldPrice - $price) / $oldPrice * 100)))
-            : max(0, min(99, (int) $get('discount')));
-
-        // В Linkwise пустой in_stock означает "в наличии"; отсекаем только явный Out of Stock
-        $rawStock = strtoupper($get('in_stock'));
-        $rawAvail = mb_strtolower($get('availability'));
-        $inStock = !in_array($rawStock, ['N', '0', 'FALSE', 'NO', 'OUT OF STOCK'], true)
-            && !str_contains($rawAvail, 'out of stock')
-            && !str_contains($rawAvail, 'εξαντλη');
-
-        $rawCategory = html_entity_decode($get('category'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $catPattern = str_contains($rawCategory, '>') ? '/\s*>\s*/u' : '/\s*(?:\/|\s-\s)\s*/u';
-        $catSegments = array_values(array_filter(
-            array_map('trim', preg_split($catPattern, $rawCategory) ?: []),
-            fn ($s) => $s !== '' && mb_strtolower($s) !== mb_strtolower($feedKey)
-        ));
-        $categoryPath = implode(', ', $catSegments);
-        $categoryTop = $catSegments[0] ?? '';
-
-        $forcedGender = config("feed_rules.stores.{$feedKey}.force_gender");
-        $gender = $forcedGender ?: self::resolveGender('', $categoryPath, $name);
-        $colour = html_entity_decode($get('colour') ?: $get('color'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-        // Безопасное разделение extra_images: не рвём запятые внутри URL Modivo (...jpg,jpg)/...
-        $rawExtra = rtrim($get('extra_images'), " ,|\t\r\n");
-        $extraImages = $rawExtra !== ''
-            ? (preg_split('/(?:\s*\|\s*|\s*,\s*(?=https?:\/\/)|\s+(?=https?:\/\/))/i', $rawExtra) ?: [])
-            : [];
-        $primaryImage = $get('image_url');
-        $thumbImage = $get('thumb_url');
-        $imageCandidates = self::cleanImageUrls(array_merge(
-            $primaryImage !== '' ? [$primaryImage] : ($thumbImage !== '' ? [$thumbImage] : []),
-            $extraImages
-        ));
-
-        $image = $imageCandidates[0] ?? null;
-        $galleryCandidates = array_map(
-            static fn (string $u): string => stripos($u, 'img.modivo.cloud/product(') !== false
-                ? (string) preg_replace('#^(https?://img\.modivo\.cloud/)product(\()#i', '$1zoom$2', $u)
-                : $u,
-            $imageCandidates
-        );
-        $imageUrlsJson = $galleryCandidates !== [] ? json_encode($galleryCandidates, JSON_UNESCAPED_SLASHES) : null;
-
-        $imgEan = self::extractEanFromImageUrl($image);
-        $ean = self::extractEan($get('gtin'), $get('ean'), $get('sku'), $imgEan);
-        
-        $sizeList = array_values(array_filter(
-            self::list($get('size')),
-            static fn (string $s): bool => $s !== ''
-        ));
-        $sizes = self::sortSizes(array_map(fn (string $s) => [
-            'size' => $s,
-            'stock' => null,
-            'ean' => $ean,
-        ], $sizeList));
-
-        $merchantUrl = filter_var($get('site_url'), FILTER_VALIDATE_URL) ?: null;
-        if ($merchantUrl === null) {
-            parse_str((string) parse_url($deepLink, PHP_URL_QUERY), $linkQuery);
-            if (!empty($linkQuery['lnkurl']) && filter_var($linkQuery['lnkurl'], FILTER_VALIDATE_URL)) {
-                $merchantUrl = (string) $linkQuery['lnkurl'];
-            }
-        }
-
-        $specs = [];
-        if ($ean !== null) {
-            $specs[] = 'GTIN: ' . $ean;
-        }
-
-        if ($colour !== '' && str_starts_with($colour, '[') && str_contains($colour, ':')) {
-            [$colour, $structuredSpecs] = self::parseStructuredColourField($colour);
-            $specs = array_merge($specs, $structuredSpecs);
-        }
-
-        $brandFromModel = (bool) config("feed_rules.stores.{$feedKey}.brand_from_model", false);
-        $rawBrand = html_entity_decode($get('brand_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        if ($rawBrand === '' && $brandFromModel && $get('model_name') !== '') {
-            $rawBrand = html_entity_decode($get('model_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        }
-        $brand = $rawBrand !== '' ? mb_substr($rawBrand, 0, 64) : ($cfg['brand'] ?? null);
-        $model = $brandFromModel
-            ? ($get('product_id') ?: $get('mpn'))
-            : ($get('model_name') ?: ($get('product_id') ?: $get('mpn')));
-
-        // Нормализация SKU / model_code для схлопывания поразмерных дублей (modivo, epapoutsia, notos, stradivarius, energiers)
-        $canonicalSku = $sku;
-        if (count($sizeList) === 1) {
-            $singleSize = $sizeList[0];
-            $strippedSku = self::stripTrailingSizeFromCode($sku, $singleSize, '[-_]');
-            if ($strippedSku !== null) {
-                $canonicalSku = $strippedSku;
-                if ($model !== '') {
-                    $strippedModel = self::stripTrailingSizeFromCode($model, $singleSize, '[-_|]');
-                    if ($strippedModel !== null) {
-                        $model = $strippedModel;
-                    }
-                }
-            } elseif (substr_count($model, '|') >= 2) {
-                [$strippedPipeSku, $strippedPipeModel] = self::stripPipeSizeSuffix($sku, $model);
-                if ($strippedPipeSku !== null) {
-                    $canonicalSku = $strippedPipeSku;
-                    $model = $strippedPipeModel;
-                }
-            } elseif (in_array($feedKey, ['stradivarius', 'energiers'], true)) {
-                $name = self::stripTrailingSizeFromName($name, $singleSize);
-                $groupSeed = mb_strtolower(trim(($brand ?? '') . '|' . $name . '|' . $colour));
-                if ($groupSeed !== '||') {
-                    $canonicalSku = $feedKey . '-' . substr(sha1($groupSeed), 0, 16);
-                }
-            }
-        }
-
-        if ($feedKey === 'spartoo' && preg_match('/^(\d+-\d+)[FHBG]$/i', $canonicalSku, $spartooMatch)) {
-            $canonicalSku = $spartooMatch[1];
-        }
-
-        $searchText = ' ' . FeedText::normalize(implode(' ', array_filter([$brand, $name, $colour, $categoryPath, $canonicalSku, $rawSku, $model, $ean]))) . ' ';
-
-        return [
-            'feed' => $feedKey,
-            'sku' => mb_substr($canonicalSku, 0, 64),
-            'model_code' => $model !== '' ? mb_substr($model, 0, 64) : null,
-            'ean' => $ean,
-            'brand' => $brand,
-            'name' => mb_substr($name, 0, 255),
-            'colour' => $colour !== '' ? mb_substr($colour, 0, 255) : null,
-            'category_path' => $categoryPath !== '' ? mb_substr($categoryPath, 0, 500) : null,
-            'category_top' => $categoryTop !== '' ? mb_substr($categoryTop, 0, 64) : null,
-            'gender' => $gender,
-            'price' => $price,
-            'old_price' => $oldPrice,
-            'discount_percent' => $discount,
-            'currency' => strtoupper(substr($get('currency') ?: 'EUR', 0, 3)),
-            'rating' => null,
-            'in_stock' => $inStock ? 1 : 0,
-            'priority_score' => 50,
-            'sizes' => $sizes === [] ? null : json_encode($sizes, JSON_UNESCAPED_UNICODE),
-            'specs' => $specs === [] ? null : json_encode($specs, JSON_UNESCAPED_UNICODE),
-            'image_url' => $image,
-            'image_urls' => $imageUrlsJson,
-            'deep_link' => $deepLink,
-            'merchant_url' => $merchantUrl,
-            'delivery_cost' => self::decimal($get('shipping')),
-            'search_text' => $searchText,
-            'is_active' => 1,
-            'cascade_hidden' => 0,
-            'last_seen_at' => $seenAt,
-            'created_at' => $seenAt,
-            'updated_at' => $seenAt,
-        ];
-    }
-
-    protected static function mapRowAwin(array $r, string $feedKey, array $cfg, string $seenAt): ?array
-    {
-        $get = fn (string $key): string => trim((string) ($r[$key] ?? ''));
-
-        $sku = $get('merchant_product_id');
-        $name = $get('product_name');
-        $deepLink = $get('aw_deep_link');
-        $price = self::decimal($get('search_price'));
-
-        if ($sku === '' || $name === '' || $price === null || $price <= 0 || !filter_var($deepLink, FILTER_VALIDATE_URL)) {
-            return null;
-        }
-
-        $old = self::decimal($get('product_price_old'));
-        $oldPrice = ($old !== null && $old > $price) ? $old : null;
-        $discount = $oldPrice !== null ? (int) max(1, min(99, round(($oldPrice - $price) / $oldPrice * 100))) : 0;
-
-        $sizeList = self::list($get('Fashion:size') ?: $get('size'));
-        $stockList = self::list($get('stock_quantity'));
-        $eanList = self::list($get('ean'));
-        $sizes = [];
-
-        foreach ($sizeList as $i => $size) {
-            $sizes[] = [
-                'size' => $size,
-                'stock' => count($stockList) === count($sizeList) ? max(0, (int) $stockList[$i]) : null,
-                'ean' => count($eanList) === count($sizeList) ? $eanList[$i] : null,
-            ];
-        }
-
-        $hasStockInfo = $sizes !== [] && count($stockList) === count($sizeList);
-        $inStock = $hasStockInfo
-            ? (bool) array_filter($sizes, fn ($s) => ($s['stock'] ?? 0) > 0)
-            : $get('in_stock') !== '0';
-
-        $specs = array_values(array_filter(array_map('trim', explode('|', $get('specifications'))), fn ($s) => $s !== ''));
-
-        $rawCat = $get('merchant_category') ?: $get('category_name');
-        $catSegments = array_values(array_filter(
-            array_map('trim', preg_split('/\s*(?:>|\/|,)\s*/u', $rawCat) ?: []),
-            fn ($s) => $s !== ''
-        ));
-        $categoryPath = implode(', ', $catSegments);
-        $categoryTop = $catSegments[0] ?? '';
-
-        $gender = self::resolveGender($get('Fashion:suitable_for'), $categoryPath, $name);
-        $colour = $get('colour') ?: $get('color');
-        $model = $get('mpn') ?: $get('model_number');
-        $rating = self::decimal($get('rating'));
-        $ean = self::extractEan($get('gtin'), $eanList[0] ?? '');
-
-        // Убираем Awin-прокси 200x200 (images2.productserve.com), если есть прямые фото бренда
-        $imageCandidates = self::cleanImageUrls([
-            $get('merchant_image_url'),
-            $get('large_image'),
-            $get('alternate_image'),
-            $get('alternate_image_two'),
-            $get('alternate_image_three'),
-            $get('alternate_image_four'),
-            $get('aw_image_url'),
-        ]);
-
-        $imageUrlsJson = $imageCandidates !== [] ? json_encode($imageCandidates, JSON_UNESCAPED_SLASHES) : null;
-        $image = $imageCandidates[0] ?? null;
-
-        $brand = $get('brand_name') !== '' ? mb_substr($get('brand_name'), 0, 64) : ($cfg['brand'] ?? null);
-        $searchText = ' ' . FeedText::normalize(implode(' ', array_filter([$brand, $name, $colour, $categoryPath, $sku, $model, $ean]))) . ' ';
-
-        return [
-            'feed' => $feedKey,
-            'sku' => mb_substr($sku, 0, 64),
-            'model_code' => $model !== '' ? mb_substr($model, 0, 64) : null,
-            'ean' => $ean,
-            'brand' => $brand,
-            'name' => mb_substr($name, 0, 255),
-            'colour' => $colour !== '' ? mb_substr($colour, 0, 255) : null,
-            'category_path' => $categoryPath !== '' ? mb_substr($categoryPath, 0, 500) : null,
-            'category_top' => $categoryTop !== '' ? mb_substr($categoryTop, 0, 64) : null,
-            'gender' => $gender,
-            'price' => $price,
-            'old_price' => $oldPrice,
-            'discount_percent' => $discount,
-            'currency' => strtoupper(substr($get('currency') ?: 'EUR', 0, 3)),
-            'rating' => ($rating !== null && $rating > 0) ? min(5.0, $rating) : null,
-            'in_stock' => $inStock ? 1 : 0,
-            'priority_score' => 50,
-            'sizes' => $sizes === [] ? null : json_encode($sizes, JSON_UNESCAPED_UNICODE),
-            'specs' => $specs === [] ? null : json_encode($specs, JSON_UNESCAPED_UNICODE),
-            'image_url' => $image,
-            'image_urls' => $imageUrlsJson,
-            'deep_link' => $deepLink,
-            'merchant_url' => filter_var($get('merchant_deep_link'), FILTER_VALIDATE_URL) ?: null,
-            'delivery_cost' => self::decimal($get('delivery_cost')),
-            'search_text' => $searchText,
-            'is_active' => 1,
-            'cascade_hidden' => 0,
-            'last_seen_at' => $seenAt,
-            'created_at' => $seenAt,
-            'updated_at' => $seenAt,
-        ];
-    }
-
-    /**
-     * Валидирует, дедуплицирует и очищает массив URL картинок (кодирует не-ASCII пути, отбрасывает обрезанные URL и прокси productserve.com).
-     *
-     * @param  string[]  $rawUrls
-     * @return string[]
-     */
-    protected static function cleanImageUrls(array $rawUrls): array
-    {
-        $rawUrls = array_map(
-            static fn ($u) => is_string($u) ? (string) preg_replace('#^http://#i', 'https://', trim($u)) : $u,
-            $rawUrls
-        );
-
-        $direct = [];
-        $fallback = [];
-
-        foreach ($rawUrls as $url) {
-            $u = self::normalizeImageUrl($url);
-            if ($u === null) {
-                continue;
-            }
-            // Отсекаем обрезанные URL со скобкой без закрывающей пары (например, сломанные Modivo CDN)
-            if (substr_count($u, '(') !== substr_count($u, ')')) {
-                continue;
-            }
-            if (stripos($u, 'img.modivo.cloud/productcard(') !== false) {
-                $u = (string) preg_replace('#^(https?://img\.modivo\.cloud/)productcard(\()#i', '$1zoom$2', $u);
-            }
-
-            $host = strtolower((string) parse_url($u, PHP_URL_HOST));
-            if (str_contains($host, 'productserve.com')) {
-                $fallback[$u] = true;
-            } else {
-                $direct[$u] = true;
-            }
-        }
-
-        return array_keys($direct !== [] ? $direct : $fallback);
-    }
-
-    /**
-     * Кодирует пробелы и не-ASCII символы (греческие/кириллические папки) в пути/параметрах URL без повторного кодирования %XX.
-     */
-    protected static function normalizeImageUrl(string $rawUrl): ?string
-    {
-        $u = trim($rawUrl);
-        if ($u === '' || !preg_match('#^https?://#i', $u)) {
-            return null;
-        }
-
-        if (filter_var($u, FILTER_VALIDATE_URL)) {
-            return $u;
-        }
-
-        $parts = parse_url($u);
-        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
-            return null;
-        }
-
-        $host = (string) $parts['host'];
-        if (preg_match('/[^\x20-\x7E]/', $host) && function_exists('idn_to_ascii')) {
-            $asciiHost = idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-            if ($asciiHost !== false) {
-                $host = $asciiHost;
-            }
-        }
-
-        $encodePart = static fn (string $part): string => (string) preg_replace_callback(
-            '/[^\x21-\x7E]+|\s+/u',
-            static fn (array $m): string => rawurlencode($m[0]),
-            $part
-        );
-
-        $path = isset($parts['path']) ? $encodePart((string) $parts['path']) : '';
-        $query = isset($parts['query']) ? $encodePart((string) $parts['query']) : '';
-
-        $normalized = $parts['scheme'] . '://'
-            . $host
-            . (isset($parts['port']) ? ':' . $parts['port'] : '')
-            . $path
-            . ($query !== '' ? '?' . $query : '');
-
-        return filter_var($normalized, FILTER_VALIDATE_URL) ? $normalized : null;
-    }
-
-    /** @return array{0: ?string, 1: string} */
-    protected static function stripPipeSizeSuffix(string $sku, string $model): array
-    {
-        $segments = explode('|', $model);
-        if (count($segments) < 3) {
-            return [null, $model];
-        }
-
-        $tail = trim((string) array_pop($segments));
-        $baseModel = trim(implode('|', $segments), " \t\n\r\0\x0B|-_");
-        if ($tail === '' || strlen($baseModel) < 5) {
-            return [null, $model];
-        }
-
-        $candidates = array_values(array_unique(array_filter([
-            $tail,
-            preg_replace('/[^A-Za-z0-9]+/', '', $tail) ?: '',
-        ])));
-
-        foreach ($candidates as $cand) {
-            $stripped = preg_replace('/[-_]' . preg_quote($cand, '/') . '$/i', '', $sku, 1, $count);
-            if ($count === 1 && is_string($stripped)) {
-                $stripped = rtrim($stripped, '-_|');
-                if (strlen($stripped) >= 6) {
-                    return [$stripped, $baseModel];
-                }
-            }
-        }
-
-        return [null, $model];
     }
 
     /**
@@ -730,10 +320,10 @@ class AwinFeedImporter
 
         $brand = mb_strtolower(trim((string) ($mapped['brand'] ?? '')));
         $colour = mb_strtolower(trim((string) ($mapped['colour'] ?? '')));
-        $seed = $brand . '|' . $name . '|' . $colour . '|' . $image;
+        $seed = $brand.'|'.$name.'|'.$colour.'|'.$image;
 
-        if (($mapped['sizes'] ?? null) === null && !empty($mapped['ean'])) {
-            $seed .= '|ean:' . $mapped['ean'];
+        if (($mapped['sizes'] ?? null) === null && ! empty($mapped['ean'])) {
+            $seed .= '|ean:'.$mapped['ean'];
         }
 
         return md5($seed);
@@ -759,226 +349,13 @@ class AwinFeedImporter
         return $a;
     }
 
-    protected static function stripTrailingSizeFromCode(string $code, string $size, string $sepRegex = '[-_]'): ?string
-    {
-        $tokens = preg_split('/[^A-Za-z0-9]+/u', trim($size), -1, PREG_SPLIT_NO_EMPTY);
-        if (!$tokens) {
-            return null;
-        }
-
-        $sizePattern = implode('[-_.]?', array_map(static fn (string $t): string => preg_quote($t, '/'), $tokens));
-        $stripped = preg_replace('/' . $sepRegex . $sizePattern . '$/iu', '', $code, 1, $count);
-
-        if ($count === 0 || !is_string($stripped)) {
-            return null;
-        }
-
-        $stripped = rtrim($stripped, '-_|');
-        if (strlen($stripped) < 6) {
-            return null;
-        }
-
-        return $stripped;
-    }
-
-    protected static function stripTrailingSizeFromName(string $name, string $size): string
-    {
-        $s = trim($size);
-        if ($s === '') {
-            return $name;
-        }
-
-        $cleaned = preg_replace('/[\s\-|]+' . preg_quote($s, '/') . '$/iu', '', $name);
-
-        return is_string($cleaned) && trim($cleaned) !== '' ? trim($cleaned) : $name;
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $sizes
-     * @return array<int, array<string, mixed>>
-     */
-    protected static function sortSizes(array $sizes): array
-    {
-        usort($sizes, static function (array $a, array $b): int {
-            $sa = mb_strtolower(trim((string) ($a['size'] ?? '')));
-            $sb = mb_strtolower(trim((string) ($b['size'] ?? '')));
-
-            $oa = self::SIZE_ORDER[$sa] ?? null;
-            $ob = self::SIZE_ORDER[$sb] ?? null;
-
-            if ($oa !== null && $ob !== null) {
-                return $oa <=> $ob;
-            }
-            if ($oa !== null) {
-                return -1;
-            }
-            if ($ob !== null) {
-                return 1;
-            }
-
-            return strnatcasecmp($sa, $sb);
-        });
-
-        return $sizes;
-    }
-
-    protected static function resolveGender(string $suitableFor, string $categoryPath, string $name): ?string
-    {
-        foreach ([$suitableFor, $categoryPath, $name] as $idx => $source) {
-            $clean = $source;
-            if ($idx === 2) {
-                $clean = (string) preg_replace('/\b(spider[\s\-]?man|iron[\s\-]?man|super[\s\-]?man|bat[\s\-]?man|pac[\s\-]?man|x[\s\-]?men)\b/iu', ' ', $clean);
-            }
-
-            $norm = FeedText::normalize($clean);
-            if ($norm === '') {
-                continue;
-            }
-
-            if (preg_match('/\bunisex\b/u', $norm)) {
-                return 'unisex';
-            }
-
-            $tokens = explode(' ', $norm);
-            $found = [];
-            foreach ($tokens as $token) {
-                $detected = FeedText::detectGender($token);
-                if ($detected !== null) {
-                    $found[$detected] = true;
-                }
-            }
-
-            foreach (['kids', 'women', 'men'] as $priority) {
-                if (isset($found[$priority])) {
-                    return $priority;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    protected static function decimal(string $value): ?float
-    {
-        $value = str_replace(',', '.', trim($value));
-
-        return is_numeric($value) ? round((float) $value, 2) : null;
-    }
-
-    /**
-     * Parses bracketed Notino attributes from colour ("[Key: Val, ...]") into shade colour + specs.
-     *
-     * @return array{0: string, 1: string[]}
-     */
     public static function parseStructuredColourField(string $raw): array
     {
-        $inner = trim($raw, " \t\n\r\0\x0B[]");
-        if ($inner === '') {
-            return ['', []];
-        }
-
-        $parts = preg_split('/,\s*(?=[^,:]{2,70}:\s+)/u', $inner) ?: [];
-        $shadePrefixes = ['απόχρωση', 'αποχρωση', 'χρώμα', 'χρωμα', 'color', 'colour', 'shade'];
-        $skipKeys = ['market type', 'submarket type'];
-
-        $colour = '';
-        $specs = [];
-
-        foreach ($parts as $part) {
-            $part = trim($part);
-            $colonPos = mb_strpos($part, ':');
-            if ($colonPos === false) {
-                continue;
-            }
-
-            $key = trim(mb_substr($part, 0, $colonPos));
-            $val = trim(mb_substr($part, $colonPos + 1));
-            if ($key === '' || $val === '') {
-                continue;
-            }
-
-            $keyLower = mb_strtolower($key);
-            if (in_array($keyLower, $skipKeys, true)) {
-                continue;
-            }
-
-            $isShade = false;
-            foreach ($shadePrefixes as $prefix) {
-                if (str_starts_with($keyLower, $prefix)) {
-                    $isShade = true;
-                    break;
-                }
-            }
-
-            if ($isShade) {
-                if ($colour === '') {
-                    $colour = $val;
-                }
-                continue;
-            }
-
-            $specs[] = $key . ': ' . $val;
-        }
-
-        return [$colour, $specs];
-    }
-
-    /** @return string[] */
-    protected static function list(string $value): array
-    {
-        if ($value === '') {
-            return [];
-        }
-
-        return array_map('trim', explode(',', $value));
+        return LinkwiseRowMapper::parseStructuredColourField($raw);
     }
 
     public static function extractEan(?string ...$candidates): ?string
     {
-        foreach ($candidates as $raw) {
-            $val = trim((string) $raw);
-            if ($val === '' || !preg_match('/^\d{12,14}$/', $val) || str_starts_with($val, '0000')) {
-                continue;
-            }
-            $normalized = strlen($val) === 12 ? ('0' . $val) : $val;
-            if (self::isValidGtin($normalized)) {
-                return $normalized;
-            }
-        }
-
-        return null;
-    }
-
-    protected static function extractEanFromImageUrl(?string $imageUrl): string
-    {
-        if ($imageUrl === null || $imageUrl === '') {
-            return '';
-        }
-
-        if (preg_match_all('/(?:\/|_|-)(\d{12,14})(?=[._,?]|$)/i', $imageUrl, $matches)) {
-            foreach ($matches[1] as $candidate) {
-                $valid = self::extractEan($candidate);
-                if ($valid !== null) {
-                    return $valid;
-                }
-            }
-        }
-
-        return '';
-    }
-
-    protected static function isValidGtin(string $digits): bool
-    {
-        $len = strlen($digits);
-        if ($len !== 13 && $len !== 14) {
-            return false;
-        }
-
-        $sum = 0;
-        for ($i = $len - 2, $pos = 0; $i >= 0; $i--, $pos++) {
-            $sum += ((int) $digits[$i]) * ($pos % 2 === 0 ? 3 : 1);
-        }
-
-        return ((10 - ($sum % 10)) % 10) === (int) $digits[$len - 1];
+        return FeedRowNormalizer::extractEan(...$candidates);
     }
 }
