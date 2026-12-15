@@ -104,4 +104,16 @@ class CustomerAuditE2ETest extends TestCase
         $this->get('/admin/audit-logs')->assertOk()->assertDontSee('test-hash')->assertDontSee('test-token');
         $this->assertStringContainsString('test-hash', DB::table('audit_logs')->where('id', $id)->value('details'));
     }
+
+    public function test_audit_history_can_be_displayed_after_retiring_order_models(): void
+    {
+        AuditLog::create([
+            'action' => 'Archived order event',
+            'auditable_type' => 'App\\Models\\Order',
+            'auditable_id' => 42,
+            'details' => ['status' => 'completed'],
+        ]);
+
+        $this->get('/admin/audit-logs')->assertOk()->assertSee('Archived order event');
+    }
 }

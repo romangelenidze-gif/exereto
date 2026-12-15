@@ -6,9 +6,7 @@ use App\Services\AccountService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
@@ -52,51 +50,15 @@ class ProfileController extends Controller
         return redirect()->back()->with('success', __('Пароль успешно обновлён.'));
     }
 
-    /**
-     * Удаление аккаунта пользователя и всех персональных данных (ст. 17 GDPR).
-     * Сначала удаляется User (каскадно чистятся user_favorites, user_alert_preferences,
-     * user_push_subscriptions), затем удаляется или анонимизируется Customer (FK restrict).
-     */
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request, AccountService $accounts): RedirectResponse
     {
         $request->validate([
             'password' => ['required', 'current_password'],
         ]);
 
         $user = $request->user();
-        $customer = $user->customer;
-
         Auth::logout();
-
-        DB::transaction(function () use ($user, $customer): void {
-            $user->delete();
-
-            if ($customer) {
-                $hasProtectedRecords = false;
-                foreach (['orders', 'payments', 'shipments', 'incoming_packages'] as $table) {
-                    if (Schema::hasTable($table)
-                        && DB::table($table)->where('customer_id', $customer->id)->exists()) {
-                        $hasProtectedRecords = true;
-                        break;
-                    }
-                }
-
-                if ($hasProtectedRecords) {
-                    $customer->update([
-                        'first_name' => 'Deleted',
-                        'last_name' => 'User',
-                        'email' => 'deleted-'.$customer->id.'@anonymized.local',
-                        'phone' => '',
-                        'camex_personal_number' => null,
-                        'city' => null,
-                        'address' => null,
-                        'status' => 'inactive',
-                    ]);
-                } else {
-                    $customer->delete();
-                }
-            }
-        });
+        $accounts->deleteAccount($user);
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

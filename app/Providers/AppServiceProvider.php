@@ -2,21 +2,22 @@
 
 namespace App\Providers;
 
-use App\Models\Order;
-use App\Observers\OrderObserver;
+use App\Routing\LocalizedUrlGenerator;
+use App\Services\CurrencyService;
+use App\Services\SystemMonitorService;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
-    public function register(): void 
+    public function register(): void
     {
 
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();
             $app->instance('routes', $routes);
 
-            $url = new \App\Routing\LocalizedUrlGenerator(
+            $url = new LocalizedUrlGenerator(
                 $routes,
                 $app->rebinding('request', function ($app, $request) {
                     $app['url']->setRequest($request);
@@ -41,8 +42,7 @@ class AppServiceProvider extends ServiceProvider
             return $url;
         });
 
-        $this->app->scoped(\App\Services\CurrencyService::class);
-
+        $this->app->scoped(CurrencyService::class);
 
     }
 
@@ -56,7 +56,6 @@ class AppServiceProvider extends ServiceProvider
             URL::forceScheme('https');
         }
 
-        Order::observe(OrderObserver::class);
-        \App\Services\SystemMonitorService::registerHooks($this->app);
+        SystemMonitorService::registerHooks($this->app);
     }
 }

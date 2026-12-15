@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\UserAlertPreference;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class AccountService
 {
@@ -36,6 +37,49 @@ class AccountService
         DB::transaction(function () use ($user, $data): void {
             $this->saveProfile($user, $data);
         });
+    }
+
+    public function deleteAccount(User $user): void
+    {
+        DB::transaction(function () use ($user): void {
+            $customer = $user->customer()->lockForUpdate()->first();
+            $user->delete();
+
+            if (! $customer || $customer->users()->exists()) {
+                return;
+            }
+
+            if (! $this->hasLegacyRecords($customer)) {
+                $customer->delete();
+
+                return;
+            }
+
+            $customer->update([
+                'first_name' => 'Deleted',
+                'last_name' => 'User',
+                'email' => 'deleted-'.$customer->id.'@anonymized.local',
+                'phone' => '',
+                'camex_personal_number' => null,
+                'country' => null,
+                'city' => null,
+                'address' => null,
+                'notes' => null,
+                'status' => 'inactive',
+            ]);
+        });
+    }
+
+    private function hasLegacyRecords(Customer $customer): bool
+    {
+        // Historical rows, including soft-deleted ones, can still restrict customer deletion.
+        foreach (['orders', 'payments', 'shipments', 'incoming_packages'] as $table) {
+            if (Schema::hasTable($table) && DB::table($table)->where('customer_id', $customer->id)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array{name: string, phone?: ?string}|array{first_name: string, last_name?: ?string, phone?: ?string} $data */

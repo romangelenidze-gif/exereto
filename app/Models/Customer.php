@@ -11,7 +11,7 @@ use Illuminate\Support\Str;
 
 class Customer extends Model
 {
-    use HasFactory, Auditable, Notifiable;
+    use Auditable, HasFactory, Notifiable;
 
     protected $fillable = [
         'customer_number',
@@ -31,7 +31,7 @@ class Customer extends Model
     {
         static::creating(function (Customer $customer) {
             if (empty($customer->customer_number)) {
-                $customer->customer_number = 'CUS-' . strtoupper(Str::random(6));
+                $customer->customer_number = 'CUS-'.strtoupper(Str::random(6));
             }
 
             if ($customer->phone === null) {
@@ -43,20 +43,5 @@ class Customer extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
-    }
-
-    public function orders(): HasMany
-    {
-        return $this->hasMany(Order::class);
-    }
-
-    public function incomingPackages(): HasMany
-    {
-        return $this->hasMany(IncomingPackage::class);
-    }
-
-    public function shipments(): HasMany
-    {
-        return $this->hasMany(Shipment::class);
     }
 }
