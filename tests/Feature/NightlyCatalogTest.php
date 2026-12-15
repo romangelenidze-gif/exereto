@@ -9,6 +9,7 @@ use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -127,6 +128,11 @@ class NightlyCatalogTest extends TestCase
         $exit = $sync->run($input, $output);
         event(new CommandFinished('feeds:sync-all', $input, $output, $exit));
         $this->assertSame($expected, $exit);
+        $stages = json_decode(DB::table('system_task_runs')->where('command', 'feeds:sync-all')->value('meta'), true)['stages'];
+        $this->assertSame('feeds:import', $stages[0]['stage']);
+        $this->assertSame('demo', $stages[0]['feed']);
+        $this->assertGreaterThan(0, $stages[0]['php_peak_mib']);
+        $this->assertContains($failure ?? 'feeds:audit', array_column($stages, 'stage'));
         if ($failure !== null) {
             $this->assertDatabaseHas('system_task_runs', ['command' => 'feeds:sync-all', 'status' => 'failed']);
             Http::assertSent(fn ($request) => str_contains($request['text'], $failure));

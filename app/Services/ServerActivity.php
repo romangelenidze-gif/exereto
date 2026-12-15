@@ -17,19 +17,32 @@ class ServerActivity
             }
         }
 
-        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
-            try {
+        try {
+            if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
                 $rows = DB::select("SHOW GLOBAL STATUS WHERE Variable_name IN
                     ('Uptime', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_read_requests')");
                 foreach ($rows as $row) {
                     $values[strtolower($row->Variable_name)] = (int) $row->Value;
                 }
-            } catch (\Throwable) {
-                // Some database accounts cannot read server status.
             }
+        } catch (\Throwable) {
+            // Monitoring must not prevent a job from running or hide its original exception.
         }
 
         return $values;
+    }
+
+    /** @return array<string,int> */
+    public static function differences(array $before, array $after): array
+    {
+        $delta = [];
+        foreach (array_intersect_key($after, $before) as $key => $value) {
+            if ($value >= $before[$key]) {
+                $delta[$key] = $value - $before[$key];
+            }
+        }
+
+        return $delta;
     }
 
     /** Sum counter differences, excluding resets and gaps in monitoring. */
@@ -50,12 +63,7 @@ class ServerActivity
                 $peakRam = max($peakRam, (float) $snapshot->ram_used_pct);
             }
             if ($lastTime !== null && $time > $lastTime && $time - $lastTime <= 600) {
-                $delta = [];
-                foreach (array_intersect_key($current, $last) as $key => $value) {
-                    if ($value >= $last[$key]) {
-                        $delta[$key] = $value - $last[$key];
-                    }
-                }
+                $delta = self::differences($last, $current);
                 if (isset($delta['pswpin'], $delta['pswpout'])) {
                     $swapIn += $delta['pswpin'];
                     $swapOut += $delta['pswpout'];
@@ -76,7 +84,7 @@ class ServerActivity
         }
 
         return [
-            'hit_pct' => $requests > 0 ? round(100 * (1 - $reads / $requests), 2) : null,
+            'hit_pct' => $requests > 0 && $reads <= $requests ? round(100 * (1 - $reads / $requests), 2) : null,
             'peak_read_rate' => $peakReads !== null ? round($peakReads, 1) : null,
             'peak_time' => $peakTime, 'peak_ram' => $peakRam,
             'swap_in' => $swapIn, 'swap_out' => $swapOut,

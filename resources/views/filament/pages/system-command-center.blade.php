@@ -145,7 +145,7 @@
             <div class="ex-cc-card">
                 <div class="ex-cc-title">
                     <span>Динамика времени ответа главной (последние срезы)</span>
-                    <span class="ex-cc-sub">max: {{ $http24['max_ms'] ?? '—' }} мс</span>
+                    <span class="ex-cc-sub">max за 24 ч: {{ $http24['max_ms'] ?? '—' }} мс</span>
                 </div>
                 @if($snaps !== [])
                     <div class="ex-cc-bars">
@@ -202,11 +202,11 @@
                         <span>Redis DB 1: <b>{{ $infra['redis_mb'] ?? '—' }} МБ</b> ({{ number_format((int) ($infra['redis_keys'] ?? 0), 0, '.', ' ') }} ключей)</span>
                         <span>Старшая задача в очереди: <b>{{ $queues['oldest_age_min'] ?? 0 }} мин</b></span>
                     </div>
-                    @if(isset($activity['swap_in']) || isset($activity['hit_pct']))
+                    @if(isset($activity['swap_in']) || isset($activity['peak_read_rate']))
                         <div class="ex-cc-sub" style="line-height:1.6">
                             <b>По срезам за 24 часа</b> · пик RAM {{ $activity['peak_ram'] ?? '—' }}%<br>
-                            @isset($activity['hit_pct'])
-                                InnoDB · попадания в кеш <b>{{ $activity['hit_pct'] }}%</b> · пик чтений
+                            @isset($activity['peak_read_rate'])
+                                InnoDB · оценка попаданий в кеш <b>{{ isset($activity['hit_pct']) ? $activity['hit_pct'].'%' : 'н/д' }}</b> · пик чтений
                                 {{ $activity['peak_read_rate'] }}/с к {{ $activity['peak_time'] }} UTC<br>
                             @endisset
                             @isset($activity['swap_in'])
@@ -291,6 +291,35 @@
             </div>
         </div>
 
+        @if(!empty($latestTasks['feeds:sync-all']['stages']))
+            <details class="ex-cc-card">
+                <summary style="cursor:pointer;font-weight:600;">Этапы импорта · {{ $latestTasks['feeds:sync-all']['started_at'] }} UTC</summary>
+                <p class="ex-cc-sub">Пик PHP относится к процессу импорта. Чтения InnoDB и обмен со SWAP учитывают весь сервер за время этапа.</p>
+                <div style="overflow-x:auto;">
+                    <table class="ex-cc-tbl">
+                        <thead><tr>
+                            <th>Старт UTC</th><th>Этап</th><th>Фид</th><th>Время, с</th><th>Пик PHP, МиБ</th>
+                            <th>Чтения InnoDB</th><th>SWAP вход, стр.</th><th>SWAP выход, стр.</th>
+                        </tr></thead>
+                        <tbody>
+                            @foreach($latestTasks['feeds:sync-all']['stages'] as $stage)
+                                <tr>
+                                    <td>{{ substr($stage['started_at'], 11) }}</td>
+                                    <td class="ex-cc-mono">{{ $stage['stage'] }}</td>
+                                    <td>{{ $stage['feed'] ?? '—' }}</td>
+                                    <td>{{ round($stage['duration_ms'] / 1000, 2) }}</td>
+                                    <td>{{ $stage['php_peak_mib'] }}</td>
+                                    @foreach(['reads', 'swap_in', 'swap_out'] as $metric)
+                                        <td>{{ isset($stage[$metric]) ? number_format($stage[$metric], 0, '.', ' ') : '—' }}</td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        @endif
+
         {{-- 4. Каталог и фиды --}}
         <div class="ex-cc-card">
             <div class="ex-cc-title">
@@ -344,7 +373,9 @@
                     <tbody>
                         @forelse($slowReq as $sr)
                             <tr>
-                                <td class="ex-cc-mono">{{ $sr['signature'] }}</td>
+                                <td class="ex-cc-mono">{{ $sr['signature'] }}
+                                    <div class="ex-cc-sub">Последний раз {{ $sr['last_at'] }} UTC</div>
+                                </td>
                                 <td>{{ $sr['hits'] }}</td>
                                 <td>{{ $sr['avg_ms'] }} / <b>{{ $sr['max_ms'] }} мс</b></td>
                             </tr>
@@ -364,7 +395,9 @@
                     <tbody>
                         @forelse($slowSql as $sq)
                             <tr>
-                                <td class="ex-cc-mono">{{ \Illuminate\Support\Str::limit($sq['signature'], 110) }}</td>
+                                <td class="ex-cc-mono">{{ \Illuminate\Support\Str::limit($sq['signature'], 110) }}
+                                    <div class="ex-cc-sub">Последний раз {{ $sq['last_at'] }} UTC</div>
+                                </td>
                                 <td>{{ $sq['hits'] }}</td>
                                 <td><b>{{ $sq['max_ms'] }} мс</b></td>
                             </tr>

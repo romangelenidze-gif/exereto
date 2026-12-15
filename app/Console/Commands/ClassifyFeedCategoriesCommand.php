@@ -10,6 +10,7 @@ class ClassifyFeedCategoriesCommand extends Command
 {
     protected $signature = 'feeds:classify-categories
         {--feed= : Ограничить классификацию одним фидом}
+        {--skip-report : Пропустить итоговую статистику при пакетном импорте}
         {--export-unmapped : Сохранить нераспознанные category_path в storage/app/unmapped_categories.json}
         {--import-mappings= : Загрузить проверенный JSON-маппинг [{"feed":"...","path":"...","slug":"..."}]}';
 
@@ -19,7 +20,7 @@ class ClassifyFeedCategoriesCommand extends Command
     {
         $this->info('1/4. Обновление дерева категорий (L1 -> L2 -> L3)...');
         $slugToId = $taxonomy->seed();
-        $this->line('Активных категорий в дереве: ' . count($slugToId));
+        $this->line('Активных категорий в дереве: '.count($slugToId));
 
         if ($importPath = $this->option('import-mappings')) {
             $this->importVerifiedMappings((string) $importPath, $slugToId);
@@ -36,8 +37,8 @@ class ClassifyFeedCategoriesCommand extends Command
             $existingQuery->where('feed', $feedFilter);
         }
         foreach ($existingQuery->get() as $row) {
-            $existingByKey[$row->feed . '|' . $row->raw_category_path] = $row;
-            $existingByHash[$row->feed . '|' . $row->path_hash] = $row;
+            $existingByKey[$row->feed.'|'.$row->raw_category_path] = $row;
+            $existingByHash[$row->feed.'|'.$row->path_hash] = $row;
         }
 
         $pathsQuery = DB::table('feed_products')
@@ -63,13 +64,14 @@ class ClassifyFeedCategoriesCommand extends Command
         foreach ($pathRows as $p) {
             $feed = (string) $p->feed;
             $rawPath = (string) $p->category_path;
-            $lookupKey = $feed . '|' . $rawPath;
-            $hash = md5($feed . '|' . mb_strtolower(trim($rawPath)));
-            $existing = $existingByKey[$lookupKey] ?? ($existingByHash[$feed . '|' . $hash] ?? null);
+            $lookupKey = $feed.'|'.$rawPath;
+            $hash = md5($feed.'|'.mb_strtolower(trim($rawPath)));
+            $existing = $existingByKey[$lookupKey] ?? ($existingByHash[$feed.'|'.$hash] ?? null);
 
             if ($existing && (int) $existing->is_verified === 1 && $existing->category_id) {
                 $resolvedMap[$feed][$rawPath] = (int) $existing->category_id;
                 $verifiedKept++;
+
                 continue;
             }
 
@@ -82,6 +84,7 @@ class ClassifyFeedCategoriesCommand extends Command
                     'path' => $rawPath,
                     'count' => (int) $p->cnt,
                 ];
+
                 continue;
             }
 
@@ -117,7 +120,7 @@ class ClassifyFeedCategoriesCommand extends Command
             DB::table('feed_category_mappings')->insertOrIgnore($toInsert);
         }
 
-        $this->line("Уникальных путей: {$pathRows->count()} | Подтверждённых: {$verifiedKept} | Обновлено: {$updated} | Нераспознанных: " . count($unmapped));
+        $this->line("Уникальных путей: {$pathRows->count()} | Подтверждённых: {$verifiedKept} | Обновлено: {$updated} | Нераспознанных: ".count($unmapped));
 
         if ($this->option('export-unmapped') && $unmapped !== []) {
             $outPath = storage_path('app/unmapped_categories.json');
@@ -150,7 +153,7 @@ class ClassifyFeedCategoriesCommand extends Command
                 $cases[] = "WHEN {$id} THEN {$catId}";
                 $ids[] = $id;
             }
-            $sql = 'UPDATE feed_products SET category_id = CASE id ' . implode(' ', $cases) . ' END WHERE id IN (' . implode(',', $ids) . ')';
+            $sql = 'UPDATE feed_products SET category_id = CASE id '.implode(' ', $cases).' END WHERE id IN ('.implode(',', $ids).')';
             DB::statement($sql);
             $changedTotal += count($pendingUpdates);
             $pendingUpdates = [];
@@ -195,8 +198,10 @@ class ClassifyFeedCategoriesCommand extends Command
         $flushUpdates();
         $this->line("Обновлено товаров в feed_products: {$changedTotal}");
 
-        $this->info('4/4. Отчёт покрытия по фидам и L1-департаментам:');
-        $this->printReport($feedFilter, $unmapped);
+        if (! $this->option('skip-report')) {
+            $this->info('4/4. Отчёт покрытия по фидам и L1-департаментам:');
+            $this->printReport($feedFilter, $unmapped);
+        }
 
         return self::SUCCESS;
     }
@@ -207,14 +212,14 @@ class ClassifyFeedCategoriesCommand extends Command
     private function importVerifiedMappings(string $path, array $slugToId): void
     {
         $resolved = is_file($path) ? $path : base_path($path);
-        if (!is_file($resolved)) {
+        if (! is_file($resolved)) {
             $this->warn("Файл маппингов не найден: {$path}");
 
             return;
         }
 
         $data = json_decode((string) file_get_contents($resolved), true);
-        if (!is_array($data)) {
+        if (! is_array($data)) {
             $this->warn('Невалидный JSON в файле маппингов.');
 
             return;
@@ -224,17 +229,17 @@ class ClassifyFeedCategoriesCommand extends Command
         $count = 0;
 
         foreach ($data as $item) {
-            if (!is_array($item)) {
+            if (! is_array($item)) {
                 continue;
             }
             $feed = strtolower(trim((string) ($item['feed'] ?? '')));
             $rawPath = trim((string) ($item['path'] ?? $item['raw_category_path'] ?? ''));
             $slug = trim((string) ($item['slug'] ?? ''));
-            if ($feed === '' || $rawPath === '' || !isset($slugToId[$slug])) {
+            if ($feed === '' || $rawPath === '' || ! isset($slugToId[$slug])) {
                 continue;
             }
 
-            $hash = md5($feed . '|' . mb_strtolower($rawPath));
+            $hash = md5($feed.'|'.mb_strtolower($rawPath));
             $existing = DB::table('feed_category_mappings')
                 ->where('feed', $feed)
                 ->where('raw_category_path', $rawPath)
@@ -280,7 +285,7 @@ class ClassifyFeedCategoriesCommand extends Command
         $feedTable = [];
         foreach (DB::select($sql, $params) as $r) {
             $pct = $r->total > 0 ? round($r->mapped / $r->total * 100, 1) : 0;
-            $feedTable[] = [$r->feed, $r->total, $r->mapped, $r->total - $r->mapped, $pct . '%'];
+            $feedTable[] = [$r->feed, $r->total, $r->mapped, $r->total - $r->mapped, $pct.'%'];
         }
         $this->table(['Feed', 'Active', 'Mapped', 'Unmapped', 'Coverage'], $feedTable);
 

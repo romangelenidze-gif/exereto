@@ -31,7 +31,7 @@ class SystemMonitorService
 
     public const SLOW_HTTP_MS = 1500;
 
-    /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string}> */
+    /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string, stages?: list<array>}> */
     private static array $activeCommands = [];
 
     private static ?bool $tablesReady = null;
@@ -94,6 +94,10 @@ class SystemMonitorService
                         'total_rules' => (int) ($row->cnt ?? 0),
                         'matched_rules' => (int) ($row->matched ?? 0),
                     ];
+                }
+
+                if (isset($run['stages'])) {
+                    $meta['stages'] = $run['stages'];
                 }
 
                 DB::table('system_task_runs')
@@ -660,6 +664,32 @@ class SystemMonitorService
         }
     }
 
+    /** Server counters cover all processes during a stage. Only the PHP peak belongs to the importer. */
+    public static function measureFeedStage(string $stage, callable $work, ?string $feed = null): mixed
+    {
+        if (! isset(self::$activeCommands['feeds:sync-all'])) {
+            return $work();
+        }
+
+        $before = ServerActivity::counters();
+        $startedAt = now('UTC')->toDateTimeString();
+        $start = hrtime(true);
+        memory_reset_peak_usage();
+        try {
+            return $work();
+        } finally {
+            $duration = (int) round((hrtime(true) - $start) / 1e6);
+            $peak = memory_get_peak_usage(true);
+            $delta = ServerActivity::differences($before, ServerActivity::counters());
+            self::$activeCommands['feeds:sync-all']['stages'][] = [
+                'stage' => $stage, 'feed' => $feed, 'started_at' => $startedAt,
+                'duration_ms' => $duration, 'php_peak_mib' => round($peak / 1048576, 1),
+                'reads' => isset($delta['uptime']) ? ($delta['innodb_buffer_pool_reads'] ?? null) : null,
+                'swap_in' => $delta['pswpin'] ?? null, 'swap_out' => $delta['pswpout'] ?? null,
+            ];
+        }
+    }
+
     /** Reuse the aggregate already calculated by feeds:audit inside feeds:sync-all. */
     public static function recordFeedAudit(iterable $rows): void
     {
@@ -1045,6 +1075,9 @@ class SystemMonitorService
                     'error_summary' => $r->error_summary,
                 ];
                 if (! isset($latestTasks[$item['command']])) {
+                    if ($item['command'] === 'feeds:sync-all') {
+                        $item['stages'] = json_decode((string) $r->meta, true)['stages'] ?? [];
+                    }
                     $latestTasks[$item['command']] = $item;
                 }
                 if (count($recentTasks) < 12) {

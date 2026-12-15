@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -16,7 +16,7 @@ class SyncAllFeedsCommand extends Command
 
     protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> Meilisearch -> каскад -> автокомплит -> прогрев кэша';
 
-    public function handle(FeedCategoryTiles $categoryTiles): int
+    public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
     {
         $started = microtime(true);
         $feeds = (array) config('feeds.feeds', []);
@@ -32,14 +32,14 @@ class SyncAllFeedsCommand extends Command
 
                 $this->info("=== Импорт: {$key} ===");
                 try {
-                    $code = $this->call('feeds:import', ['feed' => $key, '--no-warm' => true]);
+                    $code = $this->runMeasured('feeds:import', ['feed' => $key, '--no-warm' => true], $key);
                     if ($code !== self::SUCCESS) {
                         $failed[] = "feeds:import ({$key})";
 
                         continue;
                     }
 
-                    if ($this->call('feeds:group-variants', ['--feed' => $key]) !== self::SUCCESS) {
+                    if ($this->runMeasured('feeds:group-variants', ['--feed' => $key], $key) !== self::SUCCESS) {
                         $failed[] = "feeds:group-variants ({$key})";
 
                         continue;
@@ -47,15 +47,7 @@ class SyncAllFeedsCommand extends Command
 
                     if (config('scout.driver') === 'meilisearch') {
                         $this->info("Синхронизация Meilisearch для «{$key}»...");
-                        FeedProduct::query()
-                            ->where('feed', $key)
-                            ->where('is_active', false)
-                            ->chunkById(5000, fn ($models) => $models->unsearchable());
-
-                        FeedProduct::query()
-                            ->where('feed', $key)
-                            ->where('is_active', true)
-                            ->chunkById(5000, fn ($models) => $models->searchable());
+                        SystemMonitorService::measureFeedStage('meilisearch', static fn () => $search->sync($key), $key);
                     }
                     $syncedFeeds[] = $key;
                 } catch (\Throwable $e) {
@@ -85,7 +77,7 @@ class SyncAllFeedsCommand extends Command
 
         $this->info('=== Прогрев кэша категорий (EN / RU / KA) ===');
         try {
-            $categoryTiles->warmAll();
+            SystemMonitorService::measureFeedStage('tiles:warm', static fn () => $categoryTiles->warmAll());
         } catch (\Throwable $e) {
             Log::error('SyncAllFeeds: ошибка прогрева категорий', ['error' => $e->getMessage()]);
             $failed[] = 'прогрев категорий';
@@ -114,10 +106,15 @@ class SyncAllFeedsCommand extends Command
         return self::FAILURE;
     }
 
+    private function runMeasured(string $command, array $arguments, ?string $feed = null): int
+    {
+        return SystemMonitorService::measureFeedStage($command, fn (): int => $this->call($command, $arguments), $feed);
+    }
+
     private function runStage(string $command, array &$failed, array $arguments = []): bool
     {
         try {
-            if ($this->call($command, $arguments) === self::SUCCESS) {
+            if ($this->runMeasured($command, $arguments) === self::SUCCESS) {
                 return true;
             }
         } catch (\Throwable $e) {

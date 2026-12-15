@@ -6,6 +6,7 @@ use App\Console\Commands\SyncNbgRates;
 use App\Filament\Pages\SystemCommandCenter;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\Feeds\FeedSearchSync;
 use App\Services\ServerActivity;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
@@ -16,6 +17,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Sleep;
+use Laravel\Scout\EngineManager;
+use Laravel\Scout\Engines\Engine;
 use Livewire\Livewire;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -75,6 +78,70 @@ class ProductionMaintenanceTest extends TestCase
         ]);
     }
 
+    public function test_search_sync_limits_document_batches_and_only_reads_ids_for_inactive_products(): void
+    {
+        config(['scout.queue' => false, 'scout.chunk.searchable' => 2]);
+        foreach (range(1, 3) as $id) {
+            $this->product($id, ['id' => $id, 'in_stock' => $id !== 3]);
+        }
+        $this->product(4, ['id' => 4, 'cascade_hidden' => true]);
+        $this->product(5, ['id' => 5, 'is_active' => false]);
+        $this->product(6, ['id' => 6, 'feed' => 'other']);
+        $this->product(7, ['id' => 7, 'feed' => 'other', 'is_active' => false]);
+
+        $engine = $this->mock(Engine::class);
+        $this->mock(EngineManager::class)->shouldReceive('engine')->andReturn($engine);
+        $updates = $deletions = [];
+        $engine->shouldReceive('delete')->andReturnUsing(function ($models) use (&$deletions): void {
+            foreach ($models as $model) {
+                if ($model->id === 5) {
+                    $this->assertSame(['id'], array_keys($model->getAttributes()));
+                }
+                $deletions[] = $model->id;
+            }
+        });
+        $engine->shouldReceive('update')->andReturnUsing(function ($models) use (&$updates): void {
+            $this->assertSame('Product', $models->first()->name);
+            $updates[] = $models->modelKeys();
+        });
+
+        app(FeedSearchSync::class)->sync('demo');
+        $this->assertSame([[1, 2], [3]], $updates);
+        $this->assertEqualsCanonicalizing([4, 5], $deletions);
+    }
+
+    public function test_search_sync_crosses_an_id_window_without_gaps_or_duplicates(): void
+    {
+        config(['scout.queue' => false, 'scout.chunk.searchable' => 500]);
+        $ids = range(2, 10004, 2);
+        foreach (array_chunk($ids, 100) as $chunk) {
+            DB::table('feed_products')->insert(array_map(static fn (int $id): array => [
+                'id' => $id, 'feed' => 'demo', 'sku' => (string) $id, 'name' => 'Product',
+                'price' => 10, 'search_text' => 'product', 'deep_link' => 'https://example.org',
+            ], $chunk));
+        }
+
+        $engine = $this->mock(Engine::class);
+        $this->mock(EngineManager::class)->shouldReceive('engine')->andReturn($engine);
+        $sent = [];
+        $engine->shouldReceive('update')->times(11)->andReturnUsing(function ($models) use (&$sent): void {
+            $this->assertLessThanOrEqual(500, $models->count());
+            array_push($sent, ...$models->modelKeys());
+        });
+
+        app(FeedSearchSync::class)->sync('demo');
+        $this->assertSame($ids, $sent);
+    }
+
+    public function test_batch_classification_skips_the_global_category_report(): void
+    {
+        $this->product(1, ['category_path' => 'Women, Dresses']);
+        DB::enableQueryLog();
+        $this->artisan('feeds:classify-categories', ['--feed' => 'demo', '--skip-report' => true])->assertSuccessful();
+        $this->assertStringNotContainsString('GROUP BY l1_slug', json_encode(DB::getQueryLog()));
+        $this->assertNotNull(DB::table('feed_products')->where('feed', 'demo')->value('category_id'));
+    }
+
     public function test_warm_command_queues_more_than_eighty_visible_images_without_downloading(): void
     {
         for ($i = 1; $i <= 81; $i++) {
@@ -111,11 +178,15 @@ class ProductionMaintenanceTest extends TestCase
         $input = new ArrayInput([]);
         $output = new BufferedOutput;
         event(new CommandStarting('feeds:sync-all', $input, $output));
-        $this->artisan('feeds:audit')->assertSuccessful();
+        SystemMonitorService::measureFeedStage('feeds:audit', function (): void {
+            $this->artisan('feeds:audit')->assertSuccessful();
+        });
         event(new CommandFinished('feeds:sync-all', $input, $output, 0));
         $monitor = app(SystemMonitorService::class);
         DB::enableQueryLog();
         $stats = $monitor->computeFeedStats();
+        $meta = DB::table('system_task_runs')->latest('id')->value('meta');
+        $this->assertSame('feeds:audit', json_decode($meta, true)['stages'][0]['stage']);
         $this->assertStringNotContainsString('feed_products', json_encode(DB::getQueryLog()));
         $this->assertSame(2, $stats['total_active']);
         $this->assertSame(1, $stats['feeds'][0]['no_img']);
@@ -133,6 +204,13 @@ class ProductionMaintenanceTest extends TestCase
         app(CurrencyService::class)->storeNbgRate(2.8029, now()->toDateString());
         DB::table('system_health_snapshots')->insert(['captured_at' => now(), 'http_status' => 200, 'http_ms' => 200]);
         DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'started_at' => now()->subHours(3), 'status' => 'ok',
+            'meta' => json_encode(['stages' => [[
+                'stage' => 'feeds:import', 'feed' => 'demo', 'started_at' => now()->toDateTimeString(),
+                'duration_ms' => 1000, 'php_peak_mib' => 12,
+            ]]]),
+        ]);
+        DB::table('system_task_runs')->insert([
             'command' => 'currency:sync-nbg', 'started_at' => now()->subHours(6),
             'status' => 'failed', 'exit_code' => 1, 'error_summary' => 'HTTP 503',
         ]);
@@ -141,6 +219,7 @@ class ProductionMaintenanceTest extends TestCase
         ]));
         DB::enableQueryLog();
         Livewire::test(SystemCommandCenter::class)
+            ->assertSee('Этапы импорта')->assertSee('feeds:import')
             ->assertSee('Требует внимания')->assertSee('HTTP 503')->assertSee('2.8029');
         $this->assertStringNotContainsString('feed_products', json_encode(DB::getQueryLog()));
     }
@@ -164,6 +243,12 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertSame('05:05', $stats['peak_time']);
         $this->assertSame(30, $stats['swap_in']);
         $this->assertSame(0, $stats['swap_out']);
+        $overrun = ServerActivity::summarize([
+            $sample('05:00:00', 100, 1000), $sample('05:05:00', 1300, 2000),
+        ]);
+        $this->assertNull($overrun['hit_pct']);
+        $this->assertSame(4.0, $overrun['peak_read_rate']);
+        $this->assertSame(1200, $overrun['swap_in']);
     }
 
     public function test_stale_rate_alert_is_deduplicated(): void

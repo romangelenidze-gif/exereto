@@ -2,10 +2,10 @@
 
 namespace App\Console\Commands;
 
-use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\FeedSearchSync;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +23,7 @@ class ImportFeedCommand extends Command
 
     protected $description = 'Импорт партнёрского продуктового фида в таблицу feed_products';
 
-    public function handle(AwinFeedImporter $importer, FeedEntityLocalizer $localizer, FeedCategoryTiles $categoryTiles): int
+    public function handle(AwinFeedImporter $importer, FeedEntityLocalizer $localizer, FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
     {
         $feed = (string) $this->argument('feed');
         $limit = max(0, (int) $this->option('limit'));
@@ -51,8 +51,8 @@ class ImportFeedCommand extends Command
                 ->where(function ($q) use ($excludedTops) {
                     $q->whereIn('category_top', $excludedTops);
                     foreach ($excludedTops as $top) {
-                        $q->orWhere('category_path', 'like', $top . ',%')
-                          ->orWhere('category_path', $top);
+                        $q->orWhere('category_path', 'like', $top.',%')
+                            ->orWhere('category_path', $top);
                     }
                 })
                 ->update(['is_active' => false]);
@@ -76,7 +76,11 @@ class ImportFeedCommand extends Command
             $this->info("Поставлено в очередь на перевод новых сущностей: {$dispatched}.");
         }
 
-        $this->call('feeds:classify-categories', ['--feed' => $feed]);
+        if ($this->call('feeds:classify-categories', [
+            '--feed' => $feed, '--skip-report' => (bool) $this->option('no-warm'),
+        ]) !== self::SUCCESS) {
+            return self::FAILURE;
+        }
 
         if ($this->option('no-warm')) {
             $this->info('Индексация и прогрев кэша пропущены (--no-warm).');
@@ -86,19 +90,7 @@ class ImportFeedCommand extends Command
 
         if (config('scout.driver') === 'meilisearch') {
             $this->info("Синхронизация Meilisearch для «{$feed}»...");
-            FeedProduct::query()
-                ->where('feed', $feed)
-                ->where('is_active', false)
-                ->chunkById(5000, function ($models) {
-                    $models->unsearchable();
-                });
-
-            FeedProduct::query()
-                ->where('feed', $feed)
-                ->where('is_active', true)
-                ->chunkById(5000, function ($models) {
-                    $models->searchable();
-                });
+            $search->sync($feed);
         }
 
         if (Schema::hasTable('autocomplete_entries')) {
