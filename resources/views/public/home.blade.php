@@ -265,7 +265,7 @@
                         <button type="button"
                                 @click="if (dragged) { return; } $dispatch('open-brands')"
                                 class="home-brand-card home-brand-card--all group cursor-pointer">
-                            <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; letter-spacing: 0.14em; line-height: 1; color: #6e6e73; text-transform: uppercase;">
+                            <span class="home-brand-card__alphabet">
                                 <span>A</span>
                                 <span style="display: inline-block; width: 16px; height: 1px; background: currentColor; opacity: 0.55;"></span>
                                 <span>Z</span>
