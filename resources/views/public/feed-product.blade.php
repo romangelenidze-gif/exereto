@@ -15,6 +15,7 @@
 <x-layouts.public
     :title="$pdpTitle"
     :description="$pdpDescription"
+    :canonical="$canonicalUrl"
     ogType="product"
     :ogImage="$product->image_url"
     :jsonLd="$productJsonLd ?? null"
@@ -43,7 +44,7 @@
     @endif
 
     @if(!empty($breadcrumbJsonLd))
-        <script type="application/ld+json">{!! json_encode($breadcrumbJsonLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) !!}</script>
+        <script type="application/ld+json">{!! json_encode($breadcrumbJsonLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) !!}</script>
     @endif
 
     <div class="apple-pdp-grid">

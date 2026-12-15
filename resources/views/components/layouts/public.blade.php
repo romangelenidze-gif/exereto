@@ -1,7 +1,7 @@
 @php
     $appUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/');
     $locale = app()->getLocale();
-    $rawPath = trim(request()->path(), '/');
+    $rawPath = trim(isset($canonical) ? (string) parse_url($canonical, PHP_URL_PATH) : request()->path(), '/');
 
     // Снимаем языковой префикс, чтобы построить корректные hreflang-ссылки
     $basePath = preg_replace('#^(ru|ka)(/|$)#', '', $rawPath) ?? $rawPath;

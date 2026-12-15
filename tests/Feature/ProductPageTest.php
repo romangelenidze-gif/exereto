@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Category;
+use App\Models\FeedProduct;
+use App\Services\CurrencyService;
+use App\Services\Feeds\ProductVariants;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class ProductPageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        config([
+            'cache.default' => 'serialized_test',
+            'cache.stores.serialized_test' => ['driver' => 'array', 'serialize' => true],
+            'cache.serializable_classes' => false,
+        ]);
+        app(CurrencyService::class)->putRateCache(3.0, now()->toDateString());
+    }
+
+    protected function tearDown(): void
+    {
+        Category::flushTreeCache();
+        parent::tearDown();
+    }
+
+    private function product(string $sku, array $fields = []): FeedProduct
+    {
+        return FeedProduct::query()->create($fields + [
+            'feed' => 'notos', 'sku' => $sku, 'name' => 'Sample '.$sku, 'brand' => 'Example',
+            'price' => 80, 'currency' => 'EUR', 'is_active' => true, 'in_stock' => true,
+            'image_url' => 'https://store.example/item.jpg', 'search_text' => 'sample',
+            'deep_link' => 'https://tracking.example/go?id='.$sku.'&ref=abc%2B1',
+        ]);
+    }
+
+    public function test_variant_matrix_keeps_current_sku_color_and_configuration_across_locales(): void
+    {
+        $group = ['model_code' => 'phones'];
+        $this->product('CURRENT', $group + ['colour' => 'Dark Grey', 'variant_label' => '256 GB']);
+        $this->product('SMALL', $group + ['colour' => 'dark  gray', 'variant_label' => '128 GB', 'price' => 60]);
+        $this->product('BLUE', $group + ['colour' => 'Blue', 'variant_label' => '256 GB', 'price' => 100]);
+        $this->product('CHEAP', $group + ['colour' => 'Blue', 'variant_label' => '128 GB', 'price' => 40]);
+        $this->product('OLD', $group + ['colour' => 'Black', 'variant_label' => '1 TB', 'is_active' => false]);
+        $this->product('OTHER', $group + ['feed' => 'modivo', 'colour' => 'White', 'variant_label' => '512 GB']);
+
+        foreach (['' => '€60.00', '/ru' => '€60.00', '/ka' => '180.00 ₾'] as $prefix => $price) {
+            $page = $this->get($prefix.'/product/notos/CURRENT')->assertOk();
+            $this->assertEqualsCanonicalizing(['CURRENT', 'BLUE'], $page->viewData('colorways')->pluck('sku')->all());
+            $options = $page->viewData('variantOptions');
+            $this->assertSame(['128 GB', '256 GB'], array_column($options, 'label'));
+            $this->assertSame([false, true], array_column($options, 'is_active'));
+            $this->assertTrue($options[0]['same_color']);
+            $this->assertSame($price, $options[0]['price_formatted']);
+            $this->assertStringEndsWith($prefix.'/product/notos/SMALL', $options[0]['url']);
+            $this->assertSame(__('Память и конфигурация'), $page->viewData('variantAxisLabel'));
+        }
+    }
+
+    public function test_a_numeric_model_code_does_not_share_variants_with_an_unrelated_product_id(): void
+    {
+        $solo = $this->product('SOLO', ['colour' => 'Black']);
+        $this->product('A', ['model_code' => (string) $solo->id, 'colour' => 'Red']);
+        $this->product('B', ['model_code' => (string) $solo->id, 'colour' => 'Blue']);
+        $this->get('/product/notos/SOLO')->assertOk();
+        $page = $this->get('/product/notos/A')->assertOk();
+        $this->assertEqualsCanonicalizing(['A', 'B'], $page->viewData('colorways')->pluck('sku')->all());
+    }
+
+    public function test_warm_variants_reuse_rows_but_reselect_the_current_sku_without_sql(): void
+    {
+        $fields = ['model_code' => 'shirts', 'colour' => 'Grey'];
+        $first = $this->product('FIRST', $fields + ['variant_label' => 'M']);
+        $second = $this->product('SECOND', $fields + ['variant_label' => 'S']);
+        $variants = app(ProductVariants::class);
+        $this->assertSame('FIRST', $variants->forProduct($first)['colorways']->sole()->sku);
+
+        DB::enableQueryLog();
+        $selected = $variants->forProduct($second);
+        $this->assertSame([], DB::getQueryLog());
+        $this->assertSame('SECOND', $selected['colorways']->sole()->sku);
+        $this->assertSame([true, false], array_column($selected['variantOptions'], 'is_active'));
+    }
+
+    public function test_localized_breadcrumbs_and_schema_follow_the_category_tree(): void
+    {
+        $parent = Category::create(['slug' => 'page-root', 'name_en' => 'Footwear', 'name_ru' => 'Обувь', 'name_ka' => '']);
+        $child = Category::create(['slug' => 'page-child', 'name_en' => 'Boots', 'name_ru' => 'Ботинки', 'name_ka' => '', 'parent_id' => $parent->id]);
+        Category::flushTreeCache();
+        $this->product('BOOTS', ['category_id' => $child->id, 'ean' => '1234567890123', 'in_stock' => false]);
+
+        foreach (['/ru' => ['Обувь', 'Ботинки'], '/ka' => ['Footwear', 'Boots']] as $prefix => $names) {
+            $page = $this->get($prefix.'/product/notos/BOOTS')->assertOk();
+            $crumbs = $page->viewData('breadcrumbs');
+            $this->assertSame($names, array_column(array_slice($crumbs, 1), 'label'));
+            $this->assertStringEndsWith($prefix.'/category/page-child', $crumbs[2]['url']);
+            $items = $page->viewData('breadcrumbJsonLd')['itemListElement'];
+            $this->assertSame([1, 2, 3, 4], array_column($items, 'position'));
+            $this->assertSame($page->viewData('canonicalUrl'), $items[3]['item']);
+            $schema = $page->viewData('productJsonLd');
+            $this->assertSame('1234567890123', $schema['gtin13']);
+            $this->assertSame('Offer', $schema['offers']['@type']);
+            $this->assertSame('https://schema.org/OutOfStock', $schema['offers']['availability']);
+            $this->assertSame($prefix === '/ru' ? '80.00' : '240.00', $schema['offers']['price']);
+        }
+    }
+
+    public function test_group_metadata_uses_the_leader_while_each_store_keeps_its_own_tracking_url(): void
+    {
+        $group = ['offer_group_key' => 'same-item'];
+        $leader = $this->product('LEADER', $group + ['sizes' => ['XL', 'S']]);
+        $other = $this->product('SECOND', $group + ['feed' => 'modivo', 'price' => 70, 'cascade_hidden' => true, 'sizes' => ['M', 'S']]);
+        $this->product('COPY', $group + ['feed' => 'modivo', 'price' => 120, 'cascade_hidden' => true]);
+        $this->product('SOLD', $group + ['feed' => 'answear', 'price' => 10, 'in_stock' => false, 'cascade_hidden' => true]);
+
+        $page = $this->get('/ru/product/modivo/SECOND')->assertOk();
+        $offers = $page->viewData('storeOffers');
+        $this->assertSame(['modivo', 'notos', 'answear'], array_column($offers, 'feed'));
+        $this->assertSame([true, false, false], array_column($offers, 'is_best_price'));
+        $this->assertSame($other->deep_link, $offers[0]['outbound_url']);
+        $this->assertSame($leader->deep_link, $offers[1]['outbound_url']);
+        $this->assertSame($other->deep_link, $page->viewData('outboundUrl'));
+        $this->assertSame(['S', 'M', 'XL'], $page->viewData('offerAllSizes'));
+        $schema = $page->viewData('productJsonLd');
+        $this->assertSame('AggregateOffer', $schema['offers']['@type']);
+        $this->assertSame(3, $schema['offers']['offerCount']);
+        $this->assertSame('70.00', $schema['offers']['lowPrice']);
+        $this->assertSame('80.00', $schema['offers']['highPrice']);
+        $this->assertSame($other->detailUrl(), $schema['offers']['offers'][0]['url']);
+        $this->assertSame($leader->detailUrl(), $schema['url']);
+        $this->assertStringContainsString('€70.00', $page->viewData('metaDescription'));
+        preg_match_all('~<script type="application/ld\+json">(.*?)</script>~s', $page->getContent(), $matches);
+        $schemas = array_map(fn (string $json) => json_decode($json, true, flags: JSON_THROW_ON_ERROR), $matches[1]);
+        $this->assertContains($schema, $schemas);
+        $this->assertContains($page->viewData('breadcrumbJsonLd'), $schemas);
+        $page->assertSee('<link rel="canonical" href="'.$leader->detailUrl().'">', false)
+            ->assertSee('<meta property="og:url" content="'.$leader->detailUrl().'">', false)
+            ->assertSee('hreflang="ka" href="'.url('/ka/product/notos/LEADER').'"', false);
+    }
+
+    public function test_group_without_stock_falls_back_to_all_offer_prices(): void
+    {
+        $group = ['offer_group_key' => 'sold-out', 'in_stock' => false];
+        $this->product('FIRST', $group);
+        $this->product('SECOND', $group + ['feed' => 'modivo', 'price' => 60, 'cascade_hidden' => true]);
+        $page = $this->get('/ka/product/notos/FIRST')->assertOk()->assertViewHas('isUnavailable', true);
+        $schema = $page->viewData('productJsonLd')['offers'];
+        $this->assertSame('GEL', $schema['priceCurrency']);
+        $this->assertSame('180.00', $schema['lowPrice']);
+        $this->assertSame('240.00', $schema['highPrice']);
+        $this->assertSame([false, false], array_column($page->viewData('storeOffers'), 'is_best_price'));
+    }
+
+    public function test_retired_products_keep_redirects_and_availability_statuses(): void
+    {
+        $this->product('PAST', ['is_active' => false, 'offer_group_key' => 'retired']);
+        $this->product('NEW', ['offer_group_key' => 'retired']);
+        $this->product('GONE', ['is_active' => false, 'last_seen_at' => now()->subDays(61)]);
+        $this->product('RECENT', ['is_active' => false, 'last_seen_at' => now()->subDays(2)]);
+        $this->get('/ru/product/notos/PAST')->assertStatus(301)->assertRedirect('/ru/product/notos/NEW');
+        $this->get('/product/notos/GONE')->assertGone();
+        $this->get('/product/notos/RECENT')->assertOk()->assertViewHas('isUnavailable', true);
+        $this->get('/product/notos/UNKNOWN')->assertNotFound();
+    }
+}
