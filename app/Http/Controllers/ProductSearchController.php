@@ -2,16 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Catalog\CatalogFilters;
+use App\Services\Catalog\CatalogListing;
 use App\Services\CategoryMatcher;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
-use App\Services\HomeShowcaseService;
 use App\Services\ProductAutocompleteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redis;
-use Illuminate\Support\Facades\Route;
 use Illuminate\View\View;
 
 class ProductSearchController extends Controller
@@ -21,223 +21,31 @@ class ProductSearchController extends Controller
         CategoryMatcher $categories,
         FeedCategoryTiles $tiles,
         CurrencyService $currency,
-        HomeShowcaseService $showcase
+        CatalogListing $listing,
     ): View|RedirectResponse|JsonResponse {
-        $query = trim((string) $request->input('q', ''));
+        $query = $request->input('q');
+        $query = is_string($query) ? mb_substr(trim($query), 0, 200) : '';
         $mode = $request->input('mode') === 'trending' ? 'trending' : null;
         $compareOnly = $request->boolean('compare');
-        $page = max(1, (int) $request->input('page', 1));
-        $perPage = (int) config('feeds.search_limit', 24);
+        $params = CatalogFilters::fromRequest($request, $currency);
+        $filters = $params->filters;
 
-        $filters = [
-            'min_price' => $request->filled('min_price') ? (float) $request->input('min_price') : null,
-            'max_price' => $request->filled('max_price') ? (float) $request->input('max_price') : null,
-            'brands' => array_values(array_filter((array) $request->input('brands', []))),
-            'stores' => array_values(array_filter((array) $request->input('stores', []))),
-            'genders' => array_values(array_filter((array) $request->input('genders', []))),
-            'size' => trim((string) $request->input('size', '')),
-            'color' => trim((string) $request->input('color', '')),
-            'tags' => array_values(array_unique(array_filter(array_map('trim', (array) $request->input('tags', []))))),
-            'discount' => $request->boolean('discount'),
-            'sort' => in_array($request->input('sort'), ['relevance', 'price_asc', 'price_desc', 'discount_desc'], true)
-                ? $request->input('sort')
-                : 'relevance',
-        ];
-
-        // Сохраняем введённые пользователем числа для формы и чипов,
-        // а в поиск/Meilisearch передаём эквивалент в EUR
-        $displayFilters = $filters;
-        if ($filters['min_price'] !== null) {
-            $filters['min_price'] = $currency->toEur($filters['min_price']);
-        }
-        if ($filters['max_price'] !== null) {
-            $filters['max_price'] = $currency->toEur($filters['max_price']);
-        }
-
-        $hasAnyExtraFilter = in_array(true, [
-            $filters['min_price'] !== null,
-            $filters['max_price'] !== null,
-            $filters['brands'] !== [],
-            $filters['stores'] !== [],
-            $filters['genders'] !== [],
-            $filters['size'] !== '',
-            $filters['color'] !== '',
-            $filters['tags'] !== [],
-            $filters['discount'],
-            $compareOnly,
-            $mode !== null,
-        ], true);
-
-        $products = [];
-        $total = 0;
-
-        if ($query !== '') {
-            $query = mb_substr($query, 0, 200);
-
-            if ($page === 1 && ! $request->expectsJson()) {
+        if ($query !== '' && ! $request->expectsJson()) {
+            if ($params->page === 1) {
                 $this->trackQueryHit($query);
             }
 
-            if (! $hasAnyExtraFilter && ! $request->expectsJson() && ($slug = $categories->resolve($query))) {
+            if (! $compareOnly && $mode === null && ! $params->hasConstraints() && ($slug = $categories->resolve($query))) {
                 return redirect()->route('feed-category.show', array_filter([
                     'slug' => $slug,
-                    'sort' => in_array($filters['sort'], ['price_asc', 'price_desc', 'discount_desc'], true) ? $filters['sort'] : null,
+                    'sort' => $filters['sort'] === 'relevance' ? null : $filters['sort'],
                 ]));
             }
-
-            $base = $tiles->searchBaseQuery($query);
-            if ($compareOnly) {
-                $base->whereNotNull('offer_group_key')->where('offers_count', '>=', 2);
-            }
-            $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'search:'.md5(mb_strtolower($query).':'.($compareOnly ? 'cmp:' : '').json_encode($filters));
-
-            [$products, $total] = $tiles->paginateGroupedCards(
-                $filteredBase,
-                $filters['sort'],
-                $page,
-                $perPage,
-                $cachePrefix
-            );
-
-        } elseif ($compareOnly) {
-            $base = $tiles->compareBaseQuery();
-            $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'catalog_compare:'.md5(json_encode($filters));
-
-            [$products, $total] = $tiles->paginateGroupedCards(
-                $filteredBase,
-                $filters['sort'],
-                $page,
-                $perPage,
-                $cachePrefix
-            );
-
-        } elseif ($mode === 'trending') {
-            $trendingIds = $showcase->getTrendingPoolIds();
-
-            if ($trendingIds === []) {
-                $filteredBase = $tiles->applyUserFilters($tiles->searchBaseQuery(''), $filters);
-                $cachePrefix = 'catalog_all:'.md5(json_encode($filters));
-
-                [$products, $total] = $tiles->paginateGroupedCards(
-                    $filteredBase,
-                    $filters['sort'],
-                    $page,
-                    $perPage,
-                    $cachePrefix
-                );
-            } else {
-                $poolSig = md5(implode(',', array_slice($trendingIds, 0, 20)).':'.count($trendingIds).':'.json_encode($filters));
-                $trendingPrefix = 'catalog_trending_v2:'.$poolSig;
-                $regularPrefix = 'catalog_trending_rest_v2:'.$poolSig;
-
-                $makeTrendingBase = fn () => $tiles->applyUserFilters($tiles->trendingBaseQuery($trendingIds), $filters);
-                $makeRegularBase = fn () => $tiles->applyUserFilters($tiles->searchBaseQuery('')->whereNotIn('id', $trendingIds), $filters);
-
-                $offset = ($page - 1) * $perPage;
-                [$tCards, $trendingTotal] = $tiles->paginateGroupedCards(
-                    $makeTrendingBase(),
-                    $filters['sort'],
-                    $page,
-                    $perPage,
-                    $trendingPrefix
-                );
-
-                if ($offset < $trendingTotal) {
-                    [$rPage1, $regularTotal] = $tiles->paginateGroupedCards(
-                        $makeRegularBase(),
-                        $filters['sort'],
-                        1,
-                        $perPage,
-                        $regularPrefix
-                    );
-
-                    $products = $tCards;
-                    if (count($products) < $perPage && $rPage1 !== []) {
-                        $seen = [];
-                        foreach ($products as $c) {
-                            $k = ($c['feed'] ?? '').':'.($c['sku'] ?? ($c['id'] ?? ''));
-                            if ($k !== ':') {
-                                $seen[$k] = true;
-                            }
-                        }
-                        foreach ($rPage1 as $c) {
-                            if (count($products) >= $perPage) {
-                                break;
-                            }
-                            $k = ($c['feed'] ?? '').':'.($c['sku'] ?? ($c['id'] ?? ''));
-                            if ($k !== ':' && isset($seen[$k])) {
-                                continue;
-                            }
-                            $products[] = $c;
-                        }
-                    }
-                    $total = $trendingTotal + $regularTotal;
-                } else {
-                    $regOffset = $offset - $trendingTotal;
-                    $firstRegPage = intdiv($regOffset, $perPage) + 1;
-                    $skipInFirst = $regOffset % $perPage;
-
-                    [$r1, $regularTotal] = $tiles->paginateGroupedCards(
-                        $makeRegularBase(),
-                        $filters['sort'],
-                        $firstRegPage,
-                        $perPage,
-                        $regularPrefix
-                    );
-
-                    $products = array_slice($r1, $skipInFirst, $perPage);
-                    if (count($products) < $perPage && ($firstRegPage * $perPage) < $regularTotal) {
-                        [$r2] = $tiles->paginateGroupedCards(
-                            $makeRegularBase(),
-                            $filters['sort'],
-                            $firstRegPage + 1,
-                            $perPage,
-                            $regularPrefix
-                        );
-                        $products = array_merge($products, array_slice($r2, 0, $perPage - count($products)));
-                    }
-                    $total = $trendingTotal + $regularTotal;
-                }
-            }
-
-        } else {
-            // Центральный каталог: при чистом /product-search сразу показываем весь живой ассортимент
-            $base = $tiles->searchBaseQuery('');
-            $filteredBase = $tiles->applyUserFilters($base, $filters);
-            $cachePrefix = 'catalog_all:'.md5(json_encode($filters));
-
-            [$products, $total] = $tiles->paginateGroupedCards(
-                $filteredBase,
-                $filters['sort'],
-                $page,
-                $perPage,
-                $cachePrefix
-            );
-
         }
 
-        $pagination = [
-            'total' => $total,
-            'per_page' => $perPage,
-            'current_page' => $page,
-            'last_page' => max(1, (int) ceil($total / $perPage)),
-        ];
-
+        $page = $listing->search($query, $mode, $compareOnly, $params);
         if ($request->expectsJson()) {
-            $html = '';
-            foreach ($products as $product) {
-                $html .= view('components.public-ui.product-card', [
-                    'product' => $product,
-                    'isFirst' => false,
-                ])->render();
-            }
-
-            return response()->json([
-                'html' => $html,
-                'pagination' => $pagination,
-            ]);
+            return $page->json();
         }
 
         $allCategories = $tiles->get();
@@ -259,13 +67,6 @@ class ProductSearchController extends Controller
             'url' => $cat['url'],
         ])->all();
 
-        $locale = app()->getLocale();
-        $searchRoute = match ($locale) {
-            'ru' => Route::has('ru.product-search') ? 'ru.product-search' : 'product-search',
-            'ka' => Route::has('ka.product-search') ? 'ka.product-search' : 'product-search',
-            default => 'product-search',
-        };
-
         $resetParams = array_filter([
             'q' => $query !== '' ? $query : null,
             'mode' => $mode,
@@ -284,16 +85,16 @@ class ProductSearchController extends Controller
             'searchQuery' => $query,
             'catalogMode' => $mode,
             'compareOnly' => $compareOnly,
-            'formAction' => route($searchRoute),
-            'resetUrl' => route($searchRoute, $resetParams),
+            'formAction' => route('product-search'),
+            'resetUrl' => route('product-search', $resetParams),
             'pageTitle' => $pageTitle,
             'allCategories' => $allCategories,
             'subcategories' => $subcategories,
             'activeSubIndex' => null,
             'facets' => $tiles->buildFacetsForSearch($query, $filters),
-            'products' => $products,
-            'pagination' => $pagination,
-            'filters' => $displayFilters,
+            'products' => $page->products,
+            'pagination' => $page->pagination,
+            'filters' => $params->display,
         ]);
     }
 

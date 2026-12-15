@@ -1,0 +1,168 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\CategoryMatcher;
+use App\Services\CurrencyService;
+use App\Services\FeedCategoryTiles;
+use App\Services\HomeShowcaseService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Redis;
+use Meilisearch\Endpoints\Indexes;
+use Tests\TestCase;
+
+class CatalogListingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        config([
+            'cache.default' => 'serialized_test',
+            'cache.stores.serialized_test' => ['driver' => 'array', 'serialize' => true],
+            'cache.serializable_classes' => false,
+            'scout.driver' => 'null',
+            'home_categories.feeds' => [],
+            'feeds.search_limit' => 3,
+        ]);
+        app(CurrencyService::class)->putRateCache(3.0, now()->toDateString());
+    }
+
+    private function product(string $sku, int $price, array $fields = []): int
+    {
+        return DB::table('feed_products')->insertGetId($fields + [
+            'feed' => 'adidas', 'sku' => $sku, 'name' => 'Sport '.$sku, 'brand' => 'Adidas',
+            'price' => $price, 'discount_percent' => 10, 'gender' => 'men',
+            'deep_link' => 'https://tracking.example/go?id='.$sku.'&ref=abc%2B1', 'search_text' => 'sport',
+        ]);
+    }
+
+    public function test_category_and_catalog_share_filters_but_keep_prices_in_the_selected_currency(): void
+    {
+        $this->product('SMALL', 15);
+        $this->product('SELECTED', 25);
+        $this->product('EXPENSIVE', 35);
+        $this->product('OTHER', 26, ['feed' => 'notos']);
+        $this->product('HIDDEN', 26, ['cascade_hidden' => true]);
+        $params = http_build_query([
+            'min_price' => 60, 'max_price' => 90, 'stores' => ['adidas'], 'brands' => ['Adidas'],
+            'genders' => ['men'], 'discount' => '1', 'sort' => 'price_desc',
+        ]);
+
+        foreach (['/ka/product-search', '/ka/category/sales-offers'] as $path) {
+            $page = $this->get($path.'?'.$params)->assertOk();
+            $this->assertSame(60.0, $page->viewData('filters')['min_price']);
+            $this->assertSame(90.0, $page->viewData('filters')['max_price']);
+            $this->assertSame(['SELECTED'], array_column($page->viewData('products'), 'sku'));
+            $this->assertSame('https://tracking.example/go?id=SELECTED&ref=abc%2B1', $page->viewData('products')[0]['product_url']);
+            $json = $this->getJson($path.'?'.$params)->assertOk();
+            $this->assertSame($page->viewData('pagination'), $json->json('pagination'));
+            $this->assertStringContainsString('/ka/product/adidas/SELECTED', $json->json('html'));
+        }
+    }
+
+    public function test_category_shortcut_preserves_sort_and_skips_filtered_or_json_queries(): void
+    {
+        Redis::shouldReceive('hincrby')->twice()->with('autocomplete_hits_counter', 'coats', 1);
+        $this->mock(CategoryMatcher::class)->shouldReceive('resolve')->once()->with('Coats')->andReturn('coats');
+        $this->get('/ru/product-search?q=Coats&sort=price_asc')->assertRedirect('/ru/category/coats?sort=price_asc');
+        $this->get('/ru/product-search?q=Coats&discount=1')->assertOk();
+        $this->getJson('/ru/product-search?q=Coats')->assertOk()->assertJsonStructure(['html', 'pagination']);
+    }
+
+    public function test_comparison_and_ordinary_catalog_have_separate_cache_entries(): void
+    {
+        $this->product('SINGLE', 10);
+        $this->product('GROUP', 20, ['offer_group_key' => 'group', 'offers_count' => 2]);
+        $this->getJson('/product-search')->assertOk()->assertJsonPath('pagination.total', 2);
+        $json = $this->getJson('/product-search?compare=1')->assertOk()->assertJsonPath('pagination.total', 1);
+        $this->assertStringContainsString('/product/adidas/GROUP', $json->json('html'));
+        $this->assertStringNotContainsString('/product/adidas/SINGLE', $json->json('html'));
+    }
+
+    public function test_trending_continues_into_the_catalog_without_skipping_or_repeating_products(): void
+    {
+        $pool = [];
+        foreach (range(1, 4) as $i) {
+            $pool[] = $this->product('TREND'.$i, 50 + $i);
+            $this->product('REST'.$i, $i);
+        }
+        $this->mock(HomeShowcaseService::class)->shouldReceive('getTrendingPoolIds')->andReturn($pool);
+        $skus = [];
+        foreach ([1, 2, 3] as $page) {
+            $response = $this->getJson('/product-search?mode=trending&sort=price_asc&page='.$page)->assertOk();
+            preg_match_all('~/product/adidas/([A-Z]+[0-9]+)~', $response->json('html'), $matches);
+            $skus = array_merge($skus, array_unique($matches[1]));
+        }
+        $this->assertSame(['TREND1', 'TREND2', 'TREND3', 'TREND4', 'REST1', 'REST2', 'REST3', 'REST4'], $skus);
+    }
+
+    public function test_index_total_includes_the_pool_and_hidden_trends_do_not_shift_the_boundary(): void
+    {
+        $first = $this->product('FIRST', 1);
+        $hidden = $this->product('HIDDEN', 2, ['cascade_hidden' => true]);
+        $second = $this->product('SECOND', 3);
+        $third = $this->product('THIRD', 4);
+        $this->product('LAST', 5);
+        $this->mock(HomeShowcaseService::class)->shouldReceive('getTrendingPoolIds')->andReturn([$first, $hidden, $second]);
+        $this->useIndex([['id' => $first], ['id' => $second], ['id' => $third]], 4);
+
+        $url = '/product-search?mode=trending&sort=price_asc';
+        $page = $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 4);
+        $this->assertStringContainsString('/product/adidas/THIRD', $page->json('html'));
+        $this->assertStringNotContainsString('/product/adidas/HIDDEN', $page->json('html'));
+        $next = $this->getJson($url.'&page=2')->assertOk()->assertJsonPath('pagination.total', 4);
+        $this->assertStringContainsString('/product/adidas/LAST', $next->json('html'));
+        $this->assertStringNotContainsString('/product/adidas/THIRD', $next->json('html'));
+    }
+
+    public function test_index_only_tags_do_not_mix_in_unfiltered_trends(): void
+    {
+        $id = $this->product('RUNNING', 10);
+        $this->mock(HomeShowcaseService::class)->shouldNotReceive('getTrendingPoolIds');
+        $this->useIndex([['id' => $id]], 1, 'shoe:running');
+        $this->getJson('/product-search?mode=trending&tags[]=shoe:running')->assertOk()->assertJsonPath('pagination.total', 1);
+    }
+
+    private function useIndex(array $hits, int $total, ?string $tag = null): void
+    {
+        config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test']);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')->with('', $this->callback(
+            static fn (array $params): bool => $tag === null || str_contains($params['filter'], $tag)
+        ))->willReturn(['hits' => $hits, 'totalHits' => $total]);
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+    }
+
+    public function test_exact_page_size_has_no_empty_next_page_with_an_empty_trend_pool(): void
+    {
+        $this->mock(HomeShowcaseService::class)->shouldReceive('getTrendingPoolIds')->andReturn([]);
+        foreach (range(1, 3) as $i) {
+            $this->product('SALE'.$i, 10);
+        }
+
+        $this->getJson('/product-search?mode=trending')->assertOk()
+            ->assertJsonPath('pagination.total', 3)
+            ->assertJsonPath('pagination.last_page', 1);
+    }
+
+    public function test_changing_only_the_last_trending_id_invalidates_the_page(): void
+    {
+        $pool = [];
+        foreach (range(1, 20) as $i) {
+            $pool[] = $this->product('BASE'.$i, 50 + $i);
+        }
+        $a = $this->product('OLD', 10);
+        $b = $this->product('NEW', 20);
+        $this->mock(HomeShowcaseService::class)->shouldReceive('getTrendingPoolIds')->andReturn([...$pool, $a], [...$pool, $b]);
+        $url = '/product-search?mode=trending&sort=price_asc';
+        $this->assertStringContainsString('/product/adidas/OLD', $this->getJson($url)->assertOk()->json('html'));
+        $this->assertStringContainsString('/product/adidas/NEW', $this->getJson($url)->assertOk()->json('html'));
+    }
+}

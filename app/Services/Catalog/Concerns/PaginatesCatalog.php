@@ -172,19 +172,21 @@ trait PaginatesCatalog
         $q = (clone $filteredBase)->where('cascade_hidden', false);
 
         if ($sort === 'price_asc') {
-            $q->orderBy('price');
+            $q->orderBy('price')->orderBy('id');
         } elseif ($sort === 'price_desc') {
-            $q->orderByDesc('price');
+            $q->orderByDesc('price')->orderByDesc('id');
         } elseif ($sort === 'discount_desc') {
-            $q->orderByDesc('discount_percent')->orderBy('price');
+            $q->orderByDesc('discount_percent')->orderBy('price')->orderBy('id');
         } else {
             $q->orderByDesc('catalog_score')->orderByDesc('id');
         }
 
-        $rows = $q->offset(($page - 1) * $perPage)->limit($perPage)
+        // Probe one extra row instead of counting the whole catalog.
+        $offset = ($page - 1) * $perPage;
+        $rows = $q->offset($offset)->limit($perPage + 1)
             ->select(FeedProduct::CARD_COLUMNS)->toBase()->get()
             ->map(static fn (object $product): array => (array) $product)->all();
 
-        return [$rows, count($rows) === $perPage ? ($page * $perPage + $perPage) : (($page - 1) * $perPage + count($rows))];
+        return [array_slice($rows, 0, $perPage), $offset + count($rows)];
     }
 }
