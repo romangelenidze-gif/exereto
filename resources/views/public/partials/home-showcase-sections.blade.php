@@ -28,6 +28,13 @@
             </div>
 
             @if($isStripDesktop)
+                @php
+                    $bannerPath = 'images/home-banners/sections/'.($block['key'] ?? '');
+                    $banner = $bannerPath.'.webp';
+                    $mobileBanner = $bannerPath.'-mobile.webp';
+                    $hasBanner = \Illuminate\Support\Facades\File::isFile(public_path($banner));
+                    $hasMobileBanner = $hasBanner && \Illuminate\Support\Facades\File::isFile(public_path($mobileBanner));
+                @endphp
                 <div class="relative -mx-4 sm:-mx-6 lg:mx-0"
                      x-data="{
                         dragging: false, dragged: false, lastDragAt: 0, startX: 0, startScroll: 0, canLeft: false, canRight: false,
@@ -46,6 +53,21 @@
                         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
                     </button>
                     <div x-ref="track" @mousedown="startDrag($event)" @dragstart.prevent @click.capture="if (dragged || (Date.now() - lastDragAt < 180)) { $event.preventDefault(); $event.stopPropagation(); }" @scroll.passive="updateArrows()" :class="{ 'is-dragging': dragging && dragged }" class="home-showcase-track">
+                        @if($hasBanner)
+                            <div @class(['home-showcase-card-slot relative', 'hidden lg:block' => !$hasMobileBanner])>
+                                <a href="{{ $block['url'] }}" @click="loading = true"
+                                   class="absolute inset-0 overflow-hidden rounded-2xl"
+                                   aria-label="{{ $block['title'] }} — {{ $ctaText }}">
+                                    <picture>
+                                        @if($hasMobileBanner)
+                                            <source media="(max-width: 1023px)" srcset="{{ asset($mobileBanner) }}">
+                                        @endif
+                                        <img src="{{ asset($banner) }}" alt="" draggable="false"
+                                             loading="lazy" decoding="async" class="w-full h-full object-cover">
+                                    </picture>
+                                </a>
+                            </div>
+                        @endif
                         @foreach($block['products'] as $index => $product)
                             <div class="home-showcase-card-slot">
                                 <x-public-ui.product-card :product="$product" :is-first="$isTop && $blockIndex === 0 && $index === 0" />

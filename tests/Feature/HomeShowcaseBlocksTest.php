@@ -7,6 +7,7 @@ use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
 class HomeShowcaseBlocksTest extends TestCase
@@ -46,6 +47,31 @@ class HomeShowcaseBlocksTest extends TestCase
 
         $response = $this->get('/ru/home/thematic-blocks')->assertOk();
         $response->assertSee('/ru/product/adidas/TOY')->assertDontSee('/ru/product/adidas/SECOND');
+    }
+
+    public function test_section_banner_is_optional_and_precedes_the_first_product(): void
+    {
+        $toy = $this->product('TOY');
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['sections' => ['toys' => [$toy]]]);
+        app()->setLocale('ru');
+        $blocks = app(HomeShowcaseBlocks::class)->get('ru');
+        $render = fn () => view('public.partials.home-showcase-sections', ['blocks' => $blocks])->render();
+        $desktop = 'images/home-banners/sections/toys.webp';
+        $mobile = 'images/home-banners/sections/toys-mobile.webp';
+        $files = File::partialMock();
+        $files->shouldReceive('isFile')->with(public_path($desktop))->andReturn(false, true, true);
+        $files->shouldReceive('isFile')->with(public_path($mobile))->andReturn(false, true);
+
+        $this->assertStringNotContainsString($desktop, $render());
+        $desktopOnly = $render();
+        $this->assertStringContainsString('home-showcase-card-slot relative hidden lg:block', $desktopOnly);
+        $this->assertStringNotContainsString($mobile, $desktopOnly);
+        $html = $render();
+        $this->assertStringContainsString(asset($mobile), $html);
+        $this->assertStringContainsString('href="'.$blocks[0]['url'].'"', $html);
+        $this->assertStringContainsString(asset($desktop), $html);
+        $this->assertStringContainsString('/ru/product/adidas/TOY', $html);
+        $this->assertLessThan(strpos($html, '/ru/product/adidas/TOY'), strpos($html, asset($desktop)));
     }
 
     public function test_refresh_discards_old_html_in_both_currencies_but_preserves_other_cache_entries(): void
