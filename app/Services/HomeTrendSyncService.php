@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Catalog\TrendBrandIndex;
 use App\Services\Feeds\ColorNormalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -18,8 +19,6 @@ use Illuminate\Support\Facades\Schema;
  */
 class HomeTrendSyncService
 {
-    private const ALLOWED_L1 = ['shoes', 'clothing', 'accessories', 'beauty', 'tech', 'toys', 'baby-mom'];
-
     /**
      * @var array<string, array{label: string, count: int, query: string, guidance: string}>
      */
@@ -76,7 +75,7 @@ class HomeTrendSyncService
         $minValid = max(15, (int) config('home_showcase.min_valid_rules', 25));
         [$dateLabel, $seasonLabel] = $this->currentSeasonContext();
 
-        $catalogBrandsByL1 = $this->loadCatalogBrandsByL1();
+        $catalogBrandsByL1 = TrendBrandIndex::load();
 
         // Шаг 1: живой веб-контекст по каждой категории через Serper.dev или Tavily
         $webContextByTrack = [];
@@ -145,7 +144,7 @@ class HomeTrendSyncService
                                 $providersUsed[$label] = true;
                                 break 2;
                             }
-                            $errors[] = "{$l1} {$label}: low rules (" . count($parsed) . ")";
+                            $errors[] = "{$l1} {$label}: low rules (".count($parsed).')';
                             break;
                         }
 
@@ -167,7 +166,7 @@ class HomeTrendSyncService
                             || $retryAfter > 120
                         ) {
                             $disabledProviders[$label] = true;
-                            $errors[] = "{$l1} {$label}: " . mb_substr($msg, 0, 140);
+                            $errors[] = "{$l1} {$label}: ".mb_substr($msg, 0, 140);
                             break;
                         }
 
@@ -176,10 +175,11 @@ class HomeTrendSyncService
                                 ? max(10, min(65, $retryAfter + 2))
                                 : min(60, $try * 18);
                             sleep($wait);
+
                             continue;
                         }
 
-                        $errors[] = "{$l1} {$label}: " . mb_substr($msg, 0, 140);
+                        $errors[] = "{$l1} {$label}: ".mb_substr($msg, 0, 140);
                         Log::warning('HomeTrendSync: provider attempt failed', [
                             'track' => $l1,
                             'provider' => $label,
@@ -195,7 +195,7 @@ class HomeTrendSyncService
             }
         }
 
-        if (!$hasExternalEvidence) {
+        if (! $hasExternalEvidence) {
             $usedSearchModel = false;
             foreach (array_keys($providersUsed) as $pLabel) {
                 if (str_contains($pLabel, '+browser_search') || str_contains($pLabel, '+search')) {
@@ -211,11 +211,11 @@ class HomeTrendSyncService
         $seen = [];
         $brandTrackCount = [];
         foreach ($allRules as $rule) {
-            $key = mb_strtolower($rule['brand'] . '|' . $rule['model']);
+            $key = mb_strtolower($rule['brand'].'|'.$rule['model']);
             if (isset($seen[$key])) {
                 continue;
             }
-            $btKey = mb_strtolower($rule['brand']) . '|' . ($rule['category_l1'] ?? 'other');
+            $btKey = mb_strtolower($rule['brand']).'|'.($rule['category_l1'] ?? 'other');
             $brandTrackCount[$btKey] = ($brandTrackCount[$btKey] ?? 0) + 1;
             if ($brandTrackCount[$btKey] > 3) {
                 continue;
@@ -242,7 +242,7 @@ class HomeTrendSyncService
             ];
         }
 
-        if (!$dryRun && Schema::hasTable('showcase_trend_rules')) {
+        if (! $dryRun && Schema::hasTable('showcase_trend_rules')) {
             $hasAltCols = Schema::hasColumn('showcase_trend_rules', 'alt_tokens');
             $now = now();
 
@@ -296,77 +296,6 @@ class HomeTrendSyncService
     }
 
     /**
-     * Динамически собирает топ-50 реально доступных брендов в каждой L1-категории из feed_products.
-     *
-     * @return array<string, array<int, string>>
-     */
-    private function loadCatalogBrandsByL1(): array
-    {
-        if (!Schema::hasTable('categories') || !Schema::hasTable('feed_products')) {
-            return [];
-        }
-
-        $cats = DB::table('categories')->select(['id', 'parent_id', 'slug'])->get();
-        $parentMap = [];
-        $slugMap = [];
-        foreach ($cats as $c) {
-            $id = (int) $c->id;
-            $parentMap[$id] = $c->parent_id !== null ? (int) $c->parent_id : null;
-            $slugMap[$id] = (string) $c->slug;
-        }
-
-        $catToL1 = [];
-        foreach ($slugMap as $id => $slug) {
-            $cur = $id;
-            $guard = 0;
-            while ($parentMap[$cur] !== null && isset($slugMap[$parentMap[$cur]]) && $guard < 10) {
-                $cur = $parentMap[$cur];
-                $guard++;
-            }
-            $catToL1[$id] = $slugMap[$cur];
-        }
-
-        $rows = DB::table('feed_products')
-            ->where('is_active', 1)
-            ->where('in_stock', 1)
-            ->where('cascade_hidden', 0)
-            ->whereNotNull('category_id')
-            ->whereNotNull('brand')
-            ->where('brand', '>', '')
-            ->selectRaw('category_id, brand, COUNT(*) as cnt')
-            ->groupBy('category_id', 'brand')
-            ->get();
-
-        $counts = [];
-        $canonicalNames = [];
-        foreach ($rows as $r) {
-            $l1 = $catToL1[(int) $r->category_id] ?? null;
-            if ($l1 === null || !isset(self::TRACKS[$l1])) {
-                continue;
-            }
-            $name = trim((string) $r->brand);
-            if ($name === '' || mb_strlen($name) < 2) {
-                continue;
-            }
-            $key = mb_strtolower($name);
-            $counts[$l1][$key] = ($counts[$l1][$key] ?? 0) + (int) $r->cnt;
-            $canonicalNames[$key] = $canonicalNames[$key] ?? $name;
-        }
-
-        $result = [];
-        foreach ($counts as $l1 => $brandMap) {
-            arsort($brandMap);
-            $top = [];
-            foreach (array_slice(array_keys($brandMap), 0, 50) as $bKey) {
-                $top[] = $canonicalNames[$bKey];
-            }
-            $result[$l1] = $top;
-        }
-
-        return $result;
-    }
-
-    /**
      * @return array<string, string>
      */
     private function fetchSerperEvidence(string $apiKey, string $seasonLabel): array
@@ -386,11 +315,12 @@ class HomeTrendSyncService
                         'num' => 6,
                     ]);
 
-                if (!$response->successful()) {
+                if (! $response->successful()) {
                     Log::warning('HomeTrendSync: Serper failed', ['track' => $l1, 'status' => $response->status()]);
                     if (in_array($response->status(), [401, 403, 429], true)) {
                         break;
                     }
+
                     continue;
                 }
 
@@ -399,14 +329,14 @@ class HomeTrendSyncService
 
                 $answer = data_get($json, 'answerBox.snippet') ?: data_get($json, 'answerBox.answer');
                 if (is_string($answer) && trim($answer) !== '') {
-                    $lines[] = '- ' . mb_substr(trim($answer), 0, 220);
+                    $lines[] = '- '.mb_substr(trim($answer), 0, 220);
                 }
 
                 foreach (array_slice((array) data_get($json, 'organic', []), 0, 6) as $hit) {
                     $title = trim((string) ($hit['title'] ?? ''));
                     $snippet = trim((string) ($hit['snippet'] ?? ''));
                     if ($title !== '' || $snippet !== '') {
-                        $lines[] = '- ' . mb_substr(trim($title . ': ' . $snippet), 0, 240);
+                        $lines[] = '- '.mb_substr(trim($title.': '.$snippet), 0, 240);
                     }
                 }
 
@@ -440,11 +370,12 @@ class HomeTrendSyncService
                         'max_results' => 5,
                     ]);
 
-                if (!$response->successful()) {
+                if (! $response->successful()) {
                     Log::warning('HomeTrendSync: Tavily failed', ['track' => $l1, 'status' => $response->status()]);
                     if (in_array($response->status(), [401, 403, 429], true)) {
                         break;
                     }
+
                     continue;
                 }
 
@@ -453,7 +384,7 @@ class HomeTrendSyncService
                     $title = trim((string) ($hit['title'] ?? ''));
                     $content = trim((string) ($hit['content'] ?? ''));
                     if ($title !== '' || $content !== '') {
-                        $lines[] = '- ' . mb_substr(trim($title . ': ' . $content), 0, 250);
+                        $lines[] = '- '.mb_substr(trim($title.': '.$content), 0, 250);
                     }
                 }
 
@@ -489,7 +420,7 @@ class HomeTrendSyncService
             'gemini-3.1-flash-lite',
         ], static fn (string $m): bool => $m !== '' && $m !== 'gemini-3.5-flash-lite')));
 
-        if (!$hasExternalEvidence) {
+        if (! $hasExternalEvidence) {
             foreach ($models as $m) {
                 $queue[] = [
                     'type' => 'gemini',
@@ -532,8 +463,8 @@ class HomeTrendSyncService
     }
 
     /**
-     * @param array{label: string, count: int, query: string, guidance: string} $trackCfg
-     * @param array<int, string> $availableBrands
+     * @param  array{label: string, count: int, query: string, guidance: string}  $trackCfg
+     * @param  array<int, string>  $availableBrands
      */
     private function buildCategoryPrompt(
         string $l1,
@@ -549,7 +480,7 @@ class HomeTrendSyncService
         $brandsBlock = '';
         if ($availableBrands !== []) {
             $brandsBlock = "\nLIVE BRANDS AVAILABLE IN OUR CATALOG FOR THIS CATEGORY (prefer matching real trends across many of these brands, plus top global editorial trends with style alternatives):\n"
-                . implode(', ', $availableBrands) . "\n";
+                .implode(', ', $availableBrands)."\n";
         }
 
         $evidenceBlock = $evidence !== ''
@@ -608,7 +539,7 @@ PROMPT;
 
         if ($grounded) {
             $payload['tools'] = [
-                ['google_search' => new \stdClass()],
+                ['google_search' => new \stdClass],
             ];
         } else {
             $payload['generationConfig']['responseMimeType'] = 'application/json';
@@ -618,7 +549,7 @@ PROMPT;
             ->acceptJson()
             ->post($url, $payload);
 
-        if (!$response->successful()) {
+        if (! $response->successful()) {
             $body = $response->body();
             $retrySec = 0;
             $retryHdr = $response->header('Retry-After');
@@ -628,11 +559,11 @@ PROMPT;
                 $retrySec = (int) ceil((float) $rm[1]);
             }
             $tag = $retrySec > 0 ? "[retry_after={$retrySec}] " : '';
-            throw new \RuntimeException($tag . 'HTTP ' . $response->status() . ': ' . mb_substr($body, 0, 220));
+            throw new \RuntimeException($tag.'HTTP '.$response->status().': '.mb_substr($body, 0, 220));
         }
 
         $parts = data_get($response->json(), 'candidates.0.content.parts', []);
-        if (!is_array($parts)) {
+        if (! is_array($parts)) {
             return null;
         }
 
@@ -678,7 +609,7 @@ PROMPT;
             ->acceptJson()
             ->post('https://api.groq.com/openai/v1/chat/completions', $payload);
 
-        if (!$response->successful()) {
+        if (! $response->successful()) {
             $body = $response->body();
             $retrySec = 0;
             $retryHdr = $response->header('Retry-After');
@@ -688,7 +619,7 @@ PROMPT;
                 $retrySec = (int) ceil((float) $rm[1]);
             }
             $tag = $retrySec > 0 ? "[retry_after={$retrySec}] " : '';
-            throw new \RuntimeException($tag . 'HTTP ' . $response->status() . ': ' . mb_substr($body, 0, 220));
+            throw new \RuntimeException($tag.'HTTP '.$response->status().': '.mb_substr($body, 0, 220));
         }
 
         $content = data_get($response->json(), 'choices.0.message.content');
@@ -697,7 +628,7 @@ PROMPT;
     }
 
     /**
-     * @param array<int, string> $catalogBrands
+     * @param  array<int, string>  $catalogBrands
      * @return array<int, array<string, mixed>>
      */
     private function parseAndValidateRules(string $raw, string $defaultL1, array $catalogBrands): array
@@ -707,7 +638,7 @@ PROMPT;
         $clean = preg_replace('/\s*```\s*$/', '', $clean) ?? $clean;
 
         $decoded = json_decode($clean, true);
-        if (!is_array($decoded)) {
+        if (! is_array($decoded)) {
             $firstBracket = strpos($clean, '[');
             $lastBracket = strrpos($clean, ']');
             if ($firstBracket === false || $lastBracket === false || $lastBracket <= $firstBracket) {
@@ -717,11 +648,11 @@ PROMPT;
             $decoded = json_decode($json, true);
         }
 
-        if (!is_array($decoded)) {
+        if (! is_array($decoded)) {
             return [];
         }
 
-        if (!array_is_list($decoded)) {
+        if (! array_is_list($decoded)) {
             foreach ($decoded as $val) {
                 if (is_array($val) && array_is_list($val)) {
                     $decoded = $val;
@@ -739,7 +670,7 @@ PROMPT;
         $valid = [];
 
         foreach ($decoded as $item) {
-            if (!is_array($item)) {
+            if (! is_array($item)) {
                 continue;
             }
 
@@ -765,12 +696,12 @@ PROMPT;
             $altColor = $altColorRaw !== '' ? ColorNormalizer::normalize($altColorRaw) : null;
 
             $catRaw = mb_strtolower(trim((string) ($item['category_l1'] ?? $defaultL1)));
-            $categoryL1 = in_array($catRaw, self::ALLOWED_L1, true) ? $catRaw : $defaultL1;
+            $categoryL1 = in_array($catRaw, TrendBrandIndex::ROOTS, true) ? $catRaw : $defaultL1;
 
             $rank = max(1, min(20, (int) ($item['rank'] ?? 10)));
             $seasonNote = mb_substr(trim((string) ($item['season_note'] ?? '')), 0, 175) ?: null;
 
-            $dedupeKey = mb_strtolower($brand) . '|' . mb_strtolower($modelRaw);
+            $dedupeKey = mb_strtolower($brand).'|'.mb_strtolower($modelRaw);
             if (isset($seen[$dedupeKey])) {
                 continue;
             }
@@ -794,18 +725,17 @@ PROMPT;
     }
 
     /**
-     * @param mixed $input
      * @return array<int, string>
      */
     private function normalizeTokens(mixed $input): array
     {
-        if (!is_array($input)) {
+        if (! is_array($input)) {
             return [];
         }
 
         $out = [];
         foreach ($input as $token) {
-            if (!is_string($token) && !is_numeric($token)) {
+            if (! is_string($token) && ! is_numeric($token)) {
                 continue;
             }
             $t = mb_strtolower(trim((string) $token));

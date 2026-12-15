@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Catalog\TrendBrandIndex;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedEntityLocalizer;
@@ -41,6 +42,8 @@ class ImportFeedCommand extends Command
 
             return self::FAILURE;
         }
+
+        Cache::forget(TrendBrandIndex::CACHE_KEY);
 
         // Отсекаем нецелевые разделы (Home, посуда, декор)
         $excludedTops = array_filter((array) config('home_categories.excluded_tops', ['Home']));

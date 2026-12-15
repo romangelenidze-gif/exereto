@@ -23,6 +23,7 @@ class CatalogRankerService
     public const ALT_CANDIDATES_CACHE_KEY = 'catalog.trend_alt_candidates.v1';
 
     private const ALT_PER_RULE_LIMIT = 24;
+
     private const ALT_TRIGGER_EXACT_THRESHOLD = 4;
 
     /**
@@ -30,7 +31,7 @@ class CatalogRankerService
      */
     public function recomputeAndSync(bool $syncMeili = true): array
     {
-        if (!Schema::hasTable('feed_products') || !Schema::hasColumn('feed_products', 'catalog_score')) {
+        if (! Schema::hasTable('feed_products') || ! Schema::hasColumn('feed_products', 'catalog_score')) {
             return [
                 'total' => 0,
                 'updated_db' => 0,
@@ -41,7 +42,8 @@ class CatalogRankerService
         }
 
         $rules = $this->loadRules();
-        [$catToL1, $luggageCatIds] = $this->loadCategoryMaps();
+        [$catToL1, $luggageCatIds] = CatalogCategoryMap::load();
+        $trendBrands = new TrendBrandIndex;
 
         $brandRuleMap = [];
         $l1AltRules = [];
@@ -88,6 +90,7 @@ class CatalogRankerService
                 $brandRuleMap,
                 $l1AltRules,
                 $catToL1,
+                $trendBrands,
                 $luggageCatIds,
                 $excludeRegex,
                 $minPrice,
@@ -113,7 +116,7 @@ class CatalogRankerService
 
                     $catId = $r->category_id !== null ? (int) $r->category_id : 0;
                     $l1 = $catToL1[$catId] ?? 'other';
-                    if (!isset($l1ToInt[$l1])) {
+                    if (! isset($l1ToInt[$l1])) {
                         $l1ToInt[$l1] = $nextL1Id++;
                     }
                     $prodL1Int[$id] = $l1ToInt[$l1];
@@ -122,29 +125,32 @@ class CatalogRankerService
                     if ($brandKey === '') {
                         $brandKey = (string) $r->feed;
                     }
-                    if (!isset($brandToInt[$brandKey])) {
+                    if (! isset($brandToInt[$brandKey])) {
                         $brandToInt[$brandKey] = $nextBrandId++;
                     }
                     $bInt = $brandToInt[$brandKey];
                     $prodBrandInt[$id] = $bInt;
 
-                    $jitter = abs(crc32($id . ':' . $weekSeed)) % 1400;
+                    $jitter = abs(crc32($id.':'.$weekSeed)) % 1400;
 
-                    if (!$inStock) {
+                    if (! $inStock) {
                         $baseScores[$id] = 1500 + $jitter;
+
                         continue;
                     }
 
+                    $trendBrands->add($catToL1[$catId] ?? null, $r->brand);
+
                     $price = (float) $r->price;
-                    $hasImage = !empty($r->image_url);
+                    $hasImage = ! empty($r->image_url);
                     $nameStr = (string) ($r->name ?? '');
                     $pathStr = (string) ($r->category_path ?? '');
                     $foldedName = $this->normalizeText($nameStr);
                     $isRefill = preg_match('/(?:\brefill\b|αναπληρ|ανταλλακτικ|сменн)/u', $foldedName) === 1;
-                    $isNoise = $isRefill || ($excludeRegex !== '' && preg_match($excludeRegex, $nameStr . ' ' . $pathStr) === 1);
+                    $isNoise = $isRefill || ($excludeRegex !== '' && preg_match($excludeRegex, $nameStr.' '.$pathStr) === 1);
                     $isLuggage = ($r->feed === 'samsonite')
                         || isset($luggageCatIds[$catId])
-                        || preg_match('/\b(suitcase|luggage|trolley|spinner|carry-?on)\b|βαλιτσ|βαλίτσ|чемодан/iu', $nameStr . ' ' . $pathStr) === 1;
+                        || preg_match('/\b(suitcase|luggage|trolley|spinner|carry-?on)\b|βαλιτσ|βαλίτσ|чемодан/iu', $nameStr.' '.$pathStr) === 1;
 
                     // Качественные мягкие модификаторы (не перебивают эшелоны LLM-трендов)
                     $mod = 0;
@@ -162,10 +168,10 @@ class CatalogRankerService
                     if ($variants >= 2) {
                         $mod += min(1800, ($variants - 1) * 450);
                     }
-                    if (!empty($r->image_urls) && substr_count((string) $r->image_urls, 'http') >= 2) {
+                    if (! empty($r->image_urls) && substr_count((string) $r->image_urls, 'http') >= 2) {
                         $mod += 900;
                     }
-                    if (!$hasImage) {
+                    if (! $hasImage) {
                         $mod -= 18000;
                     }
                     if ($isNoise || ($price > 0 && $price < 15.0 && in_array($l1, ['shoes', 'clothing', 'accessories'], true))) {
@@ -177,16 +183,16 @@ class CatalogRankerService
                     $metaHay = null;
 
                     // Эшелон 1: точное совпадение с правилами LLM-граундинга
-                    if ($hasImage && !$isNoise && $price >= $minPrice && isset($brandRuleMap[$brandKey])) {
+                    if ($hasImage && ! $isNoise && $price >= $minPrice && isset($brandRuleMap[$brandKey])) {
                         $searchHay = $this->normalizeText((string) ($r->search_text ?: $nameStr));
-                        $metaHay = $this->normalizeText($nameStr . ' ' . $pathStr . ' ' . ($r->gender ?? ''));
+                        $metaHay = $this->normalizeText($nameStr.' '.$pathStr.' '.($r->gender ?? ''));
 
                         foreach ($brandRuleMap[$brandKey] as $ruleIdx) {
                             $rule = $rules[$ruleIdx];
                             if ($rule['category_l1'] !== null && $l1 !== 'other' && $l1 !== $rule['category_l1']) {
                                 continue;
                             }
-                            if (!$this->allTokensMatch($searchHay, $rule['must_tokens'])) {
+                            if (! $this->allTokensMatch($searchHay, $rule['must_tokens'])) {
                                 continue;
                             }
                             if ($this->anyTokenMatches($metaHay, $rule['exclude_tokens'])) {
@@ -213,9 +219,9 @@ class CatalogRankerService
                     }
 
                     // Сбор кандидатов в Эшелон 2 (стилевые альтернативы) для правил по L1
-                    if ($bestExactScore === 0 && $hasImage && !$isNoise && !$isLuggage && $price >= $minPrice && isset($l1AltRules[$l1])) {
+                    if ($bestExactScore === 0 && $hasImage && ! $isNoise && ! $isLuggage && $price >= $minPrice && isset($l1AltRules[$l1])) {
                         $searchHay ??= $this->normalizeText((string) ($r->search_text ?: $nameStr));
-                        $metaHay ??= $this->normalizeText($nameStr . ' ' . $pathStr . ' ' . ($r->gender ?? ''));
+                        $metaHay ??= $this->normalizeText($nameStr.' '.$pathStr.' '.($r->gender ?? ''));
                         $canonicalCol = ColorNormalizer::normalize($r->colour);
 
                         foreach ($l1AltRules[$l1] as $ruleIdx) {
@@ -241,7 +247,7 @@ class CatalogRankerService
                             }
 
                             // Храним компактный пул топ-60 на правило для диверсификации по брендам
-                            if (!isset($altPoolByRule[$ruleIdx])) {
+                            if (! isset($altPoolByRule[$ruleIdx])) {
                                 $altPoolByRule[$ruleIdx] = [['id' => $id, 'score' => $altScore, 'brand_int' => $bInt]];
                             } elseif (count($altPoolByRule[$ruleIdx]) < 60) {
                                 $altPoolByRule[$ruleIdx][] = ['id' => $id, 'score' => $altScore, 'brand_int' => $bInt];
@@ -270,6 +276,9 @@ class CatalogRankerService
                     }
                 }
             });
+
+        $topBrands = $trendBrands->top();
+        unset($trendBrands);
 
         // Активация Эшелона 2 (стилевые альтернативы) для трендов, которых нет или мало в каталоге
         $altRuleCounts = [];
@@ -353,7 +362,7 @@ class CatalogRankerService
         $byCatBrand = [];
         $byGlobalBrand = [];
         foreach ($baseScores as $id => $sc) {
-            if (!($prodInStock[$id] ?? false)) {
+            if (! ($prodInStock[$id] ?? false)) {
                 continue;
             }
             $cbKey = ($prodL1Int[$id] << 20) | $prodBrandInt[$id];
@@ -387,7 +396,7 @@ class CatalogRankerService
         $byL1PostBrand = [];
 
         foreach ($baseScores as $id => $base) {
-            if (!($prodInStock[$id] ?? false)) {
+            if (! ($prodInStock[$id] ?? false)) {
                 $postBrandScores[$id] = max(1, $base);
             } else {
                 $rCat = $catRankOf[$id] ?? 0;
@@ -418,7 +427,7 @@ class CatalogRankerService
         $changedForDb = [];
 
         foreach ($postBrandScores as $id => $pbScore) {
-            if (!($prodInStock[$id] ?? false)) {
+            if (! ($prodInStock[$id] ?? false)) {
                 $final = $pbScore;
             } else {
                 $l1Pos = $l1RankOf[$id] ?? 0;
@@ -454,6 +463,8 @@ class CatalogRankerService
             $syncedMeili = $this->syncScoresToMeilisearch($finalScores);
         }
 
+        TrendBrandIndex::publish($topBrands);
+
         return [
             'total' => count($finalScores),
             'updated_db' => count($changedForDb),
@@ -464,7 +475,7 @@ class CatalogRankerService
     }
 
     /**
-     * @param array<int, int> $scoresById
+     * @param  array<int, int>  $scoresById
      */
     private function syncScoresToMeilisearch(array $scoresById): bool
     {
@@ -476,7 +487,7 @@ class CatalogRankerService
 
         try {
             $client = new Client($host, $key ?: null);
-            $index = $client->index((new FeedProduct())->searchableAs());
+            $index = $client->index((new FeedProduct)->searchableAs());
             $lastTaskUid = null;
 
             foreach (array_chunk($scoresById, 5000, true) as $chunk) {
@@ -508,7 +519,7 @@ class CatalogRankerService
      */
     private function loadRules(): array
     {
-        if (!Schema::hasTable('showcase_trend_rules')) {
+        if (! Schema::hasTable('showcase_trend_rules')) {
             return [];
         }
 
@@ -532,8 +543,8 @@ class CatalogRankerService
                 'any_tokens' => $this->decodeTokenArray($row->any_tokens ?? null),
                 'exclude_tokens' => $this->decodeTokenArray($row->exclude_tokens ?? null),
                 'alt_tokens' => $hasAltCols ? $this->decodeTokenArray($row->alt_tokens ?? null) : [],
-                'alt_color' => ($hasAltCols && !empty($row->alt_color)) ? (string) $row->alt_color : null,
-                'category_l1' => !empty($row->category_l1) ? (string) $row->category_l1 : null,
+                'alt_color' => ($hasAltCols && ! empty($row->alt_color)) ? (string) $row->alt_color : null,
+                'category_l1' => ! empty($row->category_l1) ? (string) $row->category_l1 : null,
                 'rank' => max(1, min(20, (int) ($row->rank ?? 10))),
                 'source' => (string) ($row->source ?? 'llm'),
             ];
@@ -543,55 +554,12 @@ class CatalogRankerService
     }
 
     /**
-     * @return array{0: array<int, string>, 1: array<int, bool>}
-     */
-    private function loadCategoryMaps(): array
-    {
-        if (!Schema::hasTable('categories')) {
-            return [[], []];
-        }
-
-        $cats = DB::table('categories')->select(['id', 'parent_id', 'slug'])->get();
-        $parentMap = [];
-        $slugMap = [];
-        foreach ($cats as $c) {
-            $id = (int) $c->id;
-            $parentMap[$id] = $c->parent_id !== null ? (int) $c->parent_id : null;
-            $slugMap[$id] = (string) $c->slug;
-        }
-
-        $catToL1 = [];
-        $luggageCatIds = [];
-        foreach ($slugMap as $id => $slug) {
-            $cur = $id;
-            $guard = 0;
-            $isLuggage = false;
-            while (isset($slugMap[$cur]) && $guard < 10) {
-                if (preg_match('/luggage|suitcase|travel-bag|trolley/i', $slugMap[$cur]) === 1) {
-                    $isLuggage = true;
-                }
-                if ($parentMap[$cur] === null || !isset($slugMap[$parentMap[$cur]])) {
-                    break;
-                }
-                $cur = $parentMap[$cur];
-                $guard++;
-            }
-            $catToL1[$id] = $slugMap[$cur];
-            if ($isLuggage) {
-                $luggageCatIds[$id] = true;
-            }
-        }
-
-        return [$catToL1, $luggageCatIds];
-    }
-
-    /**
      * @return array<int, string>
      */
     private function decodeTokenArray(mixed $json): array
     {
         $arr = is_string($json) ? json_decode($json, true) : (is_array($json) ? $json : []);
-        if (!is_array($arr)) {
+        if (! is_array($arr)) {
             return [];
         }
 
@@ -618,12 +586,12 @@ class CatalogRankerService
     }
 
     /**
-     * @param array<int, string> $tokens
+     * @param  array<int, string>  $tokens
      */
     private function allTokensMatch(string $haystack, array $tokens): bool
     {
         foreach ($tokens as $tok) {
-            if (!$this->tokenMatches($haystack, $tok)) {
+            if (! $this->tokenMatches($haystack, $tok)) {
                 return false;
             }
         }
@@ -632,7 +600,7 @@ class CatalogRankerService
     }
 
     /**
-     * @param array<int, string> $tokens
+     * @param  array<int, string>  $tokens
      */
     private function anyTokenMatches(string $haystack, array $tokens): bool
     {
@@ -647,11 +615,11 @@ class CatalogRankerService
 
     private function tokenMatches(string $haystack, string $token): bool
     {
-        if ($token === '' || !str_contains($haystack, $token)) {
+        if ($token === '' || ! str_contains($haystack, $token)) {
             return false;
         }
         if (preg_match('/^[a-z0-9.\-]+$/', $token) === 1 && strlen($token) <= 6) {
-            return preg_match('/(?<![a-z0-9])' . preg_quote($token, '/') . '(?![a-z0-9])/', $haystack) === 1;
+            return preg_match('/(?<![a-z0-9])'.preg_quote($token, '/').'(?![a-z0-9])/', $haystack) === 1;
         }
 
         return true;
