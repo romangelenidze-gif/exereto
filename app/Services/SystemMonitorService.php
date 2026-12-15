@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Services\Monitoring\DailyDigest;
+use App\Services\Monitoring\HealthHistory;
 use Carbon\CarbonInterval;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -40,6 +42,8 @@ class SystemMonitorService
     private static bool $recordingSlow = false;
 
     private static int $slowWritesThisRequest = 0;
+
+    public function __construct(private readonly DailyDigest $digest) {}
 
     public static function registerHooks(Application $app): void
     {
@@ -829,158 +833,13 @@ class SystemMonitorService
         ];
     }
 
-    /** @return array{lines: list<string>, warning: ?string, failed: bool} */
-    private function digestTasks(?int $snapshotRunId): array
-    {
-        $now = now('UTC');
-        $runs = Schema::hasTable('system_task_runs')
-            ? DB::table('system_task_runs')
-                ->where('started_at', '>=', $now->copy()->startOfDay())
-                ->orderByDesc('id')
-                ->get(['id', 'command', 'status', 'duration_ms', 'started_at', 'finished_at'])
-                ->unique('command')->keyBy('command')
-            : collect();
-
-        $import = $runs->get('feeds:sync-all');
-        $warning = match ($import?->status) {
-            'ok' => $snapshotRunId === $import->id && $import->finished_at !== null
-                ? null : 'Импорт завершён без нового снимка каталога.',
-            'running' => 'Импорт ещё выполняется.',
-            'failed' => 'Импорт завершился с ошибкой.',
-            default => 'Сегодня запуск импорта не зарегистрирован.',
-        };
-        $lines = [];
-        $failed = false;
-        foreach ($runs as $r) {
-            if (in_array($r->command, ['sitemap:generate', 'prices:notify-drops'], true)
-                && ($import?->status !== 'ok' || ! $import->finished_at || $r->started_at < $import->finished_at)) {
-                continue;
-            }
-            $icon = match ($r->status) {
-                'ok' => '✅', 'failed' => '❌', default => '⏳',
-            };
-            $failed = $failed || $r->status === 'failed';
-            $duration = $r->duration_ms === null ? '—' : ($r->duration_ms >= 60000
-                ? round($r->duration_ms / 60000, 1).' мин' : round($r->duration_ms / 1000, 1).' с');
-            $lines[] = "{$icon} <code>".e($r->command)."</code> ({$duration})";
-        }
-
-        return ['lines' => $lines, 'warning' => $warning, 'failed' => $failed];
-    }
-
-    /**
-     * Формирование компактного утреннего дайджеста в Telegram.
-     */
     public function buildDailyDigestHtml(bool $withLiveLlm = true): string
     {
-        $m = $this->collectHealthMetrics(true);
-        $m['llm']['translations_24h'] = LlmStatistics::translations()['last_24h'] ?? 0;
-        $llmProbe = $withLiveLlm ? $this->probeLlmLive() : null;
-        $feedStats = $this->computeFeedStats();
-        $tasks = $this->digestTasks($feedStats['run_id']);
+        $metrics = $this->collectHealthMetrics(true);
+        $metrics['llm']['translations_24h'] = LlmStatistics::translations()['last_24h'] ?? 0;
+        $probe = $withLiveLlm ? $this->probeLlmLive() : null;
 
-        // Статистика 24ч по снимкам
-        $avgMs = $m['http']['ms'] ?? 0;
-        $p95Ms = $m['http']['ms'] ?? 0;
-        $downtimeChecks = 0;
-        $totalChecks = 0;
-        $activity = [];
-        if (Schema::hasTable('system_health_snapshots')) {
-            $snaps = DB::table('system_health_snapshots')
-                ->where('captured_at', '>=', now()->subDay())
-                ->orderBy('captured_at')
-                ->get(['captured_at', 'http_status', 'http_ms', 'ram_used_pct', 'meta']);
-            $activity = ServerActivity::summarize($snaps);
-            $totalChecks = $snaps->count();
-            $times = [];
-            foreach ($snaps as $s) {
-                if ($s->http_status !== null && (int) $s->http_status !== 200) {
-                    $downtimeChecks++;
-                }
-                if ($s->http_ms !== null) {
-                    $times[] = (int) $s->http_ms;
-                }
-            }
-            if ($times !== []) {
-                sort($times);
-                $avgMs = (int) round(array_sum($times) / count($times));
-                $p95Ms = $times[(int) min(count($times) - 1, floor(count($times) * 0.95))];
-            }
-        }
-
-        $hasProblems = $tasks['failed'] || $tasks['warning'] !== null
-            || ($m['currency']['stale'] ?? true)
-            || ! empty($feedStats['drops'])
-            || ($m['queues']['failed'] > 0)
-            || ! $m['infra']['meili_ok']
-            || ($m['http']['status'] !== 200)
-            || ($llmProbe !== null && ! $llmProbe['ok'])
-            || ($downtimeChecks > 0);
-
-        $headerEmoji = $hasProblems ? '🟡' : '🟢';
-        $dateStr = now()->timezone('Asia/Tbilisi')->format('d.m.Y H:i');
-
-        $lines = [];
-        $lines[] = "{$headerEmoji} <b>Exereto — Утренняя сводка ({$dateStr})</b>";
-        $lines[] = '';
-        $lines[] = '<b>🌐 Сайт (24ч):</b> HTTP '.($m['http']['status'] ?? '—')
-            ." | avg {$avgMs} мс | p95 {$p95Ms} мс"
-            .($downtimeChecks > 0 ? " | ⚠️ сбоев: {$downtimeChecks}/{$totalChecks}" : ' | сбоев: 0');
-
-        if ($llmProbe !== null) {
-            $llmIcon = $llmProbe['ok'] ? '✅' : '❌';
-            $lines[] = "<b>🤖 LLM Gemini:</b> {$llmIcon} {$llmProbe['model']} ({$llmProbe['ms']} мс) | переведено 24ч: <b>{$m['llm']['translations_24h']}</b> | warn: {$m['llm']['warnings_24h']}";
-        } else {
-            $lines[] = "<b>🤖 LLM:</b> {$m['llm']['gemini_model']} | переведено 24ч: <b>{$m['llm']['translations_24h']}</b> | warn: {$m['llm']['warnings_24h']}";
-        }
-
-        $lines[] = "<b>⚙️ Очереди:</b> pending {$m['queues']['pending']} | failed <b>{$m['queues']['failed']}</b> | Meilisearch: ".($m['infra']['meili_ok'] ? 'OK' : '❌ DOWN');
-        $lines[] = '<b>EUR/GEL:</b> '.($m['currency']['rate'] ?? '—').' с '.($m['currency']['date'] ?? '—')
-            .(($m['currency']['stale'] ?? true) ? ' ⚠️ Проверьте обновление' : '');
-        if ($tasks['warning'] !== null) {
-            $lines[] = '⚠️ '.$tasks['warning'];
-        }
-        $lines[] = '<b>📦 Каталог:</b> '.($feedStats['captured_at'] === null
-            ? 'нет сохранённого снимка'
-            : number_format($feedStats['total_active'], 0, '.', ' ').' активных товаров ('.count($feedStats['counts_map']).' фидов)'
-                .' · '.($tasks['warning'] !== null ? 'прошлый снимок ' : 'снимок ').$feedStats['captured_at'].' UTC');
-
-        if (! empty($feedStats['drops'])) {
-            foreach ($feedStats['drops'] as $d) {
-                $lines[] = "   ⚠️ Просадка <b>{$d['feed']}</b>: {$d['prev']} → {$d['now']} ({$d['delta_pct']}%)";
-            }
-        }
-
-        $lines[] = '<b>🖥 VPS:</b> Load '.($m['infra']['load_1m'] ?? '—')
-            .' | RAM '.($m['infra']['ram_used_pct'] ?? '—').'%'
-            .' | Disk '.($m['infra']['disk_used_pct'] ?? '—').'%'
-            .' | /dev/shm '.($m['infra']['shm_used_pct'] ?? '—').'%'
-            .' | Redis '.($m['infra']['redis_mb'] ?? '—').' МБ';
-
-        if (isset($activity['peak_read_rate'])) {
-            $hitRate = isset($activity['hit_pct']) ? $activity['hit_pct'].'%' : 'н/д';
-            $lines[] = "<b>InnoDB (24ч):</b> кеш {$hitRate} | пик чтений {$activity['peak_read_rate']}/с в {$activity['peak_time']} UTC";
-        }
-        if (isset($activity['swap_in'], $activity['swap_out'])) {
-            $lines[] = '<b>SWAP (24ч):</b> прочитано '.number_format($activity['swap_in'], 0, '.', ' ')
-                .' | записано '.number_format($activity['swap_out'], 0, '.', ' ').' стр.';
-        }
-
-        $lines[] = "<b>🔎 Логи и тормоза (24ч):</b> ошибок {$m['logs']['errors_24h']} | медленных запросов/SQL: {$m['slow']['last_24h']}";
-
-        if ($tasks['lines'] !== []) {
-            $lines[] = '';
-            $lines[] = '<b>🌙 Ночные задачи (с 00:00 UTC):</b>';
-            foreach ($tasks['lines'] as $tl) {
-                $lines[] = $tl;
-            }
-        }
-
-        $dashUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/').'/admin/system-command-center';
-        $lines[] = '';
-        $lines[] = "<a href=\"{$dashUrl}\">Открыть Командный пункт →</a>";
-
-        return implode("\n", $lines);
+        return $this->digest->render($metrics, $this->computeFeedStats(), HealthHistory::lastDay(), $probe);
     }
 
     public function sendTelegramAlert(string $dedupKey, string $title, string $body, int $cooldownMinutes = 60): bool
@@ -1044,45 +903,7 @@ class SystemMonitorService
     {
         $live = $this->collectLiveMetrics(false);
 
-        // Последний снимок HTTP-пробы
-        $latestSnap = null;
-        $snapshots24h = [];
-        $activity = [];
-        $httpStats24h = ['avg_ms' => null, 'p95_ms' => null, 'max_ms' => null, 'downtime' => 0, 'total' => 0];
-
-        if (Schema::hasTable('system_health_snapshots')) {
-            $rows = DB::table('system_health_snapshots')
-                ->where('captured_at', '>=', now()->subDay())
-                ->orderBy('captured_at')
-                ->get();
-
-            $activity = ServerActivity::summarize($rows);
-            $times = [];
-            foreach ($rows as $row) {
-                $latestSnap = $row;
-                $httpStats24h['total']++;
-                if ($row->http_status !== null && (int) $row->http_status !== 200) {
-                    $httpStats24h['downtime']++;
-                }
-                if ($row->http_ms !== null) {
-                    $times[] = (int) $row->http_ms;
-                }
-                $snapshots24h[] = [
-                    'time' => substr((string) $row->captured_at, 11, 5),
-                    'http_status' => $row->http_status,
-                    'http_ms' => (int) ($row->http_ms ?? 0),
-                    'load_1m' => (float) ($row->load_1m ?? 0),
-                    'errors_15m' => (int) ($row->errors_15m ?? 0),
-                    'slow_15m' => (int) ($row->slow_events_15m ?? 0),
-                ];
-            }
-            if ($times !== []) {
-                sort($times);
-                $httpStats24h['avg_ms'] = (int) round(array_sum($times) / count($times));
-                $httpStats24h['p95_ms'] = $times[(int) min(count($times) - 1, floor(count($times) * 0.95))];
-                $httpStats24h['max_ms'] = end($times);
-            }
-        }
+        $history = HealthHistory::lastDay();
 
         // Последние запуски каждой отслеживаемой команды + история 12 последних
         $latestTasks = [];
@@ -1145,10 +966,10 @@ class SystemMonitorService
 
         return [
             'live' => $live,
-            'latest_snap' => $latestSnap ? (array) $latestSnap : null,
-            'http_stats_24h' => $httpStats24h,
-            'activity' => $activity,
-            'snapshots_24h' => array_slice($snapshots24h, -48), // последние 48 точек (~4 ч при шаге 5 мин)
+            'latest_snap' => $history->latest(),
+            'http_stats_24h' => $history->http,
+            'activity' => $history->activity,
+            'snapshots_24h' => $history->chart(),
             'latest_tasks' => $latestTasks,
             'recent_tasks' => $recentTasks,
             'feed_stats' => $this->computeFeedStats(),

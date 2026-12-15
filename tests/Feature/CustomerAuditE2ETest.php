@@ -121,12 +121,39 @@ class CustomerAuditE2ETest extends TestCase
         $this->artisan('audit:redact-credentials')->expectsOutput('Preview: matched=1 updated=0 skipped=0')->assertSuccessful();
         $this->assertSame(2, (clone $events)->where('details', $details)->count());
 
-        $this->artisan('audit:redact-credentials --apply')->expectsOutput('Apply: matched=1 updated=1 skipped=0')->assertSuccessful();
+        $this->artisan('audit:redact-credentials --apply --expect=18')
+            ->expectsOutput('Aborted: expected=18 matched=1 updated=0 skipped=0')->assertFailed();
+        $this->assertSame(2, (clone $events)->where('details', $details)->count());
+
+        $this->artisan('audit:redact-credentials --apply --expect=1')->expectsOutput('Apply: matched=1 updated=1 skipped=0')->assertSuccessful();
         $this->assertSame($details, (clone $events)->where('auditable_type', Customer::class)->value('details'));
         $clean = (clone $events)->where('auditable_type', User::class)->value('details');
         $this->assertSame(['name' => 'Alex', 'metadata' => ['preserved' => true]], json_decode($clean, true));
 
         $this->artisan('audit:redact-credentials --apply')->expectsOutput('Apply: matched=0 updated=0 skipped=0')->assertSuccessful();
+    }
+
+    public function test_audit_cleanup_checks_all_batches_before_writing(): void
+    {
+        $event = [
+            'action' => 'Legacy user event',
+            'auditable_type' => User::class,
+            'auditable_id' => $this->admin->id,
+            'details' => '{"remember_token":"old-token","name":"Alex"}',
+        ];
+        foreach (array_chunk(array_fill(0, 251, $event), 100) as $batch) {
+            DB::table('audit_logs')->insert($batch);
+        }
+        $events = DB::table('audit_logs')->where('action', $event['action']);
+
+        $this->artisan('audit:redact-credentials --apply --expect=oops')->assertExitCode(2);
+        $this->artisan('audit:redact-credentials --apply --expect=250')->assertFailed();
+        $this->assertSame(251, (clone $events)->where('details', $event['details'])->count());
+
+        $this->artisan('audit:redact-credentials --apply --expect=251')
+            ->expectsOutput('Apply: matched=251 updated=251 skipped=0')->assertSuccessful();
+        $this->assertSame(251, $events->count());
+        $this->assertSame(0, $events->where('details', 'like', '%remember_token%')->count());
     }
 
     public function test_audit_history_can_be_displayed_after_retiring_order_models(): void
