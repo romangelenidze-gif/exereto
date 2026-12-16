@@ -28,18 +28,18 @@ class FeedSearchSync
     }
 
     /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,total_ms:int} */
-    public function preview(string $feed): array
+    public function preview(string $feed, ?FeedSearchDifferences $differences = null): array
     {
-        return $this->reconcile($feed, preview: true);
+        return $this->reconcile($feed, preview: true, differences: $differences);
     }
 
     /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,total_ms:int} */
-    private function reconcile(string $feed, bool $preview): array
+    private function reconcile(string $feed, bool $preview, ?FeedSearchDifferences $differences = null): array
     {
         $started = hrtime(true);
         $index = app(CatalogIndex::class);
         try {
-            $snapshot = new FeedIndexSnapshot($feed, $index);
+            $snapshot = new FeedIndexSnapshot($feed, $index, $differences);
             $stats = [
                 'created' => 0, 'changed' => 0, 'unchanged' => 0,
                 'read_ms' => (int) round((hrtime(true) - $started) / 1e6),

@@ -76,6 +76,34 @@ class FeedSearchSyncTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/\b(insert|update|delete|deep_link|merchant_url)\b/i', $sql);
     }
 
+    public function test_field_preview_counts_only_changed_documents_without_exposing_values(): void
+    {
+        $one = $this->product(1);
+        $two = $this->product(2);
+        $same = $this->product(3);
+        $hidden = $this->product(4, ['cascade_hidden' => true]);
+        $this->product(5);
+        unset($one['category_id']);
+        $one['price'] = 1.99;
+        $two['price'] = 2.99;
+        $two['title_ru'] = 'private title';
+        $two['legacy'] = null;
+        $two['spec_tags'] = ['private tag'];
+        $this->index->expects($this->once())->method('getDocuments')
+            ->willReturn($this->page([$one, $two, array_reverse($same, true), $hidden]));
+        $this->index->expects($this->never())->method('addDocuments');
+        $this->index->expects($this->never())->method('deleteDocuments');
+        $this->artisan('feeds:preview-search demo --fields')
+            ->expectsOutputToContain('create=1 update=2 unchanged=1 delete=1')
+            ->expectsOutputToContain('category_id | different=0 missing=1 extra=0')
+            ->expectsOutputToContain('legacy | different=0 missing=0 extra=1')
+            ->expectsOutputToContain('price | different=2 missing=0 extra=0')
+            ->expectsOutputToContain('spec_tags | different=1 missing=0 extra=0')
+            ->expectsOutputToContain('title_ru | different=1 missing=0 extra=0')
+            ->doesntExpectOutputToContain('private')
+            ->assertSuccessful();
+    }
+
     public function test_delta_replaces_complete_documents_and_removes_only_indexed_hidden_or_inactive_ids(): void
     {
         $same = $this->product(1);

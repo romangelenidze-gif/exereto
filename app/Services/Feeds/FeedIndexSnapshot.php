@@ -14,8 +14,11 @@ final class FeedIndexSnapshot
     /** @var array<int, string> Only binary fingerprints survive each page. */
     private array $remaining = [];
 
-    public function __construct(private readonly string $feed, CatalogIndex $index)
-    {
+    public function __construct(
+        private readonly string $feed,
+        CatalogIndex $index,
+        private readonly ?FeedSearchDifferences $differences = null,
+    ) {
         $query = (new DocumentsQuery)->setLimit(500)
             ->setFilter(['feed = '.CatalogIndexQuery::meiliQuote($feed)]);
 
@@ -27,6 +30,7 @@ final class FeedIndexSnapshot
             }
 
             $this->remaining[$id] = self::fingerprint($document);
+            $this->differences?->remember($document);
         }
     }
 
@@ -40,7 +44,10 @@ final class FeedIndexSnapshot
         }
         unset($this->remaining[$id]);
 
-        return $previous === self::fingerprint($document) ? 'unchanged' : 'changed';
+        $changed = $previous !== self::fingerprint($document);
+        $this->differences?->compare($document, $changed);
+
+        return $changed ? 'changed' : 'unchanged';
     }
 
     /** @return list<int> Only confirmed inactive or hidden rows of this feed may be removed. */
