@@ -21,6 +21,10 @@ class GroupFeedVariantsCommand extends Command
         $onlyFeed = $this->option('feed') ? (string) $this->option('feed') : null;
         $dryRun = (bool) $this->option('dry-run');
 
+        if ($dryRun) {
+            $baseline = memory_get_usage();
+            memory_reset_peak_usage();
+        }
         $stats = $grouper->process($onlyFeed, $dryRun);
 
         $mode = $dryRun ? '[DRY-RUN] ' : '';
@@ -39,14 +43,19 @@ class GroupFeedVariantsCommand extends Command
             $stats['updated_rows'],
         ));
 
-        if (!$dryRun && $this->option('sync-meili') && config('scout.driver') === 'meilisearch') {
+        if ($dryRun) {
+            $this->info(sprintf('PHP peak=%.1f MiB | growth=%.1f MiB | Search changes=%d',
+                memory_get_peak_usage() / 1048576, (memory_get_peak_usage() - $baseline) / 1048576, count($stats['changed_ids'])));
+        }
+
+        if (! $dryRun && $this->option('sync-meili') && config('scout.driver') === 'meilisearch') {
             $changedIds = array_values(array_unique($stats['changed_ids']));
             if ($changedIds !== []) {
-                $this->info('Синхронизация ' . count($changedIds) . ' изменённых товаров с Meilisearch...');
-                foreach (array_chunk($changedIds, 2000) as $idChunk) {
+                $this->info('Синхронизация '.count($changedIds).' изменённых товаров с Meilisearch...');
+                foreach (array_chunk($changedIds, max(1, (int) config('scout.chunk.searchable', 500))) as $idChunk) {
                     FeedProduct::query()
                         ->whereIn('id', $idChunk)
-                        ->where('is_active', true)
+                        ->visible()
                         ->get()
                         ->searchable();
                 }
