@@ -186,6 +186,7 @@ class NightlyCatalogTest extends TestCase
         config([
             'feeds.feeds' => ['one' => $feed, 'two' => $feed],
             'scout.driver' => 'meilisearch',
+            'scout.queue' => false,
         ]);
         $calls = [];
         $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
@@ -198,8 +199,11 @@ class NightlyCatalogTest extends TestCase
             });
         $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
         $sync->setLaravel($this->app);
-        $sync->method('call')->willReturnCallback(static function (string $command) use (&$calls): int {
+        $sync->method('call')->willReturnCallback(function (string $command, array $arguments) use (&$calls): int {
             $calls[] = $command;
+            if ($command === 'feeds:deduplicate') {
+                $this->assertSame(['one', 'two'], $arguments['--defer-search']);
+            }
 
             return 0;
         });
@@ -211,6 +215,31 @@ class NightlyCatalogTest extends TestCase
             'feeds:deduplicate', 'feeds:enrich-specs', 'index:one', 'index:two',
         ], array_slice($calls, 0, 8));
         $this->assertSame('feeds:audit', end($calls));
+    }
+
+    public function test_partial_import_defers_search_only_for_fully_grouped_feeds(): void
+    {
+        $feed = ['enabled' => true, 'url' => 'https://example.test'];
+        config([
+            'feeds.feeds' => ['one' => $feed, 'two' => $feed, 'three' => $feed],
+            'scout.driver' => 'meilisearch',
+            'scout.queue' => false,
+        ]);
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->once()->with('one');
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $deferred = null;
+        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$deferred): int {
+            if ($command === 'feeds:deduplicate') {
+                $deferred = $arguments['--defer-search'] ?? [];
+            }
+
+            return (int) (($command === 'feeds:import' && $arguments['feed'] === 'two')
+                || ($command === 'feeds:group-variants' && $arguments['--feed'] === 'three'));
+        });
+        $this->assertSame(1, $sync->run(new ArrayInput([]), new BufferedOutput));
+        $this->assertSame(['one'], $deferred);
     }
 
     public static function stages(): array

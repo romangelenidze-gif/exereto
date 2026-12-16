@@ -2,8 +2,9 @@
 
 namespace App\Services\Feeds;
 
-use App\Models\FeedProduct;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class FeedDeduplicator
 {
@@ -12,24 +13,20 @@ class FeedDeduplicator
     public function __construct(private readonly OfferGroupResolver $resolver) {}
 
     /**
-     * @return array{
-     *   restored:int,
-     *   hidden:int,
-     *   offer_groups:int,
-     *   updated:int,
-     *   groups:array<string, array<int, string>>
-     * }
+     * @param  list<string>  $deferredFeeds
+     * @return array{restored:int,hidden:int,offer_groups:int,updated:int,groups:array<string,list<string>>,scan_ms:int,candidates:int}
      */
-    public function run(bool $syncScout = true, bool $dryRun = false): array
+    public function run(bool $syncScout = true, bool $dryRun = false, array $deferredFeeds = [], ?OfferMeasureAudit $audit = null): array
     {
+        $started = hrtime(true);
         [$components, $previous] = $this->scan();
-        $updates = [];
-        $searchable = [];
-        $remove = [];
-        $hidden = $restored = $groups = 0;
+        $scanMs = (int) round((hrtime(true) - $started) / 1e6);
+        $changes = new OfferGroupChanges($dryRun, $syncScout && config('scout.driver') === 'meilisearch', $deferredFeeds);
+        $hidden = $groups = $candidates = 0;
 
         foreach ($this->candidateBatches($components) as $batch) {
-            $rows = $this->loadCandidates($batch);
+            $rows = $this->loadCandidates($batch, $audit !== null);
+            $candidates += count($rows);
             foreach ($batch as $keys) {
                 $targets = $this->resolver->resolve($keys, $rows);
                 if ($targets === []) {
@@ -37,44 +34,33 @@ class FeedDeduplicator
                 }
 
                 $groups++;
+                $audit?->inspect($targets, $rows);
                 foreach ($targets as $id => $target) {
                     unset($previous[$id]);
                     $hidden += $target['cascade_hidden'];
                     $row = $rows[$id];
-                    if (! $this->hasChanged($row, $target)) {
-                        continue;
-                    }
-
-                    $updates[] = ['id' => $id] + $target;
-                    if (! $target['cascade_hidden']) {
-                        $restored += (int) $row->cascade_hidden;
-                        $searchable[] = $id;
-                    } elseif (! $row->cascade_hidden) {
-                        $remove[] = $id;
+                    if ($this->hasChanged($row, $target)) {
+                        $changes->record($id, $target, (bool) $row->cascade_hidden, $row->feed);
                     }
                 }
             }
             unset($rows);
         }
+        unset($components);
 
-        foreach ($previous as $id => $wasHidden) {
-            $updates[] = ['id' => $id] + OfferGroupResolver::UNGROUPED;
-            $restored += (int) $wasHidden;
-            $searchable[] = $id;
+        foreach ($previous as $id => [$wasHidden, $feed]) {
+            $changes->record($id, OfferGroupResolver::UNGROUPED, $wasHidden, $feed);
         }
-
-        if (! $dryRun && $updates !== []) {
-            $this->bulkUpdate($updates);
-            if ($syncScout && config('scout.driver') === 'meilisearch') {
-                $this->syncSearch($searchable, $remove);
-            }
-        }
+        unset($previous);
+        $changes->apply();
 
         return [
-            'restored' => $restored,
+            'restored' => $changes->restored,
             'hidden' => $hidden,
             'offer_groups' => $groups,
-            'updated' => count($updates),
+            'updated' => $changes->updated,
+            'scan_ms' => $scanMs,
+            'candidates' => $candidates,
             'groups' => ['cross_store' => ['ean', 'size_ean', 'toy_set']],
         ];
     }
@@ -83,21 +69,26 @@ class FeedDeduplicator
      * Only the importer can reactivate an offer. Collect old group flags in the same scan
      * so dissolved groups can be cleared without reading the full catalog again.
      *
-     * @return array{array<int, array<int, string>>, array<int, bool>}
+     * @return array{array<int, array<int, string>>, array<int, array{bool,string}>}
      */
     private function scan(): array
     {
         $index = new OfferMatchIndex;
         $previous = [];
-        $rows = DB::table('feed_products')
+        $states = [];
+        $query = DB::table('feed_products')
             ->select(['id', 'feed', 'ean', 'brand', 'name', 'sizes', 'cascade_hidden'])
             ->selectRaw('CASE WHEN offer_group_key IS NOT NULL OR offers_count > 1 OR offer_min_price IS NOT NULL OR group_sizes IS NOT NULL THEN 1 ELSE 0 END AS has_group_data')
-            ->where('is_active', true)
-            ->lazyById(5000);
+            ->where('is_active', true);
+        if ($query->getConnection() instanceof MySqlConnection) {
+            $query->forceIndex('PRIMARY');
+        }
 
-        foreach ($rows as $row) {
+        foreach ($query->lazyById(5000) as $row) {
             if ($row->cascade_hidden || $row->has_group_data) {
-                $previous[(int) $row->id] = (bool) $row->cascade_hidden;
+                $hidden = (bool) $row->cascade_hidden;
+                $states[$row->feed][$hidden] ??= [$hidden, $row->feed];
+                $previous[(int) $row->id] = $states[$row->feed][$hidden];
             }
             $index->add($row);
         }
@@ -125,7 +116,7 @@ class FeedDeduplicator
     }
 
     /** @return array<int, object> */
-    private function loadCandidates(array $batch): array
+    private function loadCandidates(array $batch, bool $withMeasures): array
     {
         $ids = [];
         foreach ($batch as $keys) {
@@ -135,11 +126,15 @@ class FeedDeduplicator
         }
         $rows = [];
         foreach (array_chunk($ids, self::CANDIDATE_BATCH) as $chunk) {
-            $products = DB::table('feed_products')->whereIn('id', $chunk)->where('is_active', true)
+            $products = DB::table('feed_products')->whereIntegerInRaw('id', $chunk)->where('is_active', true)
                 ->get([
                     'id', 'feed', 'price', 'in_stock', 'priority_score', 'image_url', 'sizes',
                     'cascade_hidden', 'offer_group_key', 'offers_count', 'offer_min_price', 'group_sizes',
+                    ...($withMeasures ? ['name', 'variant_label'] : []),
                 ]);
+            if ($products->count() !== count($chunk)) {
+                throw new RuntimeException('Active offers changed during deduplication. Re-run after import.');
+            }
             foreach ($products as $row) {
                 $rows[(int) $row->id] = $row;
             }
@@ -159,45 +154,8 @@ class FeedDeduplicator
             || $row->group_sizes !== $target['group_sizes'];
     }
 
-    private function syncSearch(array $searchable, array $remove): void
-    {
-        foreach (array_chunk($searchable, self::CANDIDATE_BATCH) as $chunk) {
-            FeedProduct::query()->visible()->whereKey($chunk)->searchable();
-        }
-        foreach (array_chunk($remove, self::CANDIDATE_BATCH) as $chunk) {
-            FeedProduct::query()->select('id')->whereKey($chunk)->unsearchable();
-        }
-    }
-
     public static function extractToySetKey(string $brand, string $name): ?string
     {
         return OfferMatchIndex::extractToySetKey($brand, $name);
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $updates
-     */
-    protected function bulkUpdate(array $updates): void
-    {
-        foreach (array_chunk($updates, 500) as $chunk) {
-            $ids = [];
-            $cols = ['cascade_hidden', 'offer_group_key', 'offers_count', 'offer_min_price', 'group_sizes'];
-            $cases = [];
-            $bindings = [];
-
-            foreach ($cols as $col) {
-                $parts = [];
-                foreach ($chunk as $item) {
-                    $id = (int) $item['id'];
-                    $ids[$id] = $id;
-                    $parts[] = "WHEN {$id} THEN ?";
-                    $bindings[] = $item[$col];
-                }
-                $cases[] = "`{$col}` = CASE `id` ".implode(' ', $parts).' END';
-            }
-
-            $idList = implode(',', array_values($ids));
-            DB::update('UPDATE `feed_products` SET '.implode(', ', $cases)." WHERE `is_active` = 1 AND `id` IN ({$idList})", $bindings);
-        }
     }
 }

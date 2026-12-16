@@ -8,7 +8,10 @@ final class OfferMatchIndex
     /** @var array<int|string, int|list<int>> */
     private array $buckets = [];
 
-    /** @var array<int, string> */
+    /** @var array<string, int> */
+    private array $storeIds = [];
+
+    /** @var array<int, int> */
     private array $feeds = [];
 
     /** @var array<int, int> */
@@ -27,7 +30,7 @@ final class OfferMatchIndex
             return;
         }
 
-        $this->feeds[$id] = $row->feed;
+        $this->feeds[$id] = $this->storeIds[$row->feed] ??= count($this->storeIds);
         foreach ($keys as $key) {
             if (! isset($this->buckets[$key])) {
                 $this->buckets[$key] = $id;

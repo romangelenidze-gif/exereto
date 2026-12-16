@@ -60,7 +60,11 @@ class SyncAllFeedsCommand extends Command
         }
 
         // Продолжаем обслуживание уже импортированных фидов, сохраняя ошибки до конца цикла.
-        if ($this->runStage('feeds:deduplicate', $failed, ['--no-warm' => true])) {
+        $deduplication = ['--no-warm' => true];
+        if ($syncedFeeds !== [] && config('scout.driver') === 'meilisearch' && ! config('scout.queue')) {
+            $deduplication['--defer-search'] = $syncedFeeds;
+        }
+        if ($this->runStage('feeds:deduplicate', $failed, $deduplication)) {
             $this->runStage('feeds:enrich-specs', $failed);
         }
 

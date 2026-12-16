@@ -1,0 +1,115 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\Feeds\FeedDeduplicator;
+use App\Services\Feeds\OfferMeasureAudit;
+use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Laravel\Scout\EngineManager;
+use Laravel\Scout\Engines\Engine;
+use Tests\TestCase;
+
+class OfferDeduplicationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function offer(int $id, string $feed, ?string $ean, array $fields = []): array
+    {
+        return $fields + [
+            'id' => $id, 'feed' => $feed, 'sku' => 'sku-'.$id, 'ean' => $ean,
+            'price' => 10, 'name' => 'Cream', 'in_stock' => true, 'is_active' => true,
+            'search_text' => 'cream', 'deep_link' => 'https://track.test/?id='.$id,
+            'merchant_url' => 'https://merchant.test/'.$id,
+        ];
+    }
+
+    public function test_audit_distinguishes_equivalent_quantities_from_conflicts_among_store_representatives(): void
+    {
+        $id = 0;
+        foreach ([
+            ['0,5 L', '500 ml', true],
+            ['50 ml', '30 ml', true],
+            ['50 g', '50 ml', false],
+            ['25 μλ', '25 ml', true],
+            ['0.05 kg', null, true],
+            ['0.125 kg', '125 g', true],
+        ] as $i => [$first, $second, $available]) {
+            $ean = (string) (1000000000000 + $i);
+            DB::table('feed_products')->insert($this->offer(++$id, 'notos', $ean, ['variant_label' => $first]));
+            DB::table('feed_products')->insert($this->offer(++$id, 'notino', $ean, ['sizes' => json_encode([$second]), 'in_stock' => $available]));
+        }
+        DB::table('feed_products')->insert($this->offer(++$id, 'notos', '1000000000000', ['price' => 12, 'name' => 'Cream 10 ml']));
+        DB::table('feed_products')->insert($this->offer(++$id, 'pharm24', '1000000000000', ['price' => 990, 'name' => 'Cream 20 ml']));
+        $audit = new OfferMeasureAudit;
+        $preview = app(FeedDeduplicator::class)->run(dryRun: true, audit: $audit);
+        $summary = $audit->summary();
+        $this->assertSame([
+            'checked' => 6, 'insufficient' => 1, 'equal' => 1, 'equivalent' => 2,
+            'different_amount' => 1, 'different_type' => 1, 'in_stock_conflicts' => 1,
+        ], $summary['counts']);
+        $this->assertEquals(['notos' => 2, 'notino' => 2], $summary['feeds']);
+        $this->assertCount(2, $summary['examples']);
+        $this->assertStringNotContainsString('https://', implode(' ', $summary['examples']));
+        $this->artisan('feeds:deduplicate --measures')->assertExitCode(2);
+        $this->artisan('feeds:deduplicate --dry-run --measures')
+            ->expectsOutputToContain('different_amount=1')->expectsOutputToContain('in_stock_conflicts=1')->assertSuccessful();
+        $this->assertDatabaseMissing('feed_products', ['cascade_hidden' => 1]);
+        $this->assertSame($preview['updated'], app(FeedDeduplicator::class)->run(false)['updated']);
+        $this->assertSame(0, app(FeedDeduplicator::class)->run(false)['updated']);
+    }
+
+    public function test_only_deferred_stores_skip_immediate_scout_updates_and_removals(): void
+    {
+        config(['scout.driver' => 'meilisearch', 'scout.queue' => false]);
+        foreach ([
+            $this->offer(1, 'one', '0771877904141'),
+            $this->offer(2, 'two', '0771877904141', ['price' => 11]),
+            $this->offer(3, 'two', '4006381333931'),
+            $this->offer(4, 'one', '4006381333931', ['price' => 12]),
+            $this->offer(5, 'one', null, ['cascade_hidden' => true]),
+            $this->offer(6, 'two', null, ['cascade_hidden' => true]),
+        ] as $row) {
+            DB::table('feed_products')->insert($row);
+        }
+        $engine = $this->mock(Engine::class);
+        $this->mock(EngineManager::class)->shouldReceive('engine')->andReturn($engine);
+        $engine->shouldReceive('update')->once()->andReturnUsing(function ($models): void {
+            $this->assertSame([3, 6], $models->modelKeys());
+        });
+        $engine->shouldReceive('delete')->once()->andReturnUsing(function ($models): void {
+            $this->assertSame([2], $models->modelKeys());
+        });
+
+        $this->artisan('feeds:deduplicate', ['--no-warm' => true, '--defer-search' => ['one']])->assertSuccessful();
+        foreach ([1, 2, 3, 4, 5, 6] as $id) {
+            $this->assertDatabaseHas('feed_products', [
+                'id' => $id, 'cascade_hidden' => (int) in_array($id, [2, 4], true),
+                'deep_link' => 'https://track.test/?id='.$id, 'merchant_url' => 'https://merchant.test/'.$id,
+            ]);
+        }
+    }
+
+    public function test_late_write_failure_rolls_back_previous_batches_before_search_publication(): void
+    {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('SQLite trigger required.');
+        }
+
+        config(['scout.driver' => 'meilisearch', 'scout.queue' => false]);
+        $this->mock(EngineManager::class)->shouldNotReceive('engine');
+        foreach (array_chunk(range(1, 501), 50) as $ids) {
+            DB::table('feed_products')->insert(array_map(fn (int $id): array => $this->offer($id, 'one', null, ['cascade_hidden' => true]), $ids));
+        }
+        DB::statement("CREATE TRIGGER reject_last BEFORE UPDATE ON feed_products WHEN OLD.id = 501
+            BEGIN SELECT RAISE(ABORT, 'last batch failed'); END");
+        try {
+            app(FeedDeduplicator::class)->run();
+            $this->fail('The second write must fail.');
+        } catch (QueryException $e) {
+            $this->assertStringContainsString('last batch failed', $e->getMessage());
+        }
+        $this->assertSame(501, DB::table('feed_products')->where('cascade_hidden', true)->count());
+    }
+}
