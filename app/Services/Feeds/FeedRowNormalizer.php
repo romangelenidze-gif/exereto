@@ -146,26 +146,26 @@ final class FeedRowNormalizer
     public static function sortSizes(array $sizes): array
     {
         usort($sizes, static function (array $a, array $b): int {
-            $sa = mb_strtolower(trim((string) ($a['size'] ?? '')));
-            $sb = mb_strtolower(trim((string) ($b['size'] ?? '')));
+            $sa = trim((string) ($a['size'] ?? ''));
+            $sb = trim((string) ($b['size'] ?? ''));
 
-            $oa = self::SIZE_ORDER[$sa] ?? null;
-            $ob = self::SIZE_ORDER[$sb] ?? null;
-
-            if ($oa !== null && $ob !== null) {
-                return $oa <=> $ob;
-            }
-            if ($oa !== null) {
-                return -1;
-            }
-            if ($ob !== null) {
-                return 1;
-            }
-
-            return strnatcasecmp($sa, $sb);
+            return self::compareSizeLabels($sa, $sb);
         });
 
         return $sizes;
+    }
+
+    public static function compareSizeLabels(string $a, string $b): int
+    {
+        $a = mb_strtolower($a);
+        $b = mb_strtolower($b);
+        $left = self::SIZE_ORDER[$a] ?? null;
+        $right = self::SIZE_ORDER[$b] ?? null;
+        if ($left === null && $right === null) {
+            return strnatcasecmp($a, $b);
+        }
+
+        return ($left ?? PHP_INT_MAX) <=> ($right ?? PHP_INT_MAX);
     }
 
     public static function resolveGender(string $suitableFor, string $categoryPath, string $name): ?string

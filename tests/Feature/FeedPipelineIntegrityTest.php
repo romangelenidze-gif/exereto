@@ -232,4 +232,93 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->assertTrue($toys->fresh()->is_active);
         $this->assertSame(80, $mous->fresh()->priority_score);
     }
+
+    public function test_absent_hidden_offer_stays_inactive_and_former_leader_loses_group_metadata(): void
+    {
+        config(['feed_rules.stores.modivo' => []]);
+        $first = $this->variant('FIRST', '50') + ['gtin' => '5702017424736'];
+        $second = $this->variant('SECOND', '60') + ['gtin' => '5702017424736'];
+        $other = $this->variant('OTHER') + ['gtin' => '0771877904141'];
+        $this->importRows('notos', [$first]);
+        $this->importRows('modivo', [$second, $other]);
+        $dedup = app(FeedDeduplicator::class);
+        $dedup->run(false);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'SECOND', 'cascade_hidden' => 1]);
+        $this->travel(2)->seconds();
+        $this->assertSame(1, $this->importRows('modivo', [$other], 0, true)['deactivated']);
+        $dedup->run(false);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'SECOND', 'is_active' => 0]);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'FIRST', 'offers_count' => 1, 'offer_group_key' => null, 'offer_min_price' => null]);
+        $this->assertSame(0, $dedup->run(false)['updated']);
+    }
+
+    public function test_one_cent_difference_beats_priority_and_preserves_each_stores_links(): void
+    {
+        config(['feed_rules.stores.modivo' => []]);
+        foreach (['notos' => '10.00', 'modivo' => '9.99'] as $feed => $price) {
+            $row = $this->variant($feed, $price) + ['gtin' => '5702017424736'];
+            $this->importRows($feed, [$row]);
+        }
+        DB::table('feed_products')->where('feed', 'notos')->update(['priority_score' => 250]);
+        $dedup = app(FeedDeduplicator::class);
+        $dedup->run(false);
+        $this->assertDatabaseHas('feed_products', ['feed' => 'modivo', 'cascade_hidden' => 0, 'offers_count' => 2]);
+        foreach (['notos', 'modivo'] as $feed) {
+            $row = $this->variant($feed);
+            $this->assertDatabaseHas('feed_products', ['feed' => $feed, 'deep_link' => $row['tracking_url'], 'merchant_url' => $row['site_url']]);
+        }
+    }
+
+    public function test_grouping_by_size_ean_handles_transitive_matches_duplicates_and_outliers(): void
+    {
+        $ean = '5702017424736';
+        $other = '0771877904141';
+        $common = ['price' => 50, 'deep_link' => 'https://track.test/x', 'is_active' => true, 'in_stock' => true, 'search_text' => '', 'name' => 'Shoes'];
+        foreach ([
+            ['notos', 'A', $ean, 50, [['size' => 'L', 'stock' => 1]]],
+            ['notos', 'B', $ean, 51, [['size' => 'XS']]],
+            ['modivo', 'C', null, 52, [['size' => 'M', 'ean' => $ean], ['size' => 'XL', 'ean' => $other, 'stock' => 0]]],
+            ['answear', 'D', $other, 53, [['size' => 'S']]],
+            ['public', 'E', $other, 950, []],
+        ] as [$feed,$sku,$code,$price,$sizes]) {
+            FeedProduct::create(['feed' => $feed, 'sku' => $sku, 'ean' => $code, 'price' => $price, 'sizes' => $sizes] + $common);
+        }
+        $dedup = app(FeedDeduplicator::class);
+        $this->assertSame(1, $dedup->run(false)['offer_groups']);
+        $leader = FeedProduct::where('sku', 'A')->sole();
+        $this->assertSame(['S', 'M', 'L'], $leader->group_sizes);
+        $this->assertSame(3, (int) $leader->offers_count);
+        $this->assertSame('ean:'.$other, $leader->offer_group_key);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'B', 'cascade_hidden' => 1, 'offer_group_key' => null]);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'E', 'cascade_hidden' => 0, 'offer_group_key' => null]);
+        $this->assertSame(0, $dedup->run(false)['updated']);
+    }
+
+    public function test_preview_does_not_apply_changes_and_matches_groups_across_database_batches(): void
+    {
+        $base = ['name' => 'Shoes', 'price' => 50, 'deep_link' => 'https://track.test/x', 'search_text' => '', 'is_active' => 1, 'in_stock' => 1];
+        $rows = [];
+        for ($i = 0; $i < 1001; $i++) {
+            $rows[] = ['feed' => 'notos', 'sku' => 'A'.$i, 'ean' => (string) (1000000000000 + $i)] + $base;
+            $rows[] = ['feed' => 'adidas', 'sku' => 'B'.$i, 'ean' => (string) (1000000000000 + $i)] + $base;
+        }
+        foreach (['X', 'Y'] as $sku) {
+            $rows[] = ['feed' => 'notos', 'sku' => $sku, 'ean' => '5702017424736'] + $base;
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('feed_products')->insert($chunk);
+        }
+
+        $this->artisan('feeds:deduplicate --dry-run')
+            ->expectsOutput('Preview: groups=1001 hidden=1001 restored=0 would_update=2002')
+            ->assertSuccessful();
+        $this->assertSame(0, FeedProduct::whereNotNull('offer_group_key')->count());
+        $this->assertSame(0, FeedProduct::where('cascade_hidden', true)->count());
+
+        $stats = app(FeedDeduplicator::class)->run(false);
+        $this->assertSame(2002, $stats['updated']);
+        $this->assertSame(1001, $stats['hidden']);
+        $this->assertSame(2, FeedProduct::whereNull('offer_group_key')->visible()->count());
+        $this->assertSame(0, app(FeedDeduplicator::class)->run(false)['updated']);
+    }
 }
