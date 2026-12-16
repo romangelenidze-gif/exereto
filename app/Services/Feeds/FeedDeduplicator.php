@@ -14,7 +14,7 @@ class FeedDeduplicator
 
     /**
      * @param  list<string>  $deferredFeeds
-     * @return array{restored:int,hidden:int,offer_groups:int,updated:int,groups:array<string,list<string>>,scan_ms:int,candidates:int}
+     * @return array{restored:int,hidden:int,offer_groups:int,updated:int,groups:array<string,list<string>>,scan_ms:int,candidates:int,new_retired_keys:int}
      */
     public function run(bool $syncScout = true, bool $dryRun = false, array $deferredFeeds = [], ?OfferMeasureAudit $audit = null): array
     {
@@ -25,10 +25,11 @@ class FeedDeduplicator
         [$components, $previous] = $this->scan();
         $scanMs = (int) round((hrtime(true) - $started) / 1e6);
         $changes = new OfferGroupChanges($dryRun, $syncScout && config('scout.driver') === 'meilisearch', $deferredFeeds);
+        $packs = new OfferPackGrouping($this->resolver, DB::table('retired_offer_group_keys')->pluck('group_key')->all());
         $hidden = $groups = $candidates = 0;
 
         foreach ($this->candidateBatches($components) as $batch) {
-            $rows = $this->loadCandidates($batch, $audit !== null);
+            $rows = $this->loadCandidates($batch);
             $candidates += count($rows);
             foreach ($batch as $keys) {
                 $targets = $this->resolver->resolve($keys, $rows);
@@ -36,17 +37,18 @@ class FeedDeduplicator
                     continue;
                 }
 
-                if ($audit?->inspect($targets, $rows)) {
-                    // Leave existing flags in $previous so the normal ungrouping path counts their removal.
-                    continue;
-                }
-                $groups++;
-                foreach ($targets as $id => $target) {
-                    unset($previous[$id]);
-                    $hidden += $target['cascade_hidden'];
-                    $row = $rows[$id];
-                    if ($this->hasChanged($row, $target)) {
-                        $changes->record($id, $target, (bool) $row->cascade_hidden, $row->feed);
+                $partition = $packs->partition($targets, $rows);
+                $audit?->inspect($targets, $rows, $partition);
+                // Offers outside the remaining groups are reset through $previous below.
+                foreach ($partition ?? [$targets] as $group) {
+                    $groups++;
+                    foreach ($group as $id => $target) {
+                        unset($previous[$id]);
+                        $hidden += $target['cascade_hidden'];
+                        $row = $rows[$id];
+                        if ($this->hasChanged($row, $target)) {
+                            $changes->record($id, $target, (bool) $row->cascade_hidden, $row->feed);
+                        }
                     }
                 }
             }
@@ -58,7 +60,7 @@ class FeedDeduplicator
             $changes->record($id, OfferGroupResolver::UNGROUPED, $wasHidden, $feed);
         }
         unset($previous);
-        $changes->apply();
+        $changes->apply($packs->newlyRetired());
 
         return [
             'restored' => $changes->restored,
@@ -67,6 +69,7 @@ class FeedDeduplicator
             'updated' => $changes->updated,
             'scan_ms' => $scanMs,
             'candidates' => $candidates,
+            'new_retired_keys' => count($packs->newlyRetired()),
             'groups' => ['cross_store' => ['ean', 'size_ean', 'toy_set']],
         ];
     }
@@ -122,7 +125,7 @@ class FeedDeduplicator
     }
 
     /** @return array<int, object> */
-    private function loadCandidates(array $batch, bool $withMeasures): array
+    private function loadCandidates(array $batch): array
     {
         $ids = [];
         foreach ($batch as $keys) {
@@ -136,7 +139,7 @@ class FeedDeduplicator
                 ->get([
                     'id', 'feed', 'price', 'in_stock', 'priority_score', 'image_url', 'sizes',
                     'cascade_hidden', 'offer_group_key', 'offers_count', 'offer_min_price', 'group_sizes',
-                    ...($withMeasures ? ['name', 'variant_label'] : []),
+                    'ean', 'name', 'variant_label',
                 ]);
             if ($products->count() !== count($chunk)) {
                 throw new RuntimeException('Active offers changed during deduplication. Re-run after import.');

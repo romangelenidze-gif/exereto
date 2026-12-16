@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\Feeds\FeedDeduplicator;
 use App\Services\Feeds\OfferMeasureAudit;
 use App\Services\Feeds\OfferSeparationPreview;
+use App\Services\PriceHistoryService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +57,73 @@ class OfferDeduplicationTest extends TestCase
         $this->assertDatabaseCount('feed_product_price_history', 2);
         $this->expectException(\InvalidArgumentException::class);
         app(FeedDeduplicator::class)->run(audit: new OfferMeasureAudit(new OfferSeparationPreview));
+    }
+
+    public function test_matching_packs_keep_their_own_minimum_and_history_when_another_pack_disappears(): void
+    {
+        $ean = '0771877904141';
+        $base = ['offer_group_key' => 'ean:'.$ean, 'offers_count' => 3, 'offer_min_price' => 8];
+        foreach ([
+            $this->offer(1, 'notino', $ean, ['sizes' => '["500 ml"]', 'cascade_hidden' => 1] + $base),
+            $this->offer(2, 'pharm24', $ean, ['name' => 'Cream 0.5 L', 'price' => 12, 'cascade_hidden' => 1] + $base),
+            $this->offer(3, 'galeriedebeaute', $ean, ['name' => 'Cream 100 ml', 'price' => 8] + $base),
+        ] as $row) {
+            DB::table('feed_products')->insert($row);
+        }
+        $history = app(PriceHistoryService::class);
+        $history->snapshot('2026-12-15');
+        $this->artisan('feeds:deduplicate --dry-run --preview-separation')
+            ->expectsOutputToContain('new_retired_keys=1')
+            ->expectsOutputToContain('compatible_groups=1')
+            ->expectsOutputToContain('compatible_offers=2')
+            ->expectsOutputToContain('single_offers=1')
+            ->expectsOutputToContain('additional_visible=1')
+            ->expectsOutputToContain('would_update=3')->assertSuccessful();
+        $this->assertDatabaseCount('retired_offer_group_keys', 0);
+        $service = app(FeedDeduplicator::class);
+        $this->assertSame(3, $service->run(false)['updated']);
+        $this->assertDatabaseHas('retired_offer_group_keys', ['group_key' => 'ean:'.$ean]);
+        $pack = DB::table('feed_products')->where('id', 1)->value('offer_group_key');
+        $this->assertStringStartsWith('pack:'.$ean.':', $pack);
+        foreach ([1, 2] as $id) {
+            $this->assertDatabaseHas('feed_products', [
+                'id' => $id, 'cascade_hidden' => $id - 1, 'offer_group_key' => $pack, 'offers_count' => 2,
+                'offer_min_price' => 10, 'deep_link' => 'https://track.test/?id='.$id, 'merchant_url' => 'https://merchant.test/'.$id,
+            ]);
+        }
+        $this->assertDatabaseHas('feed_products', [
+            'id' => 3, 'cascade_hidden' => 0, 'offer_group_key' => null, 'offers_count' => 1, 'offer_min_price' => null,
+        ]);
+        $snapshot = $history->snapshot('2026-12-16');
+        $this->assertSame(2, $snapshot['initial']);
+        $this->assertSame(0, $snapshot['drops']);
+        $this->assertDatabaseCount('feed_product_price_history', 3);
+        $this->assertDatabaseHas('feed_product_price_history', ['price_key' => 'g:ean:'.$ean, 'price' => 8]);
+        $this->assertDatabaseHas('feed_product_price_history', ['price_key' => 'g:'.$pack, 'price' => 10, 'previous_price' => null]);
+        $this->assertDatabaseHas('feed_product_price_history', ['price_key' => 'p:galeriedebeaute:sku-3', 'price' => 8]);
+        $this->assertSame(0, $service->run(false)['updated']);
+        DB::table('feed_products')->where('id', 3)->update(['is_active' => false]);
+        $this->assertSame(0, $service->run(false)['updated']);
+        $this->assertDatabaseHas('feed_products', ['id' => 1, 'offer_group_key' => $pack]);
+    }
+
+    public function test_mass_and_volume_form_distinct_comparisons_and_ambiguous_offers_stay_individual(): void
+    {
+        $ean = '4006381333931';
+        foreach ([
+            ['name' => 'Cream 50 ml'], ['sizes' => '["50 ml"]'],
+            ['name' => 'Cream 50 g'], ['sizes' => '["50 g"]'],
+            ['variant_label' => '50 g'], ['sizes' => '["50 g"]', 'name' => 'Cream 50 ml'],
+            ['sizes' => '["50 g","100 g"]'],
+        ] as $i => $fields) {
+            DB::table('feed_products')->insert($this->offer($i + 1, 'store'.$i, $ean, $fields));
+        }
+        $stats = app(FeedDeduplicator::class)->run(false);
+        $this->assertSame(2, $stats['offer_groups']);
+        $keys = DB::table('feed_products')->orderBy('id')->pluck('offer_group_key', 'id');
+        $this->assertNotSame($keys[1], $keys[3]);
+        $this->assertSame([$keys[1], $keys[1], $keys[3], $keys[3], null, null, null], $keys->values()->all());
+        $this->assertSame(2, $stats['hidden']);
     }
 
     private function offer(int $id, string $feed, ?string $ean, array $fields = []): array
@@ -173,6 +241,8 @@ class OfferDeduplicationTest extends TestCase
         foreach (array_chunk(range(1, 501), 50) as $ids) {
             DB::table('feed_products')->insert(array_map(fn (int $id): array => $this->offer($id, 'one', null, ['cascade_hidden' => true]), $ids));
         }
+        DB::table('feed_products')->insert($this->offer(502, 'two', '0771877904141', ['name' => 'Cream 15 ml']));
+        DB::table('feed_products')->insert($this->offer(503, 'three', '0771877904141', ['name' => 'Cream 30 ml']));
         DB::statement("CREATE TRIGGER reject_last BEFORE UPDATE ON feed_products WHEN OLD.id = 501
             BEGIN SELECT RAISE(ABORT, 'last batch failed'); END");
         try {
@@ -181,6 +251,7 @@ class OfferDeduplicationTest extends TestCase
         } catch (QueryException $e) {
             $this->assertStringContainsString('last batch failed', $e->getMessage());
         }
+        $this->assertDatabaseCount('retired_offer_group_keys', 0);
         $this->assertSame(501, DB::table('feed_products')->where('cascade_hidden', true)->count());
     }
 }

@@ -100,8 +100,8 @@ class SpecNormalizer
         return self::measureSources($product)->current();
     }
 
-    /** @return \Generator<string, array{type:string,num:string,unit:string,canonical:string}> First recognized measure per source in priority order. */
-    public static function measureSources(object $product): \Generator
+    /** @return \Generator<string, array{type:string,num:string,unit:string,canonical:string}> Sources in priority order. With $allSizes, the sizes key may repeat. */
+    public static function measureSources(object $product, bool $allSizes = false): \Generator
     {
         $name = trim((string) ($product->name ?? ''));
         $rawSizes = $product->sizes ?? null;
@@ -113,7 +113,9 @@ class SpecNormalizer
                     $parsed = self::parseMeasureFromText((string) $val, $name);
                     if ($parsed !== null) {
                         yield 'sizes' => $parsed;
-                        break;
+                        if (! $allSizes) {
+                            break;
+                        }
                     }
                 }
             }

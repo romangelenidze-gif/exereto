@@ -25,7 +25,7 @@ final class OfferMeasureAudit
      * @param  array<int, array<string, mixed>>  $targets
      * @param  array<int, object>  $rows
      */
-    public function inspect(array $targets, array $rows): bool
+    public function inspect(array $targets, array $rows, ?array $partition = null): void
     {
         $this->counts['checked']++;
         $this->inspectLeader($targets, $rows);
@@ -43,7 +43,7 @@ final class OfferMeasureAudit
             }
 
             $known++;
-            $key = self::quantityKey($measure);
+            $key = OfferPackGrouping::quantityKey($measure);
             $types[$measure['type']] = true;
             $labels[$measure['canonical']] = true;
             $quantities[$key] = true;
@@ -62,22 +62,18 @@ final class OfferMeasureAudit
             default => 'different_amount',
         };
         $this->counts[$kind]++;
+        if ($partition !== null) {
+            $this->separation?->record($targets, $rows, $known, $partition);
+        }
         if (count($quantities) < 2) {
-            return false;
+            return;
         }
 
         $this->counts['in_stock_conflicts'] += (int) (count($available) > 1);
         foreach ($stores as $feed => $_) {
             $this->feeds[$feed] = ($this->feeds[$feed] ?? 0) + 1;
         }
-        $directConflict = $this->inspectEvidence($offers, $kind, array_keys($quantities));
-        if ($directConflict && $this->separation !== null) {
-            $this->separation->record($targets, $rows, $known);
-
-            return true;
-        }
-
-        return false;
+        $this->inspectEvidence($offers, $kind, array_keys($quantities));
     }
 
     /** Only count a switch within the same stored group, with exactly one previous leader. */
@@ -110,7 +106,7 @@ final class OfferMeasureAudit
     }
 
     /** @param array<int, object> $offers */
-    private function inspectEvidence(array $offers, string $kind, array $keys): bool
+    private function inspectEvidence(array $offers, string $kind, array $keys): void
     {
         if ($kind === 'different_amount' && count($keys) === 2) {
             $values = array_map(static fn (string $key): float => (float) explode(':', $key, 2)[1], $keys);
@@ -126,11 +122,11 @@ final class OfferMeasureAudit
             $sources = iterator_to_array(SpecNormalizer::measureSources($row));
             $local = $sources['sizes'] ?? $sources['name'] ?? null;
             if ($local !== null) {
-                $direct[self::quantityKey($local)] = true;
+                $direct[OfferPackGrouping::quantityKey($local)] = true;
             }
             $values = $parts = [];
             foreach ($sources as $field => $measure) {
-                $values[self::quantityKey($measure)] = true;
+                $values[OfferPackGrouping::quantityKey($measure)] = true;
                 $parts[] = $field.'='.$measure['canonical'];
             }
             $disagreement = $disagreement || count($values) > 1;
@@ -138,7 +134,7 @@ final class OfferMeasureAudit
                 $parts[] = '[possible split]';
                 $split = true;
             }
-            $examples[self::quantityKey(reset($sources))] ??= "{$row->feed}#{$id} ".implode(' ', $parts);
+            $examples[OfferPackGrouping::quantityKey(reset($sources))] ??= "{$row->feed}#{$id} ".implode(' ', $parts);
         }
         $this->evidence['feed_conflicts'] += (int) (count($direct) > 1);
         $this->evidence['source_disagreement'] += (int) $disagreement;
@@ -146,8 +142,6 @@ final class OfferMeasureAudit
         if (count($this->examples[$kind] ?? []) < 3) {
             $this->examples[$kind][] = $kind.' | '.implode(' | ', array_slice($examples, 0, 3));
         }
-
-        return count($direct) > 1;
     }
 
     /** A number next to a measured size can be a split decimal. Never reconstruct it from sorted data. */
@@ -162,18 +156,6 @@ final class OfferMeasureAudit
         }
 
         return false;
-    }
-
-    /** Compare in ml, g or pieces without rounding fractional pack sizes. */
-    private static function quantityKey(array $measure): string
-    {
-        [$integer, $fraction] = array_pad(explode('.', $measure['num'], 2), 2, '');
-        if (in_array($measure['unit'], ['l', 'kg'], true)) {
-            $integer .= substr(str_pad($fraction, 3, '0'), 0, 3);
-            $fraction = substr($fraction, 3);
-        }
-
-        return $measure['type'].':'.ltrim($integer, '0').'.'.rtrim($fraction, '0');
     }
 
     /** @return array{counts:array<string,int>,feeds:array<string,int>,evidence:array<string,int>,examples:list<string>} */

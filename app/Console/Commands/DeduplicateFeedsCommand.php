@@ -38,6 +38,7 @@ class DeduplicateFeedsCommand extends Command
         if ($preview) {
             if ($separation !== null) {
                 $this->info('[DRY-RUN] После разделения конфликтующих групп');
+                $this->line("  new_retired_keys={$stats['new_retired_keys']}");
                 foreach ($separation->summary() as $name => $count) {
                     $this->line("  {$name}={$count}");
                 }

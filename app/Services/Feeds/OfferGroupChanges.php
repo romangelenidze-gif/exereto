@@ -51,13 +51,19 @@ final class OfferGroupChanges
         }
     }
 
-    public function apply(): void
+    /** @param list<string> $retireKeys */
+    public function apply(array $retireKeys = []): void
     {
-        if ($this->updates === []) {
+        if ($this->dryRun || ($this->updates === [] && $retireKeys === [])) {
             return;
         }
 
-        DB::transaction(function (): void {
+        DB::transaction(function () use ($retireKeys): void {
+            foreach (array_chunk($retireKeys, self::WRITE_BATCH) as $keys) {
+                DB::table('retired_offer_group_keys')->insert(array_map(
+                    static fn (string $key): array => ['group_key' => $key], $keys
+                ));
+            }
             foreach (array_chunk($this->updates, self::WRITE_BATCH, true) as $chunk) {
                 $this->write($chunk);
             }
