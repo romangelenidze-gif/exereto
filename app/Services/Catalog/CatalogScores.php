@@ -49,6 +49,12 @@ final class CatalogScores
         return count($this->ids);
     }
 
+    /** @return array<int, int> Final scores keyed by product ID for unordered index reads. */
+    public function byId(): array
+    {
+        return array_combine($this->ids, $this->scores);
+    }
+
     public function applyDecay(): void
     {
         // A brand's sorted subsequence for one root is also its ranking in that root.

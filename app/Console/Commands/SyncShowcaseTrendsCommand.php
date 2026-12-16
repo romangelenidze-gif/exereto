@@ -20,8 +20,9 @@ class SyncShowcaseTrendsCommand extends Command
 
         $result = $syncService->sync($dryRun);
 
-        if (!$result['ok']) {
-            $this->error('Ошибка синка трендов: ' . ($result['error'] ?? 'unknown'));
+        if (! $result['ok']) {
+            $this->error('Ошибка синка трендов: '.($result['error'] ?? 'unknown'));
+
             return self::FAILURE;
         }
 
@@ -47,11 +48,12 @@ class SyncShowcaseTrendsCommand extends Command
                     $r['alt_color'] ?? '-',
                 ], $preview)
             );
+
             return self::SUCCESS;
         }
 
-        if (!$this->option('no-rebuild')) {
-            $this->call('showcase:rebuild');
+        if (! $this->option('no-rebuild')) {
+            return $this->call('showcase:rebuild');
         }
 
         return self::SUCCESS;

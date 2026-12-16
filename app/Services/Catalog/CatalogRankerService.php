@@ -2,13 +2,11 @@
 
 namespace App\Services\Catalog;
 
-use App\Models\FeedProduct;
 use App\Services\Feeds\ColorNormalizer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use Meilisearch\Client;
 
 /**
  * Единый ранжировщик каталога (/product-search и страницы категорий):
@@ -27,7 +25,7 @@ class CatalogRankerService
     private const ALT_TRIGGER_EXACT_THRESHOLD = 4;
 
     /**
-     * @return array{total: int, updated_db: int, exact_matched_rules: int, alt_matched_rules: int, synced_meili: bool}
+     * @return array{total: int, updated_db: int, exact_matched_rules: int, alt_matched_rules: int, synced_meili: bool, updated_meili:int}
      */
     public function recomputeAndSync(bool $syncMeili = true): array
     {
@@ -38,13 +36,13 @@ class CatalogRankerService
                 'exact_matched_rules' => 0,
                 'alt_matched_rules' => 0,
                 'synced_meili' => false,
+                'updated_meili' => 0,
             ];
         }
 
         $start = hrtime(true);
         $result = $this->calculate();
         $calculated = hrtime(true);
-        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $result['altCacheForHome'], now()->addHours(36));
 
         // Обновляем статистику совпадений в showcase_trend_rules
         $rules = $result['rules'];
@@ -82,14 +80,14 @@ class CatalogRankerService
             DB::statement("UPDATE feed_products SET catalog_score = CASE id {$caseSql} END WHERE id IN ({$idList})");
         }
 
-        // Быстрый partial-sync только одного поля catalog_score в Meilisearch
         $saved = hrtime(true);
-        $syncedMeili = false;
-        if ($syncMeili && $result['scores']->count() > 0) {
-            $syncedMeili = $this->syncScoresToMeilisearch($result['scores']);
+        $search = null;
+        if ($syncMeili && config('scout.driver') === 'meilisearch') {
+            $search = app(CatalogScoreSync::class)->reconcile($result['scores']);
         }
 
         $searched = hrtime(true);
+        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $result['altCacheForHome'], now()->addHours(36));
         TrendBrandIndex::publish($result['topBrands']);
         Log::info('Catalog ranking timings', [
             'calculation_ms' => (int) round(($calculated - $start) / 1e6),
@@ -97,6 +95,9 @@ class CatalogRankerService
             'search_ms' => (int) round(($searched - $saved) / 1e6),
             'products' => $result['scores']->count(),
             'changed' => $updated,
+            'meili_changed' => $search['changed'] ?? null,
+            'meili_read_ms' => $search['read_ms'] ?? null,
+            'meili_write_ms' => $search['write_ms'] ?? null,
         ]);
 
         return [
@@ -104,12 +105,13 @@ class CatalogRankerService
             'updated_db' => $updated,
             'exact_matched_rules' => count($exactRuleCounts),
             'alt_matched_rules' => count($altRuleCounts),
-            'synced_meili' => $syncedMeili,
+            'synced_meili' => $search !== null,
+            'updated_meili' => $search['changed'] ?? 0,
         ];
     }
 
-    /** @return array{total:int, would_update:int, exact_matched_rules:int, alt_matched_rules:int} */
-    public function preview(): array
+    /** @return array{total:int, would_update:int, meili_changes:?int, meili_read_ms:?int, exact_matched_rules:int, alt_matched_rules:int} */
+    public function preview(bool $checkMeili = false): array
     {
         $result = $this->calculate();
         $changed = 0;
@@ -117,9 +119,13 @@ class CatalogRankerService
             $changed += count($batch);
         }
 
+        $search = $checkMeili ? app(CatalogScoreSync::class)->reconcile($result['scores'], preview: true) : null;
+
         return [
             'total' => $result['scores']->count(),
             'would_update' => $changed,
+            'meili_changes' => $search['changed'] ?? null,
+            'meili_read_ms' => $search['read_ms'] ?? null,
             'exact_matched_rules' => count($result['exactRuleCounts']),
             'alt_matched_rules' => count($result['altRuleCounts']),
         ];
@@ -392,43 +398,6 @@ class CatalogRankerService
         $scores->applyDecay();
 
         return compact('scores', 'rules', 'exactRuleCounts', 'altRuleCounts', 'altCacheForHome', 'topBrands');
-    }
-
-    private function syncScoresToMeilisearch(CatalogScores $scores): bool
-    {
-        $host = (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
-        $key = (string) config('scout.meilisearch.key');
-        if ($host === '') {
-            return false;
-        }
-
-        try {
-            $client = new Client($host, $key ?: null);
-            $index = $client->index((new FeedProduct)->searchableAs());
-            $lastTaskUid = null;
-
-            foreach ($scores->batches(5000) as $chunk) {
-                $docs = [];
-                foreach ($chunk as $id => $score) {
-                    $docs[] = [
-                        'id' => (int) $id,
-                        'catalog_score' => (int) $score,
-                    ];
-                }
-                $task = $index->updateDocuments($docs, 'id');
-                $lastTaskUid = $task['taskUid'] ?? null;
-            }
-
-            if ($lastTaskUid !== null) {
-                $client->waitForTask($lastTaskUid, 180000, 500);
-            }
-
-            return true;
-        } catch (\Throwable $e) {
-            Log::warning('CatalogRankerService: Meilisearch partial sync failed', ['error' => $e->getMessage()]);
-
-            return false;
-        }
     }
 
     /**
