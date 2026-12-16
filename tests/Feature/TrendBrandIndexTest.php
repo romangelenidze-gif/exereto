@@ -208,6 +208,7 @@ class TrendBrandIndexTest extends TestCase
         Cache::put('unrelated', 'preserved');
         $this->mock(AwinFeedImporter::class)->shouldReceive('import')->once()->andReturn([
             'total' => 1, 'imported' => 1, 'skipped' => 0, 'deactivated' => 0, 'deactivation_skipped' => false,
+            'invalid_rows' => 0, 'filtered_rows' => 0, 'merged_rows' => 0,
         ]);
         $this->mock(FeedEntityLocalizer::class)->shouldReceive('dispatchMissingTranslations')->once()->andReturn(0);
         $this->artisan('feeds:import', ['feed' => 'demo', '--no-warm' => true])->assertSuccessful();

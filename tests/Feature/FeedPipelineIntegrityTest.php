@@ -55,13 +55,18 @@ class FeedPipelineIntegrityTest extends TestCase
         $row2 = ['11307-2', '2', '', 'Svoora', 'Svoora Wooden Top', 'https://track.test/2', '12,50', '', 'Y', 'Ξύλινα Παιχνίδια > Κλασικά', '', '', 'https://img.test/0771877904141.jpg', ''];
         $garbage = ['11307-3', '3', '', 'Chicco', 'Μπιμπέρο 260ml', 'https://track.test/3', '9,90', '', 'Y', 'Βρεφικά > Μπιμπέρο', '', '', 'https://img.test/8058664000001.jpg', ''];
 
-        $writeCsv([$row1, $row2, $garbage]);
+        $invalid = $row1;
+        $invalid[5] = '';
+        $writeCsv([$row1, $row2, $garbage, $invalid]);
 
         $importer = app(AwinFeedImporter::class);
 
         $stats1 = $importer->import('toysgr', $this->tmpCsv);
         $this->assertSame(2, $stats1['imported']);
-        $this->assertSame(1, $stats1['skipped']);
+        $this->assertSame(2, $stats1['skipped']);
+        $this->assertSame(1, $stats1['invalid_rows']);
+        $this->assertSame(1, $stats1['filtered_rows']);
+        $this->assertSame(0, $stats1['merged_rows']);
         $this->assertSame(2, FeedProduct::where('feed', 'toysgr')->count());
 
         $p1 = FeedProduct::where('feed', 'toysgr')->where('sku', '11307-1')->firstOrFail();
@@ -69,9 +74,10 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->assertSame('5702017424736', $p1->ean);
         $this->assertCount(2, $p1->image_urls);
 
-        // Повторный прогон не создаёт дублей
+        DB::table('feed_products')->where('id', $p1->id)->update(['cascade_hidden' => true]);
         $importer->import('toysgr', $this->tmpCsv);
         $this->assertSame(2, FeedProduct::where('feed', 'toysgr')->count());
+        $this->assertTrue($p1->fresh()->cascade_hidden);
 
         // Пропавший товар деактивируется
         sleep(1);
@@ -116,7 +122,12 @@ class FeedPipelineIntegrityTest extends TestCase
 
         $stats = $this->importRows('notos', array_fill(0, 5, $rows[0]));
         $this->assertSame(1, $stats['imported']);
+        $this->assertSame(4, $stats['merged_rows']);
+        $this->assertSame(0, $stats['skipped']);
         $this->assertTrue($stats['deactivation_skipped']);
+        $this->assertSame(4, FeedProduct::query()->active()->count());
+        $this->artisan('feeds:import', ['feed' => 'notos', '--source' => $this->tmpCsv, '--no-warm' => true])
+            ->assertFailed();
         $this->assertSame(4, FeedProduct::query()->active()->count());
 
         $this->assertTrue($this->importRows('notos', $rows, 1, true)['deactivation_skipped']);

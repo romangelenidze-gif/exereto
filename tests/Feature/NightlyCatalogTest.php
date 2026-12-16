@@ -13,6 +13,7 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
@@ -189,7 +190,7 @@ class NightlyCatalogTest extends TestCase
             'scout.queue' => false,
         ]);
         $calls = [];
-        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $this->mock(FeedCategoryTiles::class)->shouldNotReceive('warmAll');
         $this->mock(FeedSearchSync::class)->shouldReceive('sync')->twice()
             ->andReturnUsing(static function (string $key) use (&$calls): void {
                 $calls[] = 'index:'.$key;
@@ -213,11 +214,11 @@ class NightlyCatalogTest extends TestCase
         $this->assertSame([
             'feeds:import', 'feeds:import', 'feeds:group-variants', 'feeds:group-variants',
             'feeds:deduplicate', 'feeds:enrich-specs', 'index:one', 'index:two',
-        ], array_slice($calls, 0, 8));
-        $this->assertSame('feeds:audit', end($calls));
+            'feeds:audit',
+        ], $calls);
     }
 
-    public function test_partial_import_defers_search_only_for_fully_grouped_feeds(): void
+    public function test_incomplete_import_collects_feed_errors_and_stops_before_cross_feed_work(): void
     {
         $feed = ['enabled' => true, 'url' => 'https://example.test'];
         config([
@@ -225,26 +226,54 @@ class NightlyCatalogTest extends TestCase
             'scout.driver' => 'meilisearch',
             'scout.queue' => false,
         ]);
-        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
-        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->once()->with('one');
+        $this->mock(FeedCategoryTiles::class)->shouldNotReceive('warmAll');
+        $this->mock(FeedSearchSync::class)->shouldNotReceive('sync');
         $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
         $sync->setLaravel($this->app);
-        $deferred = null;
-        $grouped = [];
-        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$deferred, &$grouped): int {
+        $sync->expects($this->exactly(3))->method('call')->with('feeds:import')
+            ->willReturn(0, 1, 1);
+        $output = new BufferedOutput;
+        $this->assertSame(1, $sync->run(new ArrayInput([]), $output));
+        $this->assertStringContainsString('feeds:import (two), feeds:import (three)', $output->fetch());
+    }
+
+    public function test_skip_import_reconciles_active_feeds_after_enrichment_before_taking_prices(): void
+    {
+        config([
+            'scout.driver' => 'meilisearch', 'scout.queue' => false,
+            'feeds.feeds' => array_fill_keys(['one', 'two', 'inactive', 'disabled'], ['enabled' => true]),
+            'feed_rules.stores.disabled.enabled' => false,
+        ]);
+        foreach (['one', 'two', 'inactive', 'disabled'] as $feed) {
+            DB::table('feed_products')->insert([
+                'feed' => $feed, 'sku' => 'sku', 'name' => 'Item', 'price' => 10, 'currency' => 'EUR',
+                'deep_link' => 'https://example.test', 'search_text' => 'item', 'is_active' => $feed !== 'inactive',
+                'cascade_hidden' => $feed === 'two',
+            ]);
+        }
+        $calls = [];
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->twice()
+            ->andReturnUsing(static function (string $feed) use (&$calls): void {
+                $calls[] = 'index:'.$feed;
+            });
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $sync->method('call')->willReturnCallback(function (string $command, array $arguments) use (&$calls): int {
+            $calls[] = $command;
             if ($command === 'feeds:group-variants') {
-                $grouped[] = $arguments['--feed'];
+                $this->assertArrayNotHasKey('--sync-meili', $arguments);
             }
             if ($command === 'feeds:deduplicate') {
-                $deferred = $arguments['--defer-search'] ?? [];
+                $this->assertEqualsCanonicalizing(['one', 'two', 'disabled'], $arguments['--defer-search']);
             }
 
-            return (int) (($command === 'feeds:import' && $arguments['feed'] === 'two')
-                || ($command === 'feeds:group-variants' && $arguments['--feed'] === 'three'));
+            return 0;
         });
-        $this->assertSame(1, $sync->run(new ArrayInput([]), new BufferedOutput));
-        $this->assertSame(['one', 'three'], $grouped);
-        $this->assertSame(['one'], $deferred);
+        $this->assertSame(0, $sync->run(new ArrayInput(['--skip-import' => true]), new BufferedOutput));
+        $this->assertSame(['feeds:group-variants', 'feeds:deduplicate', 'feeds:enrich-specs'], array_slice($calls, 0, 3));
+        $this->assertEqualsCanonicalizing(['index:one', 'index:two'], array_slice($calls, 3, 2));
+        $this->assertSame(['feeds:audit', 'prices:snapshot'], array_slice($calls, 5, 2));
     }
 
     public static function stages(): array
@@ -254,8 +283,11 @@ class NightlyCatalogTest extends TestCase
             'import' => ['feeds:import', 1],
             'grouping' => ['feeds:group-variants', 1],
             'deduplication exception' => ['feeds:deduplicate', 1],
+            'enrichment' => ['feeds:enrich-specs', 1],
             'snapshot' => ['prices:snapshot', 1],
             'audit' => ['feeds:audit', 1],
+            'autocomplete' => ['autocomplete:rebuild', 1],
+            'tiles' => ['tiles:warm', 1],
             'showcase' => ['showcase:rebuild', 1],
         ];
     }
@@ -263,8 +295,16 @@ class NightlyCatalogTest extends TestCase
     #[DataProvider('stages')]
     public function test_import_exit_code_reflects_embedded_commands(?string $failure, int $expected): void
     {
-        config(['feeds.feeds' => ['demo' => ['enabled' => true, 'url' => 'https://example.test']], 'scout.driver' => 'null']);
-        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        config(['feeds.feeds' => ['demo' => ['enabled' => true, 'url' => 'https://example.test']], 'scout.driver' => 'meilisearch']);
+        Cache::put('home.thematic_blocks.raw.v2', 'previous');
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->with('demo')
+            ->times(in_array($failure, ['feeds:import', 'feeds:group-variants', 'feeds:deduplicate', 'feeds:enrich-specs'], true) ? 0 : 1);
+        $tiles = $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll');
+        if ($failure === 'tiles:warm') {
+            $tiles->once()->andThrow(new \RuntimeException('Test failure'));
+        } else {
+            $tiles->times(in_array($failure, [null, 'showcase:rebuild'], true) ? 1 : 0);
+        }
         $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
         $sync->setLaravel($this->app);
         $sync->method('call')->willReturnCallback(static function (string $command) use ($failure): int {
@@ -291,8 +331,9 @@ class NightlyCatalogTest extends TestCase
         $this->assertGreaterThan(0, $stages[0]['php_start_mib']);
         $this->assertGreaterThanOrEqual($stages[0]['php_start_mib'], $stages[0]['php_peak_mib']);
         $this->assertGreaterThanOrEqual(0, $stages[0]['php_used_growth_mib']);
-        $this->assertContains($failure ?? 'feeds:audit', array_column($stages, 'stage'));
+        $this->assertSame($failure ?? 'showcase:rebuild', end($stages)['stage']);
         if ($failure !== null) {
+            $this->assertSame('previous', Cache::get('home.thematic_blocks.raw.v2'));
             $this->assertDatabaseHas('system_task_runs', ['command' => 'feeds:sync-all', 'status' => 'failed']);
             Http::assertSent(fn ($request) => str_contains($request['text'], $failure));
         } else {

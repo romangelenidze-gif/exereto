@@ -71,9 +71,15 @@ class ImportFeedCommand extends Command
             ['Строк прочитано', 'Загружено', 'Пропущено', 'Деактивировано'],
             [[$stats['total'], $stats['imported'], $stats['skipped'], $stats['deactivated']]]
         );
+        $this->line("Некорректных строк: {$stats['invalid_rows']} | Отсеяно правилами: {$stats['filtered_rows']} | Объединено повторов и вариантов: {$stats['merged_rows']}");
 
         if ($stats['deactivation_skipped']) {
-            $this->warn('Деактивация отсутствующих товаров пропущена (режим теста или малый объём фида).');
+            if ($limit === 0) {
+                $this->error("Фид «{$feed}» ниже порога min_import_ratio. Полученные строки записаны, отсутствующие товары сохранены. Дальнейшая обработка остановлена.");
+
+                return self::FAILURE;
+            }
+            $this->warn('Деактивация отсутствующих товаров пропущена (режим теста).');
         }
 
         $translationsStarted = hrtime(true);

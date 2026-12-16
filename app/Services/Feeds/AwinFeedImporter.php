@@ -13,7 +13,7 @@ class AwinFeedImporter
     protected const UPDATE_COLUMNS = [
         'image_urls', 'model_code', 'ean', 'brand', 'name', 'colour', 'category_path', 'category_top', 'gender', 'price',
         'old_price', 'discount_percent', 'currency', 'rating', 'in_stock', 'priority_score', 'sizes', 'specs',
-        'image_url', 'deep_link', 'merchant_url', 'delivery_cost', 'search_text', 'is_active', 'cascade_hidden',
+        'image_url', 'deep_link', 'merchant_url', 'delivery_cost', 'search_text', 'is_active',
         'last_seen_at', 'updated_at',
     ];
 
@@ -24,7 +24,7 @@ class AwinFeedImporter
     ) {}
 
     /**
-     * @return array{total:int, imported:int, skipped:int, deactivated:int, deactivation_skipped:bool}
+     * @return array{total:int, imported:int, skipped:int, invalid_rows:int, filtered_rows:int, merged_rows:int, deactivated:int, deactivation_skipped:bool}
      */
     public function import(string $feedKey, ?string $source = null, int $limit = 0, bool $forceDeactivate = false): array
     {
@@ -62,7 +62,8 @@ class AwinFeedImporter
 
         $total = 0;
         $validRows = 0;
-        $skipped = 0;
+        $invalidRows = 0;
+        $filteredRows = 0;
         $batch = [];
         $seenSkus = [];
         $variants = $network === 'linkwise' && ($cfg['merge_variants'] ?? true)
@@ -72,10 +73,14 @@ class AwinFeedImporter
 
         foreach ($this->reader->rows($path, $network) as $row) {
             $total++;
-            $mapped = self::mapRow($row, $feedKey, $cfg, $startedAt, $this->gatekeeper);
+            $mapped = self::mapRow($row, $feedKey, $cfg, $startedAt, $this->gatekeeper, $filteredByRules);
 
             if ($mapped === null) {
-                $skipped++;
+                if ($filteredByRules) {
+                    $filteredRows++;
+                } else {
+                    $invalidRows++;
+                }
 
                 continue;
             }
@@ -127,17 +132,19 @@ class AwinFeedImporter
                 ->update(['is_active' => false, 'updated_at' => $startedAt]);
         }
 
-        Log::info('Feed import finished', [
-            'feed' => $feedKey, 'total' => $total, 'valid_rows' => $validRows, 'imported' => $imported, 'skipped' => $skipped, 'deactivated' => $deactivated,
-        ]);
-
-        return [
+        $stats = [
             'total' => $total,
             'imported' => $imported,
-            'skipped' => $skipped,
+            'skipped' => $invalidRows + $filteredRows,
+            'invalid_rows' => $invalidRows,
+            'filtered_rows' => $filteredRows,
+            'merged_rows' => $validRows - $imported,
             'deactivated' => $deactivated,
             'deactivation_skipped' => $deactivationSkipped,
         ];
+        Log::info('Feed import finished', ['feed' => $feedKey, 'valid_rows' => $validRows] + $stats);
+
+        return $stats;
     }
 
     protected function flush(array $batch): int
@@ -158,8 +165,10 @@ class AwinFeedImporter
         string $feedKey,
         array $cfg,
         string $seenAt,
-        ?FeedImportGatekeeper $gatekeeper = null
+        ?FeedImportGatekeeper $gatekeeper = null,
+        ?bool &$filteredByRules = null,
     ): ?array {
+        $filteredByRules = false;
         $gatekeeper ??= app(FeedImportGatekeeper::class);
         $network = strtolower((string) ($cfg['network'] ?? 'awin'));
 
@@ -172,6 +181,8 @@ class AwinFeedImporter
         }
 
         if (! $gatekeeper->shouldImport($feedKey, $mapped)) {
+            $filteredByRules = true;
+
             return null;
         }
 

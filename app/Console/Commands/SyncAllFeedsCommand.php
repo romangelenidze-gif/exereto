@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
@@ -12,93 +13,132 @@ use Illuminate\Support\Facades\Schema;
 
 class SyncAllFeedsCommand extends Command
 {
-    protected $signature = 'feeds:sync-all {--skip-import : Пропустить загрузку фидов (только группировка, каскад, автокомплит и прогрев)}';
+    protected $signature = 'feeds:sync-all {--skip-import : Выполнить обработку и сверку индекса по текущим данным без загрузки фидов}';
 
     protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> каскад -> Meilisearch -> автокомплит -> прогрев кэша';
 
     public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
     {
         $started = microtime(true);
-        $feeds = (array) config('feeds.feeds', []);
         $failed = [];
-        $syncedFeeds = [];
+        $imported = [];
 
         if (! $this->option('skip-import')) {
-            $imported = [];
-            foreach ($feeds as $key => $cfg) {
-                $ruleEnabled = config("feed_rules.stores.{$key}.enabled", true);
-                if (empty($cfg['enabled']) || ! $ruleEnabled || empty($cfg['url'])) {
-                    continue;
-                }
-
-                $this->info("=== Импорт: {$key} ===");
-                if ($this->runStage('feeds:import', $failed, ['feed' => $key, '--no-warm' => true], $key)) {
-                    $imported[] = $key;
-                }
+            $imported = $this->importFeeds($failed);
+            if ($failed !== []) {
+                return $this->stopCycle($failed);
             }
-            // Validate inherited measures only after later feeds have refreshed or withdrawn their offers.
-            foreach ($imported as $key) {
-                if ($this->runStage('feeds:group-variants', $failed, ['--feed' => $key], $key)) {
-                    $syncedFeeds[] = $key;
-                }
-            }
-            if ($syncedFeeds === [] && $failed === []) {
+            if ($imported === []) {
                 return $this->reportFailure('Нет включённых фидов с URL для импорта.');
             }
-        } else {
-            $this->runStage('feeds:group-variants', $failed, ['--sync-meili' => true]);
-        }
-
-        // Продолжаем обслуживание уже импортированных фидов, сохраняя ошибки до конца цикла.
-        $deduplication = ['--no-warm' => true];
-        if ($syncedFeeds !== [] && config('scout.driver') === 'meilisearch' && ! config('scout.queue')) {
-            $deduplication['--defer-search'] = $syncedFeeds;
-        }
-        if ($this->runStage('feeds:deduplicate', $failed, $deduplication)) {
-            $this->runStage('feeds:enrich-specs', $failed);
-        }
-
-        // Compare final offer prices, visibility, sizes and enriched spec tags.
-        if (config('scout.driver') === 'meilisearch') {
-            foreach ($syncedFeeds as $key) {
-                try {
-                    $this->info("Синхронизация Meilisearch для «{$key}»...");
-                    SystemMonitorService::measureFeedStage('meilisearch', static fn () => $search->sync($key), $key);
-                } catch (\Throwable $e) {
-                    $failed[] = "meilisearch ({$key})";
-                    Log::error("SyncAllFeeds: Meilisearch {$key}", ['error' => $e->getMessage()]);
-                    $this->error("Meilisearch {$key}: {$e->getMessage()}");
-                }
+            // Inherited measures depend on offers from all stores.
+            foreach ($imported as $key) {
+                $this->runStage('feeds:group-variants', $failed, ['--feed' => $key], $key);
             }
+        } else {
+            $this->runStage('feeds:group-variants', $failed);
+        }
+        if ($failed !== []) {
+            return $this->stopCycle($failed);
         }
 
-        if (Schema::hasTable('feed_product_price_history')) {
-            $this->runStage('prices:snapshot', $failed);
+        $searchFeeds = [];
+        $deduplication = ['--no-warm' => true];
+        if (config('scout.driver') === 'meilisearch') {
+            // Deduplication also changes active offers outside the downloaded feeds.
+            $active = FeedProduct::query()->active()->distinct()->pluck('feed')->all();
+            $searchFeeds = $imported ?: array_values(array_filter($active, $this->feedEnabled(...)));
+            if ($searchFeeds === []) {
+                return $this->reportFailure('Нет активных фидов для сверки индекса.');
+            }
+            $deduplication['--defer-search'] = array_values(array_unique([...$imported, ...$active]));
         }
-        if (Schema::hasTable('autocomplete_entries')) {
-            $this->runStage('autocomplete:rebuild', $failed);
+        if (! $this->runStage('feeds:deduplicate', $failed, $deduplication)
+            || ! $this->runStage('feeds:enrich-specs', $failed)) {
+            return $this->stopCycle($failed);
         }
 
-        $this->info('=== Прогрев кэша категорий (EN / RU / KA) ===');
+        $this->syncSearch($search, $searchFeeds, $failed);
+        $this->runStage('feeds:audit', $failed);
+        if ($failed !== []) {
+            return $this->stopCycle($failed);
+        }
+        if (Schema::hasTable('feed_product_price_history') && ! $this->runStage('prices:snapshot', $failed)) {
+            return $this->stopCycle($failed);
+        }
+        if (Schema::hasTable('autocomplete_entries') && ! $this->runStage('autocomplete:rebuild', $failed)) {
+            return $this->stopCycle($failed);
+        }
+
+        $this->info('=== Прогрев кэша категорий и поиска ===');
         try {
             SystemMonitorService::measureFeedStage('tiles:warm', static fn () => $categoryTiles->warmAll());
         } catch (\Throwable $e) {
             Log::error('SyncAllFeeds: ошибка прогрева категорий', ['error' => $e->getMessage()]);
-            $failed[] = 'прогрев категорий';
+
+            return $this->stopCycle(['tiles:warm']);
         }
 
+        if (! $this->runStage('showcase:rebuild', $failed)) {
+            return $this->stopCycle($failed);
+        }
         Cache::forget('home.brand_showcases.v1');
         Cache::forget('home.thematic_blocks.raw.v2');
-        $this->runStage('showcase:rebuild', $failed);
-        $this->runStage('feeds:audit', $failed);
 
         $elapsed = round(microtime(true) - $started, 1);
-        $this->info("Ночной цикл завершён за {$elapsed} сек. Импортировано фидов: ".count($syncedFeeds).' | Ошибок: '.count($failed));
-        if ($failed !== []) {
-            return $this->reportFailure('Не выполнено: '.implode(', ', $failed));
-        }
+        $this->info("Ночной цикл завершён за {$elapsed} сек. Импортировано фидов: ".count($imported).' | Ошибок: 0');
 
         return self::SUCCESS;
+    }
+
+    private function feedEnabled(string $feed): bool
+    {
+        return config("feeds.feeds.{$feed}.enabled", false) && config("feed_rules.stores.{$feed}.enabled", true);
+    }
+
+    /**
+     * @param  list<string>  $failed
+     * @return list<string>
+     */
+    private function importFeeds(array &$failed): array
+    {
+        $imported = [];
+        foreach ((array) config('feeds.feeds', []) as $key => $cfg) {
+            if (! $this->feedEnabled($key) || empty($cfg['url'])) {
+                continue;
+            }
+
+            $this->info("=== Импорт: {$key} ===");
+            if ($this->runStage('feeds:import', $failed, ['feed' => $key, '--no-warm' => true], $key)) {
+                $imported[] = $key;
+            }
+        }
+
+        return $imported;
+    }
+
+    /**
+     * @param  list<string>  $feeds
+     * @param  list<string>  $failed
+     */
+    private function syncSearch(FeedSearchSync $search, array $feeds, array &$failed): void
+    {
+        foreach ($feeds as $key) {
+            try {
+                $this->info("Синхронизация Meilisearch для «{$key}»...");
+                SystemMonitorService::measureFeedStage('meilisearch', static fn () => $search->sync($key), $key);
+            } catch (\Throwable $e) {
+                $failed[] = "meilisearch ({$key})";
+                Log::error("SyncAllFeeds: Meilisearch {$key}", ['error' => $e->getMessage()]);
+                $this->error("Meilisearch {$key}: {$e->getMessage()}");
+            }
+        }
+    }
+
+    /** @param list<string> $failed */
+    private function stopCycle(array $failed): int
+    {
+        return $this->reportFailure('Не выполнено: '.implode(', ', $failed).'. Цикл остановлен, выполненные изменения сохранены.');
     }
 
     private function reportFailure(string $reason): int
