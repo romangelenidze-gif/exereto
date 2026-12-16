@@ -34,6 +34,7 @@ class ImportFeedCommand extends Command
             ? "Тестовый импорт фида «{$feed}» (лимит: {$limit} товаров)..."
             : "Импорт фида «{$feed}»...");
 
+        $start = hrtime(true);
         try {
             $stats = $importer->import($feed, $this->option('source') ?: null, $limit, $forceDeactivate);
         } catch (\Throwable $e) {
@@ -43,6 +44,7 @@ class ImportFeedCommand extends Command
             return self::FAILURE;
         }
 
+        $importedAt = hrtime(true);
         Cache::forget(TrendBrandIndex::CACHE_KEY);
 
         // Отсекаем нецелевые разделы (Home, посуда, декор)
@@ -74,16 +76,27 @@ class ImportFeedCommand extends Command
             $this->warn('Деактивация отсутствующих товаров пропущена (режим теста или малый объём фида).');
         }
 
+        $translationsStarted = hrtime(true);
         $dispatched = $localizer->dispatchMissingTranslations($feed, false);
         if ($dispatched > 0) {
             $this->info("Поставлено в очередь на перевод новых сущностей: {$dispatched}.");
         }
 
+        $classificationStarted = hrtime(true);
         if ($this->call('feeds:classify-categories', [
             '--feed' => $feed, '--skip-report' => (bool) $this->option('no-warm'),
         ]) !== self::SUCCESS) {
             return self::FAILURE;
         }
+
+        Log::info('Feed import timings', [
+            'feed' => $feed,
+            'products' => $stats['imported'],
+            'download_and_import_ms' => (int) round(($importedAt - $start) / 1e6),
+            'cleanup_ms' => (int) round(($translationsStarted - $importedAt) / 1e6),
+            'translation_dispatch_ms' => (int) round(($classificationStarted - $translationsStarted) / 1e6),
+            'classification_ms' => (int) round((hrtime(true) - $classificationStarted) / 1e6),
+        ]);
 
         if ($this->option('no-warm')) {
             $this->info('Индексация и прогрев кэша пропущены (--no-warm).');

@@ -6,7 +6,6 @@ use App\Jobs\TranslateFeedEntitiesJob;
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class FeedEntityLocalizer
 {
@@ -353,7 +352,7 @@ class FeedEntityLocalizer
     {
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = self::normalizeGreekHomoglyphs($text);
-        if (!self::containsGreek($text)) {
+        if (! self::containsGreek($text)) {
             return [];
         }
 
@@ -387,7 +386,7 @@ class FeedEntityLocalizer
         if (in_array($lastNorm, self::COLOR_NORMS, true)) {
             $colorWord = (string) array_pop($words);
             if ($words !== [] && EntityTranslation::normalizeKey((string) end($words)) === 'παστελ') {
-                $colorWord = array_pop($words) . ' ' . $colorWord;
+                $colorWord = array_pop($words).' '.$colorWord;
             }
             $head = trim(implode(' ', $words));
 
@@ -426,7 +425,7 @@ class FeedEntityLocalizer
      * Переводит любую строку (заголовок, цвет, характеристику) через словарь Gemini (entity_translations) и CORE_LEXICON.
      * Сперва проверяет перевод всей строки целиком, затем переводит греческие спаны на месте.
      *
-     * @param array<string, array<string, string|EntityTranslation>> $dict
+     * @param  array<string, array<string, string|EntityTranslation>>  $dict
      */
     public static function translateTextWithDictionary(string $text, string $locale, array $dict = []): string
     {
@@ -440,11 +439,11 @@ class FeedEntityLocalizer
         // 1. Сначала проверяем, есть ли в entity_translations готовый перевод всей строки целиком
         // (до проверки containsGreek, чтобы переводились английские цвета и specs вроде "Core Black")
         $fullMatch = self::lookupInDict($text, $locale, $dict);
-        if ($fullMatch !== null && !self::containsGreek($fullMatch)) {
+        if ($fullMatch !== null && ! self::containsGreek($fullMatch)) {
             return $fullMatch;
         }
 
-        if (!self::containsGreek($text)) {
+        if (! self::containsGreek($text)) {
             return $text;
         }
 
@@ -456,7 +455,7 @@ class FeedEntityLocalizer
 
                 // Проверяем спан целиком до отделения цвета
                 $direct = self::lookupInDict($fullSpan, $locale, $dict);
-                if ($direct !== null && !self::containsGreek($direct)) {
+                if ($direct !== null && ! self::containsGreek($direct)) {
                     return $direct;
                 }
 
@@ -489,7 +488,7 @@ class FeedEntityLocalizer
 
         // 1. Точное совпадение в базе Gemini (entity_translations)
         $exact = self::lookupInDict($span, $locale, $dict);
-        if ($exact !== null && !self::containsGreek($exact)) {
+        if ($exact !== null && ! self::containsGreek($exact)) {
             return $exact;
         }
 
@@ -513,7 +512,7 @@ class FeedEntityLocalizer
             for ($len = $maxWindow; $len >= 2; $len--) {
                 $subPhrase = implode(' ', array_slice($words, $i, $len));
                 $found = self::lookupInDict($subPhrase, $locale, $dict);
-                if ($found !== null && !self::containsGreek($found)) {
+                if ($found !== null && ! self::containsGreek($found)) {
                     $matchedPhrase = $found;
                     $matchedLen = $len;
                     break;
@@ -523,6 +522,7 @@ class FeedEntityLocalizer
             if ($matchedPhrase !== null) {
                 $resultWords[] = $matchedPhrase;
                 $i += $matchedLen;
+
                 continue;
             }
 
@@ -530,7 +530,7 @@ class FeedEntityLocalizer
             $wNorm = EntityTranslation::normalizeKey($word);
 
             $singleDict = self::lookupInDict($word, $locale, $dict);
-            if ($singleDict !== null && !self::containsGreek($singleDict)) {
+            if ($singleDict !== null && ! self::containsGreek($singleDict)) {
                 $resultWords[] = $singleDict;
             } elseif (isset(self::CORE_LEXICON[$wNorm][$locale])) {
                 $lexVal = self::CORE_LEXICON[$wNorm][$locale];
@@ -555,7 +555,7 @@ class FeedEntityLocalizer
         $h = EntityTranslation::hash($phrase);
 
         foreach (['spec', 'title_prefix', 'color', 'category_segment'] as $type) {
-            if (!isset($dict[$type][$h])) {
+            if (! isset($dict[$type][$h])) {
                 continue;
             }
             $entry = $dict[$type][$h];
@@ -649,8 +649,8 @@ class FeedEntityLocalizer
     }
 
     /**
-     * @param string[] $rawSpecs
-     * @param string[] $rawCategories
+     * @param  string[]  $rawSpecs
+     * @param  string[]  $rawCategories
      * @return array<string, array<string, string>>
      */
     private function buildProductDictionary(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale): array
@@ -699,7 +699,7 @@ class FeedEntityLocalizer
      */
     private static function normalizeGreekHomoglyphs(string $text): string
     {
-        if ($text === '' || !preg_match('/\p{Greek}/u', $text)) {
+        if ($text === '' || ! preg_match('/\p{Greek}/u', $text)) {
             return $text;
         }
 
@@ -773,13 +773,11 @@ class FeedEntityLocalizer
     /**
      * Собирает непереведённые греческие фразы и спаны (включая спаны внутри specs) для Gemini LLM.
      *
-     * @param array<string, int> $minCounts
+     * @param  array<string, int>  $minCounts
      * @return array<string, string[]>
      */
     public function collectUntranslatedEntities(?string $feedKey = null, array $minCounts = []): array
     {
-        $this->syncCategoryMappings($feedKey);
-
         $thresholds = array_merge([
             'category_segment' => 1,
             'color' => 1,
@@ -820,7 +818,7 @@ class FeedEntityLocalizer
 
                     foreach (preg_split('/\s*[\/,]\s*/u', (string) $row->colour) ?: [] as $colPart) {
                         $colPart = trim($colPart);
-                        if ($colPart !== '' && self::containsGreek($colPart) && mb_strlen($colPart) >= 2 && mb_strlen($colPart) <= 50 && !is_numeric($colPart)) {
+                        if ($colPart !== '' && self::containsGreek($colPart) && mb_strlen($colPart) >= 2 && mb_strlen($colPart) <= 50 && ! is_numeric($colPart)) {
                             $h = EntityTranslation::hash($colPart);
                             $candidates['color'][$h] ??= EntityTranslation::ucfirstMb(mb_strtolower($colPart));
                             $counts['color'][$h] = ($counts['color'][$h] ?? 0) + 1;
@@ -837,13 +835,14 @@ class FeedEntityLocalizer
                             $h = EntityTranslation::hash($span);
                             $candidates['color'][$h] ??= EntityTranslation::ucfirstMb(mb_strtolower($span));
                             $counts['color'][$h] = ($counts['color'][$h] ?? 0) + 1;
+
                             continue;
                         }
 
                         if (mb_strlen($span) <= 100 && substr_count($span, ' ') <= 10) {
                             $h = EntityTranslation::hash($span);
                             $cleanSpan = EntityTranslation::ucfirstMb(mb_strtolower($span));
-                            if (!isset($candidates['title_prefix'][$h]) || preg_match('/[άέήίόύώ]/u', $span)) {
+                            if (! isset($candidates['title_prefix'][$h]) || preg_match('/[άέήίόύώ]/u', $span)) {
                                 $candidates['title_prefix'][$h] = $cleanSpan;
                             }
                             $counts['title_prefix'][$h] = ($counts['title_prefix'][$h] ?? 0) + 1;
@@ -852,7 +851,7 @@ class FeedEntityLocalizer
 
                     foreach ((array) ($row->specs ?? []) as $spec) {
                         $spec = trim((string) $spec);
-                        if ($spec === '' || !self::containsGreek($spec) || str_starts_with($spec, 'GTIN:')) {
+                        if ($spec === '' || ! self::containsGreek($spec) || str_starts_with($spec, 'GTIN:')) {
                             continue;
                         }
 
@@ -911,7 +910,7 @@ class FeedEntityLocalizer
             $missing[$type] = [];
 
             foreach (array_keys($filteredCounts) as $hash) {
-                if (!isset($existingMap[$hash])) {
+                if (! isset($existingMap[$hash])) {
                     $missing[$type][] = $byHash[$hash];
                 }
             }
@@ -939,115 +938,52 @@ class FeedEntityLocalizer
         return $dispatched;
     }
 
-    public function syncCategoryMappings(?string $feedKey = null): void
-    {
-        $categoriesBySlug = DB::table('categories')->pluck('id', 'slug')->all();
-        if ($categoriesBySlug === []) {
-            return;
-        }
-
-        $pathsQuery = DB::table('feed_products')
-            ->where('is_active', true)
-            ->whereNotNull('category_path')
-            ->where('category_path', '!=', '');
-
-        if ($feedKey !== null) {
-            $pathsQuery->where('feed', $feedKey);
-        }
-
-        $distinctPaths = $pathsQuery
-            ->select('feed', 'category_path')
-            ->distinct()
-            ->get();
-
-        $now = now();
-
-        foreach ($distinctPaths as $row) {
-            $path = trim((string) $row->category_path);
-            $hash = EntityTranslation::hash($path);
-            $matchedCategoryId = $this->guessCategoryId($path, $categoriesBySlug);
-
-            DB::table('feed_category_mappings')->upsert([[
-                'feed' => $row->feed,
-                'path_hash' => $hash,
-                'raw_category_path' => $path,
-                'category_id' => $matchedCategoryId,
-                'updated_at' => $now,
-                'created_at' => $now,
-            ]], ['feed', 'path_hash'], ['raw_category_path']);
-
-            if ($matchedCategoryId !== null) {
-                DB::table('feed_products')
-                    ->where('feed', $row->feed)
-                    ->where('category_path', $path)
-                    ->whereNull('category_id')
-                    ->update(['category_id' => $matchedCategoryId]);
-            }
-        }
-    }
-
-    private function guessCategoryId(string $categoryPath, array $categoriesBySlug): ?int
-    {
-        foreach ((array) config('home_categories.tiles', []) as $tile) {
-            $slug = (string) ($tile['slug'] ?? '');
-            if (!isset($categoriesBySlug[$slug])) {
-                continue;
-            }
-
-            $wherePaths = (array) ($tile['where']['category_path'] ?? []);
-            foreach ($wherePaths as $needle) {
-                if ($needle !== '' && mb_stripos($categoryPath, (string) $needle) !== false) {
-                    return (int) $categoriesBySlug[$slug];
-                }
-            }
-        }
-
-        $top = trim(explode(',', $categoryPath)[0] ?? '');
-        if ($top === 'Αξεσουάρ' && isset($categoriesBySlug['accessories'])) {
-            return (int) $categoriesBySlug['accessories'];
-        }
-
-        return null;
-    }
-
     /**
-     * @param string[] $hashes
+     * @param  string[]  $hashes
      * @return array<string, string>
      */
-    private function getMap(string $entityType, array $hashes, string$locale): array
+    private function getMap(string $entityType, array $hashes, string $locale): array
     {
         if ($hashes === []) {
             return [];
         }
 
-        $hashes = array_values(array_unique($hashes));$keys = [];
-        foreach ($hashes as $h) {$keys[$h] = "entity_tr:{$entityType}:{$locale}:{$h}";
+        $hashes = array_values(array_unique($hashes));
+        $keys = [];
+        foreach ($hashes as $h) {
+            $keys[$h] = "entity_tr:{$entityType}:{$locale}:{$h}";
         }
 
         $cachedValues = Cache::many(array_values($keys));
 
-        $out = [];$missing = [];
+        $out = [];
+        $missing = [];
 
-        foreach ($hashes as$h) {
-            $cached =$cachedValues[$keys[$h]] ?? null;
+        foreach ($hashes as $h) {
+            $cached = $cachedValues[$keys[$h]] ?? null;
             if ($cached === '__MISS__') {
                 continue;
             }
-            if (is_string($cached) && $cached !== '') {$out[$h] =$cached;
+            if (is_string($cached) && $cached !== '') {
+                $out[$h] = $cached;
             } else {
-                $missing[] =$h;
+                $missing[] = $h;
             }
         }
 
-        if ($missing !== []) {$rows = EntityTranslation::query()
+        if ($missing !== []) {
+            $rows = EntityTranslation::query()
                 ->where('entity_type', $entityType)
                 ->whereIn('source_hash', $missing)
                 ->get();
 
-            $foundHashes = [];$toPut = [];
+            $foundHashes = [];
+            $toPut = [];
 
-            foreach ($rows as $row) {$val = $row->forLocale($locale);
-                if (is_string($val) && $val !== '') {$out[$row->source_hash] =$val;
+            foreach ($rows as $row) {
+                $val = $row->forLocale($locale);
+                if (is_string($val) && $val !== '') {
+                    $out[$row->source_hash] = $val;
                     $toPut["entity_tr:{$entityType}:{$locale}:{$row->source_hash}"] = $val;
                     $foundHashes[$row->source_hash] = true;
                 }
@@ -1059,8 +995,8 @@ class FeedEntityLocalizer
 
             // Кэшируем отсутствие перевода на 15 минут, чтобы не дергать MySQL на каждый клик
             $missesToPut = [];
-            foreach ($missing as$h) {
-                if (!isset($foundHashes[$h])) {
+            foreach ($missing as $h) {
+                if (! isset($foundHashes[$h])) {
                     $missesToPut["entity_tr:{$entityType}:{$locale}:{$h}"] = '__MISS__';
                 }
             }

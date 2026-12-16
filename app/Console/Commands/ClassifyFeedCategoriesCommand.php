@@ -56,6 +56,8 @@ class ClassifyFeedCategoriesCommand extends Command
         $pathRows = $pathsQuery->get();
         $now = now();
         $resolvedMap = []; // [feed][raw_path] => category_id
+        $fallbacks = [];
+        $fallbackCategories = DB::table('categories')->pluck('id', 'slug')->all();
         $unmapped = [];
         $toInsert = [];
         $updated = 0;
@@ -63,7 +65,7 @@ class ClassifyFeedCategoriesCommand extends Command
 
         foreach ($pathRows as $p) {
             $feed = (string) $p->feed;
-            $rawPath = (string) $p->category_path;
+            $rawPath = trim((string) $p->category_path);
             $lookupKey = $feed.'|'.$rawPath;
             $hash = md5($feed.'|'.mb_strtolower(trim($rawPath)));
             $existing = $existingByKey[$lookupKey] ?? ($existingByHash[$feed.'|'.$hash] ?? null);
@@ -85,13 +87,13 @@ class ClassifyFeedCategoriesCommand extends Command
                     'count' => (int) $p->cnt,
                 ];
 
-                continue;
+                $fallbacks[$feed][$rawPath] = $this->guessCategoryId($rawPath, $fallbackCategories);
+            } else {
+                $resolvedMap[$feed][$rawPath] = $catId;
             }
 
-            $resolvedMap[$feed][$rawPath] = $catId;
-
             if ($existing) {
-                if ((int) $existing->category_id !== $catId) {
+                if ($catId !== null && (int) $existing->category_id !== $catId) {
                     DB::table('feed_category_mappings')
                         ->where('id', $existing->id)
                         ->update(['category_id' => $catId, 'updated_at' => $now]);
@@ -102,7 +104,7 @@ class ClassifyFeedCategoriesCommand extends Command
                     'feed' => $feed,
                     'path_hash' => $hash,
                     'raw_category_path' => mb_substr($rawPath, 0, 500),
-                    'category_id' => $catId,
+                    'category_id' => $catId ?? $fallbacks[$feed][$rawPath],
                     'gender_override' => null,
                     'is_verified' => 0,
                     'created_at' => $now,
@@ -163,7 +165,7 @@ class ClassifyFeedCategoriesCommand extends Command
         $jeansId = $slugToId['jeans'] ?? null;
         $shortsId = $slugToId['shorts'] ?? null;
 
-        $prodQuery->chunkById(2000, function ($rows) use ($resolvedMap, $taxonomy, $slugToId, $pantsId, $jeansId, $shortsId, &$pendingUpdates, $flushUpdates): void {
+        $prodQuery->chunkById(2000, function ($rows) use ($resolvedMap, $fallbacks, $taxonomy, $slugToId, $pantsId, $jeansId, $shortsId, &$pendingUpdates, $flushUpdates): void {
             foreach ($rows as $row) {
                 $feed = (string) $row->feed;
                 $path = trim((string) ($row->category_path ?? ''));
@@ -186,6 +188,11 @@ class ClassifyFeedCategoriesCommand extends Command
                     }
                 }
 
+                // Legacy tile hints only fill gaps after path and title classification.
+                if ($newCatId === null && $row->category_id === null) {
+                    $newCatId = $fallbacks[$feed][$path] ?? null;
+                }
+
                 if ($newCatId !== null && (int) ($row->category_id ?? 0) !== $newCatId) {
                     $pendingUpdates[(int) $row->id] = $newCatId;
                     if (count($pendingUpdates) >= 500) {
@@ -204,6 +211,30 @@ class ClassifyFeedCategoriesCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function guessCategoryId(string $categoryPath, array $categoriesBySlug): ?int
+    {
+        foreach ((array) config('home_categories.tiles', []) as $tile) {
+            $slug = (string) ($tile['slug'] ?? '');
+            if (! isset($categoriesBySlug[$slug])) {
+                continue;
+            }
+
+            $wherePaths = (array) ($tile['where']['category_path'] ?? []);
+            foreach ($wherePaths as $needle) {
+                if ($needle !== '' && mb_stripos($categoryPath, (string) $needle) !== false) {
+                    return (int) $categoriesBySlug[$slug];
+                }
+            }
+        }
+
+        $top = trim(explode(',', $categoryPath)[0] ?? '');
+        if ($top === 'Αξεσουάρ' && isset($categoriesBySlug['accessories'])) {
+            return (int) $categoriesBySlug['accessories'];
+        }
+
+        return null;
     }
 
     /**

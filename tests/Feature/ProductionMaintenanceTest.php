@@ -6,6 +6,7 @@ use App\Console\Commands\SyncNbgRates;
 use App\Filament\Pages\SystemCommandCenter;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\ServerActivity;
 use App\Services\SystemMonitorService;
@@ -140,6 +141,45 @@ class ProductionMaintenanceTest extends TestCase
         $this->artisan('feeds:classify-categories', ['--feed' => 'demo', '--skip-report' => true])->assertSuccessful();
         $this->assertStringNotContainsString('GROUP BY l1_slug', json_encode(DB::getQueryLog()));
         $this->assertNotNull(DB::table('feed_products')->where('feed', 'demo')->value('category_id'));
+    }
+
+    public function test_translation_scan_is_read_only_and_classification_batches_fallbacks(): void
+    {
+        config(['home_categories.tiles' => [['slug' => 'dresses', 'where' => ['category_path' => ['ZZGallery']]]]]);
+        $this->artisan('feeds:classify-categories', ['--feed' => 'demo', '--skip-report' => true])->assertSuccessful();
+        $categories = DB::table('categories')->pluck('id', 'slug');
+        foreach (range(1, 25) as $id) {
+            $this->product($id, ['category_path' => 'ZZGallery '.$id]);
+        }
+        $this->product(26, ['category_path' => 'ZZGallery 1', 'category_id' => $categories['jeans']]);
+        $this->product(27, ['category_path' => 'ZZGallery 1', 'is_active' => false]);
+        $this->product(28, ['category_path' => 'ZZGallery 1', 'feed' => 'other']);
+        $this->product(29, ['category_path' => 'ZZGallery 1', 'name' => 'Denim Jeans']);
+        $this->product(30, ['category_path' => 'ZZGallery 1', 'colour' => 'Μπλε']);
+        DB::table('feed_category_mappings')->insert([
+            'feed' => 'demo', 'raw_category_path' => 'ZZGallery 2', 'path_hash' => md5('legacy'),
+            'is_verified' => 1, 'category_id' => $categories['shorts'],
+        ]);
+
+        DB::enableQueryLog();
+        $missing = app(FeedEntityLocalizer::class)->collectUntranslatedEntities('demo');
+        $this->assertNotEmpty($missing['color']);
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select', strtolower($query['query']));
+        }
+
+        DB::flushQueryLog();
+        $this->artisan('feeds:classify-categories', ['--feed' => 'demo', '--skip-report' => true])->assertSuccessful();
+        $writes = collect(DB::getQueryLog())->filter(fn ($q) => preg_match('/^update ["`]?feed_products/i', $q['query']));
+        $this->assertCount(1, $writes);
+        $ids = DB::table('feed_products')->pluck('category_id', 'sku');
+        $this->assertSame($categories['dresses'], $ids[1]);
+        $this->assertSame($categories['shorts'], $ids[2]);
+        $this->assertSame($categories['jeans'], $ids[26]);
+        $this->assertNull($ids[27]);
+        $this->assertNull($ids[28]);
+        $this->assertSame($categories['jeans'], $ids[29]);
+        $this->assertSame($categories['dresses'], $ids[30]);
     }
 
     public function test_warm_command_queues_more_than_eighty_visible_images_without_downloading(): void
