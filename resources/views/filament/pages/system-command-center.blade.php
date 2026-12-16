@@ -294,11 +294,11 @@
         @if(!empty($latestTasks['feeds:sync-all']['stages']))
             <details class="ex-cc-card">
                 <summary style="cursor:pointer;font-weight:600;">Этапы импорта · {{ $latestTasks['feeds:sync-all']['started_at'] }} UTC</summary>
-                <p class="ex-cc-sub">Пик PHP относится к процессу импорта. Чтения InnoDB и обмен со SWAP учитывают весь сервер за время этапа.</p>
+                <p class="ex-cc-sub">Старт и пик PHP показывают память, зарезервированную процессом импорта. Прирост показывает, насколько выросла фактически занятая память от начала этапа до пика. Чтения InnoDB и обмен со SWAP учитывают весь сервер за время этапа.</p>
                 <div style="overflow-x:auto;">
                     <table class="ex-cc-tbl">
                         <thead><tr>
-                            <th>Старт UTC</th><th>Этап</th><th>Фид</th><th>Время, с</th><th>Пик PHP, МиБ</th>
+                            <th>Старт UTC</th><th>Этап</th><th>Фид</th><th>Время, с</th><th>PHP старт / пик, МиБ</th><th>Прирост, МиБ</th>
                             <th>Чтения InnoDB</th><th>SWAP вход, стр.</th><th>SWAP выход, стр.</th>
                         </tr></thead>
                         <tbody>
@@ -308,7 +308,8 @@
                                     <td class="ex-cc-mono">{{ $stage['stage'] }}</td>
                                     <td>{{ $stage['feed'] ?? '—' }}</td>
                                     <td>{{ round($stage['duration_ms'] / 1000, 2) }}</td>
-                                    <td>{{ $stage['php_peak_mib'] }}</td>
+                                    <td>{{ $stage['php_start_mib'] ?? '—' }} / {{ $stage['php_peak_mib'] }}</td>
+                                    <td>{{ $stage['php_used_growth_mib'] ?? '—' }}</td>
                                     @foreach(['reads', 'swap_in', 'swap_out'] as $metric)
                                         <td>{{ isset($stage[$metric]) ? number_format($stage[$metric], 0, '.', ' ') : '—' }}</td>
                                     @endforeach

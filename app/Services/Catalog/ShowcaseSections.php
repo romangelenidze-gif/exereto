@@ -53,8 +53,17 @@ final class ShowcaseSections
                 + min(25.0, ((int) $product->priority_score) / 6.0)
                 + min(15.0, ((int) $product->discount_percent) * 0.3);
 
+            // Only the identity and diversity fields are needed after scoring.
             $pools[$bucket][] = [
-                'product' => $product,
+                'product' => (object) [
+                    'id' => $product->id,
+                    'feed' => $product->feed,
+                    'brand' => $product->brand,
+                    'model_code' => $product->model_code,
+                    'sku' => $product->sku,
+                    'name' => $product->name,
+                    'offer_group_key' => $product->offer_group_key,
+                ],
                 'l1' => $l1 ?? 'other',
                 'score' => $score,
                 'rule_key' => null,

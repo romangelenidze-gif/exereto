@@ -41,6 +41,93 @@ class CatalogRankerService
             ];
         }
 
+        $start = hrtime(true);
+        $result = $this->calculate();
+        $calculated = hrtime(true);
+        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $result['altCacheForHome'], now()->addHours(36));
+
+        // Обновляем статистику совпадений в showcase_trend_rules
+        $rules = $result['rules'];
+        $exactRuleCounts = $result['exactRuleCounts'];
+        $altRuleCounts = $result['altRuleCounts'];
+        if (Schema::hasTable('showcase_trend_rules')) {
+            $hasAltCol = Schema::hasColumn('showcase_trend_rules', 'alt_matched_count');
+            DB::transaction(function () use ($rules, $exactRuleCounts, $altRuleCounts, $hasAltCol): void {
+                foreach ($rules as $idx => $rule) {
+                    $ec = (int) ($exactRuleCounts[$idx] ?? 0);
+                    $ac = (int) ($altRuleCounts[$idx] ?? 0);
+                    if ($rule['id'] !== null) {
+                        $upd = ['matched_count' => $ec];
+                        if ($hasAltCol) {
+                            $upd['alt_matched_count'] = $ac;
+                        }
+                        DB::table('showcase_trend_rules')->where('id', $rule['id'])->update($upd);
+                    }
+                }
+            });
+        }
+
+        // Пакетная запись изменённых catalog_score в БД
+        $updated = 0;
+        foreach ($result['scores']->batches(1500, changedOnly: true) as $chunk) {
+            $updated += count($chunk);
+            $cases = [];
+            $ids = [];
+            foreach ($chunk as $id => $score) {
+                $cases[] = "WHEN {$id} THEN {$score}";
+                $ids[] = $id;
+            }
+            $idList = implode(',', $ids);
+            $caseSql = implode(' ', $cases);
+            DB::statement("UPDATE feed_products SET catalog_score = CASE id {$caseSql} END WHERE id IN ({$idList})");
+        }
+
+        // Быстрый partial-sync только одного поля catalog_score в Meilisearch
+        $saved = hrtime(true);
+        $syncedMeili = false;
+        if ($syncMeili && $result['scores']->count() > 0) {
+            $syncedMeili = $this->syncScoresToMeilisearch($result['scores']);
+        }
+
+        $searched = hrtime(true);
+        TrendBrandIndex::publish($result['topBrands']);
+        Log::info('Catalog ranking timings', [
+            'calculation_ms' => (int) round(($calculated - $start) / 1e6),
+            'persistence_ms' => (int) round(($saved - $calculated) / 1e6),
+            'search_ms' => (int) round(($searched - $saved) / 1e6),
+            'products' => $result['scores']->count(),
+            'changed' => $updated,
+        ]);
+
+        return [
+            'total' => $result['scores']->count(),
+            'updated_db' => $updated,
+            'exact_matched_rules' => count($exactRuleCounts),
+            'alt_matched_rules' => count($altRuleCounts),
+            'synced_meili' => $syncedMeili,
+        ];
+    }
+
+    /** @return array{total:int, would_update:int, exact_matched_rules:int, alt_matched_rules:int} */
+    public function preview(): array
+    {
+        $result = $this->calculate();
+        $changed = 0;
+        foreach ($result['scores']->batches(1500, changedOnly: true) as $batch) {
+            $changed += count($batch);
+        }
+
+        return [
+            'total' => $result['scores']->count(),
+            'would_update' => $changed,
+            'exact_matched_rules' => count($result['exactRuleCounts']),
+            'alt_matched_rules' => count($result['altRuleCounts']),
+        ];
+    }
+
+    /** @return array{scores:CatalogScores, rules:array, exactRuleCounts:array, altRuleCounts:array, altCacheForHome:array, topBrands:array} */
+    private function calculate(): array
+    {
         $rules = $this->loadRules();
         [$catToL1, $luggageCatIds] = CatalogCategoryMap::load();
         $trendBrands = new TrendBrandIndex;
@@ -59,20 +146,14 @@ class CatalogRankerService
         $minPrice = (float) config('home_showcase.quality_gate.min_price', 25.0);
         $weekSeed = (int) now()->format('oW');
 
-        $baseScores = [];
-        $currentScores = [];
-        $prodBrandInt = [];
-        $prodL1Int = [];
-        $prodInStock = [];
-
+        $scores = new CatalogScores;
         $brandToInt = [];
         $l1ToInt = [];
         $nextBrandId = 1;
         $nextL1Id = 1;
 
         $exactRuleCounts = [];
-        $exactMatchedProductIds = [];
-        /** @var array<int, array<int, array{id: int, score: int, brand_int: int}>> $altPoolByRule */
+        /** @var array<int, array<int, array{id: int, score: int, brand_int: int, offset: int}>> $altPoolByRule */
         $altPoolByRule = [];
 
         DB::table('feed_products')
@@ -95,31 +176,30 @@ class CatalogRankerService
                 $excludeRegex,
                 $minPrice,
                 $weekSeed,
-                &$baseScores,
-                &$currentScores,
-                &$prodBrandInt,
-                &$prodL1Int,
-                &$prodInStock,
+                $scores,
                 &$brandToInt,
                 &$l1ToInt,
                 &$nextBrandId,
                 &$nextL1Id,
                 &$exactRuleCounts,
-                &$exactMatchedProductIds,
                 &$altPoolByRule
             ): void {
                 foreach ($rows as $r) {
                     $id = (int) $r->id;
                     $inStock = (bool) $r->in_stock;
-                    $currentScores[$id] = (int) ($r->catalog_score ?? 0);
-                    $prodInStock[$id] = $inStock;
+                    $current = (int) ($r->catalog_score ?? 0);
+                    $jitter = abs(crc32($id.':'.$weekSeed)) % 1400;
+                    if (! $inStock) {
+                        $scores->add($id, $current, 1500 + $jitter, 0, null);
+
+                        continue;
+                    }
 
                     $catId = $r->category_id !== null ? (int) $r->category_id : 0;
                     $l1 = $catToL1[$catId] ?? 'other';
                     if (! isset($l1ToInt[$l1])) {
                         $l1ToInt[$l1] = $nextL1Id++;
                     }
-                    $prodL1Int[$id] = $l1ToInt[$l1];
 
                     $brandKey = mb_strtolower(trim((string) ($r->brand ?: $r->feed)));
                     if ($brandKey === '') {
@@ -129,15 +209,6 @@ class CatalogRankerService
                         $brandToInt[$brandKey] = $nextBrandId++;
                     }
                     $bInt = $brandToInt[$brandKey];
-                    $prodBrandInt[$id] = $bInt;
-
-                    $jitter = abs(crc32($id.':'.$weekSeed)) % 1400;
-
-                    if (! $inStock) {
-                        $baseScores[$id] = 1500 + $jitter;
-
-                        continue;
-                    }
 
                     $trendBrands->add($catToL1[$catId] ?? null, $r->brand);
 
@@ -200,7 +271,6 @@ class CatalogRankerService
                             }
 
                             $exactRuleCounts[$ruleIdx] = ($exactRuleCounts[$ruleIdx] ?? 0) + 1;
-                            $exactMatchedProductIds[$id] = true;
 
                             $tierScore = 242000 + (21 - min(20, $rule['rank'])) * 650;
                             if ($rule['source'] === 'manual') {
@@ -217,6 +287,9 @@ class CatalogRankerService
                             }
                         }
                     }
+
+                    $tier = $bestExactScore > 0 ? $bestExactScore : 200000 - ($isLuggage ? 15000 : 0);
+                    $offset = $scores->add($id, $current, $tier + $mod + $jitter, $bInt, $l1ToInt[$l1]);
 
                     // Сбор кандидатов в Эшелон 2 (стилевые альтернативы) для правил по L1
                     if ($bestExactScore === 0 && $hasImage && ! $isNoise && ! $isLuggage && $price >= $minPrice && isset($l1AltRules[$l1])) {
@@ -248,9 +321,9 @@ class CatalogRankerService
 
                             // Храним компактный пул топ-60 на правило для диверсификации по брендам
                             if (! isset($altPoolByRule[$ruleIdx])) {
-                                $altPoolByRule[$ruleIdx] = [['id' => $id, 'score' => $altScore, 'brand_int' => $bInt]];
+                                $altPoolByRule[$ruleIdx] = [['id' => $id, 'score' => $altScore, 'brand_int' => $bInt, 'offset' => $offset]];
                             } elseif (count($altPoolByRule[$ruleIdx]) < 60) {
-                                $altPoolByRule[$ruleIdx][] = ['id' => $id, 'score' => $altScore, 'brand_int' => $bInt];
+                                $altPoolByRule[$ruleIdx][] = ['id' => $id, 'score' => $altScore, 'brand_int' => $bInt, 'offset' => $offset];
                             } else {
                                 // Заменяем минимум, если новый кандидат заметно сильнее
                                 $minIdx = 0;
@@ -262,17 +335,10 @@ class CatalogRankerService
                                     }
                                 }
                                 if ($altScore > $minVal) {
-                                    $altPoolByRule[$ruleIdx][$minIdx] = ['id' => $id, 'score' => $altScore, 'brand_int' => $bInt];
+                                    $altPoolByRule[$ruleIdx][$minIdx] = ['id' => $id, 'score' => $altScore, 'brand_int' => $bInt, 'offset' => $offset];
                                 }
                             }
                         }
-                    }
-
-                    if ($bestExactScore > 0) {
-                        $baseScores[$id] = $bestExactScore + $mod + $jitter;
-                    } else {
-                        $tier3 = 200000 - ($isLuggage ? 15000 : 0);
-                        $baseScores[$id] = $tier3 + $mod + $jitter;
                     }
                 }
             });
@@ -301,9 +367,6 @@ class CatalogRankerService
             $brandUsed = [];
             foreach ($pool as $cand) {
                 $cid = $cand['id'];
-                if (isset($exactMatchedProductIds[$cid])) {
-                    continue;
-                }
                 $bInt = $cand['brand_int'];
                 if (($brandUsed[$bInt] ?? 0) >= 2) {
                     continue;
@@ -311,9 +374,7 @@ class CatalogRankerService
                 $brandUsed[$bInt] = ($brandUsed[$bInt] ?? 0) + 1;
                 $picked[] = $cid;
 
-                if ($cand['score'] > ($baseScores[$cid] ?? 0)) {
-                    $baseScores[$cid] = $cand['score'];
-                }
+                $scores->promote($cand['offset'], $cand['score']);
 
                 if (count($picked) >= self::ALT_PER_RULE_LIMIT) {
                     break;
@@ -328,156 +389,12 @@ class CatalogRankerService
             }
         }
 
-        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $altCacheForHome, now()->addHours(36));
+        $scores->applyDecay();
 
-        // Обновляем статистику совпадений в showcase_trend_rules
-        $exactMatchedRules = 0;
-        $altMatchedRules = 0;
-        if (Schema::hasTable('showcase_trend_rules')) {
-            $hasAltCol = Schema::hasColumn('showcase_trend_rules', 'alt_matched_count');
-            DB::transaction(function () use ($rules, $exactRuleCounts, $altRuleCounts, $hasAltCol, &$exactMatchedRules, &$altMatchedRules): void {
-                foreach ($rules as $idx => $rule) {
-                    $ec = (int) ($exactRuleCounts[$idx] ?? 0);
-                    $ac = (int) ($altRuleCounts[$idx] ?? 0);
-                    if ($ec > 0) {
-                        $exactMatchedRules++;
-                    }
-                    if ($ac > 0) {
-                        $altMatchedRules++;
-                    }
-                    if ($rule['id'] !== null) {
-                        $upd = ['matched_count' => $ec];
-                        if ($hasAltCol) {
-                            $upd['alt_matched_count'] = $ac;
-                        }
-                        DB::table('showcase_trend_rules')->where('id', $rule['id'])->update($upd);
-                    }
-                }
-            });
-        }
-
-        // =====================================================================
-        // Brand-Rank Decay: тасовка брендов по всей глубине каталога и категорий
-        // =====================================================================
-        $byCatBrand = [];
-        $byGlobalBrand = [];
-        foreach ($baseScores as $id => $sc) {
-            if (! ($prodInStock[$id] ?? false)) {
-                continue;
-            }
-            $cbKey = ($prodL1Int[$id] << 20) | $prodBrandInt[$id];
-            $byCatBrand[$cbKey][] = $id;
-            $byGlobalBrand[$prodBrandInt[$id]][] = $id;
-        }
-
-        $catRankOf = [];
-        foreach ($byCatBrand as $ids) {
-            if (count($ids) > 1) {
-                usort($ids, static fn (int $a, int $b): int => $baseScores[$b] <=> $baseScores[$a]);
-            }
-            foreach ($ids as $pos => $id) {
-                $catRankOf[$id] = $pos;
-            }
-        }
-        unset($byCatBrand);
-
-        $globalRankOf = [];
-        foreach ($byGlobalBrand as $ids) {
-            if (count($ids) > 1) {
-                usort($ids, static fn (int $a, int $b): int => $baseScores[$b] <=> $baseScores[$a]);
-            }
-            foreach ($ids as $pos => $id) {
-                $globalRankOf[$id] = $pos;
-            }
-        }
-        unset($byGlobalBrand);
-
-        $postBrandScores = [];
-        $byL1PostBrand = [];
-
-        foreach ($baseScores as $id => $base) {
-            if (! ($prodInStock[$id] ?? false)) {
-                $postBrandScores[$id] = max(1, $base);
-            } else {
-                $rCat = $catRankOf[$id] ?? 0;
-                $rGlob = $globalRankOf[$id] ?? 0;
-
-                $catDecay = (int) round(3200 * min($rCat, 4) + 5800 * log(1.0 + max(0, $rCat - 4) * 0.45));
-                $crossCatDecay = min(30, max(0, $rGlob - $rCat)) * 350;
-
-                $postBrandScores[$id] = max(10000, $base - $catDecay - $crossCatDecay);
-                $byL1PostBrand[$prodL1Int[$id]][] = $id;
-            }
-        }
-
-        // Монотонный L1-Category Decay: внутри каждой категории порядок на 100% прежний,
-        // а на общем /product-search равномерно чередуются все 7 направлений
-        $l1RankOf = [];
-        foreach ($byL1PostBrand as $ids) {
-            if (count($ids) > 1) {
-                usort($ids, static fn (int $a, int $b): int => $postBrandScores[$b] <=> $postBrandScores[$a]);
-            }
-            foreach ($ids as $pos => $id) {
-                $l1RankOf[$id] = $pos;
-            }
-        }
-        unset($byL1PostBrand);
-
-        $finalScores = [];
-        $changedForDb = [];
-
-        foreach ($postBrandScores as $id => $pbScore) {
-            if (! ($prodInStock[$id] ?? false)) {
-                $final = $pbScore;
-            } else {
-                $l1Pos = $l1RankOf[$id] ?? 0;
-                $l1Decay = (int) round(2600 * min($l1Pos, 6) + 3800 * log(1.0 + max(0, $l1Pos - 6) * 0.22));
-                $final = max(5000, $pbScore - $l1Decay);
-            }
-
-            $finalScores[$id] = $final;
-            if (($currentScores[$id] ?? -1) !== $final) {
-                $changedForDb[$id] = $final;
-            }
-        }
-        unset($postBrandScores, $l1RankOf);
-
-        unset($baseScores, $currentScores, $catRankOf, $globalRankOf, $prodBrandInt, $prodL1Int, $prodInStock);
-
-        // Пакетная запись изменённых catalog_score в БД
-        foreach (array_chunk($changedForDb, 1500, true) as $chunk) {
-            $cases = [];
-            $ids = [];
-            foreach ($chunk as $id => $score) {
-                $cases[] = "WHEN {$id} THEN {$score}";
-                $ids[] = $id;
-            }
-            $idList = implode(',', $ids);
-            $caseSql = implode(' ', $cases);
-            DB::statement("UPDATE feed_products SET catalog_score = CASE id {$caseSql} END WHERE id IN ({$idList})");
-        }
-
-        // Быстрый partial-sync только одного поля catalog_score в Meilisearch
-        $syncedMeili = false;
-        if ($syncMeili && $finalScores !== []) {
-            $syncedMeili = $this->syncScoresToMeilisearch($finalScores);
-        }
-
-        TrendBrandIndex::publish($topBrands);
-
-        return [
-            'total' => count($finalScores),
-            'updated_db' => count($changedForDb),
-            'exact_matched_rules' => $exactMatchedRules,
-            'alt_matched_rules' => $altMatchedRules,
-            'synced_meili' => $syncedMeili,
-        ];
+        return compact('scores', 'rules', 'exactRuleCounts', 'altRuleCounts', 'altCacheForHome', 'topBrands');
     }
 
-    /**
-     * @param  array<int, int>  $scoresById
-     */
-    private function syncScoresToMeilisearch(array $scoresById): bool
+    private function syncScoresToMeilisearch(CatalogScores $scores): bool
     {
         $host = (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
         $key = (string) config('scout.meilisearch.key');
@@ -490,7 +407,7 @@ class CatalogRankerService
             $index = $client->index((new FeedProduct)->searchableAs());
             $lastTaskUid = null;
 
-            foreach (array_chunk($scoresById, 5000, true) as $chunk) {
+            foreach ($scores->batches(5000) as $chunk) {
                 $docs = [];
                 foreach ($chunk as $id => $score) {
                     $docs[] = [

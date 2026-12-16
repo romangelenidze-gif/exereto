@@ -556,16 +556,21 @@ class SystemMonitorService
         $before = ServerActivity::counters();
         $startedAt = now('UTC')->toDateTimeString();
         $start = hrtime(true);
+        $reserved = memory_get_usage(true);
+        $used = memory_get_usage();
         memory_reset_peak_usage();
         try {
             return $work();
         } finally {
             $duration = (int) round((hrtime(true) - $start) / 1e6);
             $peak = memory_get_peak_usage(true);
+            $growth = max(0, memory_get_peak_usage() - $used);
             $delta = ServerActivity::differences($before, ServerActivity::counters());
             self::$activeCommands['feeds:sync-all']['stages'][] = [
                 'stage' => $stage, 'feed' => $feed, 'started_at' => $startedAt,
                 'duration_ms' => $duration, 'php_peak_mib' => round($peak / 1048576, 1),
+                'php_start_mib' => round($reserved / 1048576, 1),
+                'php_used_growth_mib' => round($growth / 1048576, 1),
                 'reads' => isset($delta['uptime']) ? ($delta['innodb_buffer_pool_reads'] ?? null) : null,
                 'swap_in' => $delta['pswpin'] ?? null, 'swap_out' => $delta['pswpout'] ?? null,
             ];

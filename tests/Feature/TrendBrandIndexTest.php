@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Services\Catalog\CatalogCategoryMap;
 use App\Services\Catalog\CatalogRankerService;
+use App\Services\Catalog\CatalogScores;
 use App\Services\Catalog\TrendBrandIndex;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -75,6 +77,83 @@ class TrendBrandIndexTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_stable_ranking_across_brands_categories_and_sparse_ids_with_trend_alternatives(): void
+    {
+        $this->travelTo('2026-12-16 05:30:00');
+        config(['home_showcase.quality_gate.exclude_regex' => '', 'home_showcase.quality_gate.min_price' => 25]);
+        $roots = [$this->category('shoes'), $this->category('clothing')];
+        $rule = DB::table('showcase_trend_rules')->insertGetId([
+            'brand' => 'Alpha', 'model' => 'Hero', 'category_l1' => 'shoes',
+            'must_tokens' => '["hero"]', 'alt_tokens' => '["style"]', 'rank' => 1,
+        ]);
+        foreach (range(0, 15) as $i) {
+            $this->product($roots[$i % 2], $i < 10 ? 'Alpha' : 'Beta', [
+                'id' => 101 + $i * 193, 'price' => 80, 'image_url' => 'https://example.test/a.jpg',
+                'search_text' => $i === 0 ? 'hero style' : 'style',
+                'in_stock' => $i !== 4, 'cascade_hidden' => $i === 8, 'is_active' => $i !== 11,
+            ]);
+        }
+
+        $ranker = app(CatalogRankerService::class);
+        $stats = $ranker->recomputeAndSync(false);
+        $this->assertSame(14, $stats['total']);
+        $this->assertSame(14, $stats['updated_db']);
+        $this->assertSame(1, $stats['exact_matched_rules']);
+        $this->assertSame(1, $stats['alt_matched_rules']);
+        $this->assertSame([$rule => [487, 1259, 2031, 2417]], Cache::get(CatalogRankerService::ALT_CANDIDATES_CACHE_KEY));
+        $this->assertSame([
+            255721, 197747, 225200, 191940, 2363, 182992, 216800, 170829,
+            100000, 176753, 231000, 100000, 222600, 200390, 181123, 188278,
+        ], DB::table('feed_products')->orderBy('id')->pluck('catalog_score')->all());
+        $this->assertSame(0, $ranker->recomputeAndSync(false)['updated_db']);
+    }
+
+    public function test_rank_preview_preserves_scores_rule_statistics_and_published_caches(): void
+    {
+        $this->product($this->category('shoes'), 'Alpha', [
+            'name' => 'Hero', 'price' => 80, 'image_url' => 'https://example.test/a.jpg', 'search_text' => 'hero',
+        ]);
+        DB::table('showcase_trend_rules')->insert([
+            'brand' => 'Alpha', 'model' => 'Hero', 'must_tokens' => '["hero"]', 'matched_count' => 17,
+        ]);
+        $keys = [CatalogRankerService::ALT_CANDIDATES_CACHE_KEY, TrendBrandIndex::CACHE_KEY, HomeShowcaseService::IDS_CACHE_KEY];
+        foreach ($keys as $key) {
+            Cache::put($key, ['previous']);
+        }
+        $this->mock(HomeShowcaseService::class)->shouldNotReceive('rebuild');
+        DB::enableQueryLog();
+        $this->artisan('showcase:rebuild --preview-rank')
+            ->expectsOutputToContain('Preview: products=1 would_update=1 exact=1 alt=0')
+            ->assertSuccessful();
+        $this->assertDoesNotMatchRegularExpression('/\b(update|insert|delete)\b/i', implode(' ', array_column(DB::getQueryLog(), 'query')));
+        foreach ($keys as $key) {
+            $this->assertSame(['previous'], Cache::get($key));
+        }
+        $this->assertSame(100000, DB::table('feed_products')->value('catalog_score'));
+        $this->assertSame(17, DB::table('showcase_trend_rules')->value('matched_count'));
+        $this->artisan('showcase:rebuild --preview-rank --no-rank')->assertExitCode(2);
+    }
+
+    public function test_score_batches_keep_ties_in_id_order_and_filter_only_database_writes(): void
+    {
+        $scores = new CatalogScores;
+        $scores->add(10, 200000, 200000, 1, 1);
+        $scores->add(400, 0, 200000, 1, 2);
+        $scores->add(620, 0, 200000, 1, 1);
+        $scores->add(704, 2200, 2200, 0, null);
+        $scores->add(991, 0, 200000, 2, 1);
+        $scores->applyDecay();
+
+        $this->assertSame([
+            [10 => 200000, 400 => 199650],
+            [620 => 191250, 704 => 2200],
+            [991 => 197400],
+        ], iterator_to_array($scores->batches(2)));
+        $this->assertSame([
+            [400 => 199650, 620 => 191250], [991 => 197400],
+        ], iterator_to_array($scores->batches(2, changedOnly: true)));
+    }
+
     public function test_limit_is_per_root_and_frequent_brands_beat_alphabetical_ties(): void
     {
         $index = new TrendBrandIndex;
@@ -117,6 +196,10 @@ class TrendBrandIndexTest extends TestCase
 
         $this->assertSame(['clothing' => ['Zeta', 'Alpha']], TrendBrandIndex::load());
         $this->assertSame(['clothing' => ['Zeta', 'Alpha']], Cache::get(TrendBrandIndex::CACHE_KEY));
+
+        $ranker = app(CatalogRankerService::class);
+        $this->assertSame(5001, $ranker->recomputeAndSync(false)['updated_db']);
+        $this->assertSame(0, $ranker->preview()['would_update']);
     }
 
     public function test_feed_import_invalidates_the_brand_snapshot_even_without_warming(): void

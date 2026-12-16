@@ -10,6 +10,7 @@ use Illuminate\Console\Command;
 class RebuildHomeShowcaseCommand extends Command
 {
     protected $signature = 'showcase:rebuild
+                            {--preview-rank : Рассчитать рейтинг без записи, индексации и пересборки секций}
                             {--no-warm : Не прогревать локализованный кэш главной}
                             {--no-rank : Не пересчитывать catalog_score и не синхронизировать Meilisearch}';
 
@@ -19,7 +20,27 @@ class RebuildHomeShowcaseCommand extends Command
     {
         $started = microtime(true);
 
-        if (!$this->option('no-rank')) {
+        if ($this->option('preview-rank')) {
+            if ($this->option('no-rank')) {
+                $this->error('Флаги --no-rank и --preview-rank несовместимы.');
+
+                return self::INVALID;
+            }
+
+            $baseline = memory_get_usage();
+            memory_reset_peak_usage();
+            $stats = $ranker->preview();
+            $peak = memory_get_peak_usage();
+            $this->info(sprintf(
+                'Preview: products=%d would_update=%d exact=%d alt=%d time=%.2fs PHP_start=%.1f MiB PHP_peak=%.1f MiB PHP_delta=%.1f MiB',
+                $stats['total'], $stats['would_update'], $stats['exact_matched_rules'], $stats['alt_matched_rules'],
+                microtime(true) - $started, $baseline / 1048576, $peak / 1048576, ($peak - $baseline) / 1048576
+            ));
+
+            return self::SUCCESS;
+        }
+
+        if (! $this->option('no-rank')) {
             $rankStarted = microtime(true);
             $rankRes = $ranker->recomputeAndSync(true);
             $this->info(sprintf(
@@ -33,12 +54,13 @@ class RebuildHomeShowcaseCommand extends Command
             ));
         }
 
+        $sectionsStarted = microtime(true);
         $result = $showcase->rebuild();
         $sections = (array) ($result['sections'] ?? []);
 
         $this->info(sprintf(
             'Витрина пересобрана за %.2f сек | Трендов сматчено: %d/%d | Секции: trending=%d, compare=%d, deals=%d, kids=%d, toys=%d, tech=%d',
-            microtime(true) - $started,
+            microtime(true) - $sectionsStarted,
             (int) ($result['matched_rules'] ?? 0),
             (int) ($result['total_rules'] ?? 0),
             count($sections['trending'] ?? []),
@@ -49,13 +71,16 @@ class RebuildHomeShowcaseCommand extends Command
             count($sections['tech'] ?? [])
         ));
 
-        if (!$this->option('no-warm')) {
+        if (! $this->option('no-warm')) {
             $origLocale = app()->getLocale();
-            foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-                app()->setLocale($loc);
-                app()->call([app(HomeController::class), 'index']);
+            try {
+                foreach (['en', 'ru', 'ka', 'el'] as $loc) {
+                    app()->setLocale($loc);
+                    app()->call([app(HomeController::class), 'index']);
+                }
+            } finally {
+                app()->setLocale($origLocale);
             }
-            app()->setLocale($origLocale);
             $this->info('Локализованный кэш главной прогрет (EN / RU / KA / EL).');
         }
 

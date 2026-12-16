@@ -220,7 +220,9 @@ class NightlyCatalogTest extends TestCase
         $stages = json_decode(DB::table('system_task_runs')->where('command', 'feeds:sync-all')->value('meta'), true)['stages'];
         $this->assertSame('feeds:import', $stages[0]['stage']);
         $this->assertSame('demo', $stages[0]['feed']);
-        $this->assertGreaterThan(0, $stages[0]['php_peak_mib']);
+        $this->assertGreaterThan(0, $stages[0]['php_start_mib']);
+        $this->assertGreaterThanOrEqual($stages[0]['php_start_mib'], $stages[0]['php_peak_mib']);
+        $this->assertGreaterThanOrEqual(0, $stages[0]['php_used_growth_mib']);
         $this->assertContains($failure ?? 'feeds:audit', array_column($stages, 'stage'));
         if ($failure !== null) {
             $this->assertDatabaseHas('system_task_runs', ['command' => 'feeds:sync-all', 'status' => 'failed']);

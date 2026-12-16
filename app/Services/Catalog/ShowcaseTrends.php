@@ -71,6 +71,7 @@ final class ShowcaseTrends
             }
 
             $cursor = $this->products->query()
+                ->addSelect(['search_text', 'category_path'])
                 ->where('brand', $brandVariant)
                 ->where('price', '>=', $minPrice)
                 ->cursor();
