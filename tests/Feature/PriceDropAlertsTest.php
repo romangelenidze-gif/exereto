@@ -21,6 +21,34 @@ class PriceDropAlertsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_category_digest_passes_sent_and_duplicate_groups_to_find_new_deals(): void
+    {
+        Mail::fake();
+        $user = User::factory()->create();
+        $sent = array_map(fn (int $id): string => 'g:offer-'.$id, range(1, 40));
+        DB::table('user_category_alerts')->insert([
+            'user_id' => $user->id, 'category_slug' => 'sales-offers',
+            'last_notified_keys' => json_encode($sent),
+        ]);
+        DB::table('feed_products')->insert(array_map(fn (int $id): array => [
+            'feed' => 'demo', 'sku' => 'sku-'.$id, 'name' => 'Item '.$id,
+            'offer_group_key' => 'offer-'.($id <= 40 ? $id : max(41, $id - 11)),
+            'price' => 50, 'old_price' => 100, 'discount_percent' => 50,
+            'deep_link' => 'https://example.test/'.$id, 'search_text' => 'sample',
+            'is_active' => true, 'in_stock' => true,
+        ], range(1, 55)));
+
+        $service = app(PriceDropAlertService::class);
+        $this->assertSame(3, $service->dispatch(true)['drops_found']);
+        Mail::assertNothingSent();
+        $this->assertSame(1, $service->dispatch()['emails_sent']);
+        Mail::assertSent(PriceDropDigestMail::class, fn (PriceDropDigestMail $mail): bool => array_column($mail->drops, 'title') === ['Item 41', 'Item 53', 'Item 54']);
+        $keys = json_decode(DB::table('user_category_alerts')->value('last_notified_keys'), true);
+        $this->assertCount(40, $keys);
+        $this->assertSame(['g:offer-41', 'g:offer-42', 'g:offer-43'], array_slice($keys, 0, 3));
+        $this->assertNotContains('g:offer-44', $keys);
+    }
+
     public function test_mass_sale_limits_digest_and_only_marks_delivered_favorites(): void
     {
         Mail::fake();
