@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogRankerService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
@@ -58,6 +59,11 @@ class SyncAllFeedsCommand extends Command
             return $this->stopCycle($failed);
         }
 
+        $rank = CatalogRankerService::rankingDue();
+        if (! $rank) {
+            $restored = CatalogRankerService::restoreRestockedScores($searchFeeds ?: $imported);
+            $this->info("Сохранён рейтинг текущего периода. Возвращено в базовый рейтинг: {$restored}.");
+        }
         $this->syncSearch($search, $searchFeeds, $failed);
         $this->runStage('feeds:audit', $failed);
         if ($failed !== []) {
@@ -79,7 +85,7 @@ class SyncAllFeedsCommand extends Command
             return $this->stopCycle(['tiles:warm']);
         }
 
-        if (! $this->runStage('showcase:rebuild', $failed)) {
+        if (! $this->runStage('showcase:rebuild', $failed, $rank ? [] : ['--no-rank' => true])) {
             return $this->stopCycle($failed);
         }
         Cache::forget('home.brand_showcases.v1');

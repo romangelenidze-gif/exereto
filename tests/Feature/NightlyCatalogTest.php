@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\SyncAllFeedsCommand;
+use App\Services\Catalog\CatalogRankerService;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedSearchSync;
@@ -274,6 +275,42 @@ class NightlyCatalogTest extends TestCase
         $this->assertSame(['feeds:group-variants', 'feeds:deduplicate', 'feeds:enrich-specs'], array_slice($calls, 0, 3));
         $this->assertEqualsCanonicalizing(['index:one', 'index:two'], array_slice($calls, 3, 2));
         $this->assertSame(['feeds:audit', 'prices:snapshot'], array_slice($calls, 5, 2));
+    }
+
+    public function test_daily_import_preserves_rank_and_restores_restocked_products_before_indexing(): void
+    {
+        config(['feeds.feeds' => ['demo' => ['enabled' => true, 'url' => 'https://example.test']], 'scout.driver' => 'null']);
+        foreach (['back', 'absent', 'steady'] as $sku) {
+            DB::table('feed_products')->insert([
+                'feed' => 'demo', 'sku' => $sku, 'name' => 'Sample', 'price' => 10,
+                'deep_link' => 'https://example.test', 'search_text' => 'sample',
+                'is_active' => true, 'in_stock' => $sku === 'steady',
+            ]);
+        }
+        app(CatalogRankerService::class)->recomputeAndSync();
+        $before = DB::table('feed_products')->pluck('catalog_score', 'sku')->all();
+        DB::table('feed_products')->where('sku', 'back')->update(['in_stock' => true]);
+        config(['scout.driver' => 'meilisearch']);
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->with('demo')->once()
+            ->andReturnUsing(function () use ($before): void {
+                $scores = DB::table('feed_products')->pluck('catalog_score', 'sku')->all();
+                $this->assertSame(100000, $scores['back']);
+                $this->assertSame($before['absent'], $scores['absent']);
+                $this->assertSame($before['steady'], $scores['steady']);
+            });
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $showcaseOptions = null;
+        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$showcaseOptions): int {
+            if ($command === 'showcase:rebuild') {
+                $showcaseOptions = $arguments;
+            }
+
+            return 0;
+        });
+        $this->assertSame(0, $sync->run(new ArrayInput([]), new BufferedOutput));
+        $this->assertSame(['--no-rank' => true], $showcaseOptions);
     }
 
     public static function stages(): array

@@ -20,9 +20,37 @@ class CatalogRankerService
 {
     public const ALT_CANDIDATES_CACHE_KEY = 'catalog.trend_alt_candidates.v1';
 
+    private const RANKED_PERIOD_KEY = 'catalog.ranked_period.v1';
+
     private const ALT_PER_RULE_LIMIT = 24;
 
     private const ALT_TRIGGER_EXACT_THRESHOLD = 4;
+
+    private static function rankingPeriod(): string
+    {
+        $today = now('UTC');
+
+        return $today->format('Y-m').($today->day < 15 ? '-01' : '-15');
+    }
+
+    public static function rankingDue(): bool
+    {
+        return Cache::get(self::RANKED_PERIOD_KEY) !== self::rankingPeriod()
+            || ! Cache::has(self::ALT_CANDIDATES_CACHE_KEY);
+    }
+
+    /** @param list<string> $feeds */
+    public static function restoreRestockedScores(array $feeds): int
+    {
+        // Only out-of-stock scores fall below the 5000 floor in CatalogScores.
+        return DB::table('feed_products')
+            ->whereIn('feed', $feeds)
+            ->where('is_active', true)
+            ->where('cascade_hidden', false)
+            ->where('in_stock', true)
+            ->where('catalog_score', '<', 5000)
+            ->update(['catalog_score' => 100000]);
+    }
 
     /**
      * @return array{total: int, updated_db: int, exact_matched_rules: int, alt_matched_rules: int, synced_meili: bool, updated_meili:int}
@@ -40,6 +68,10 @@ class CatalogRankerService
             ];
         }
 
+        $period = self::rankingPeriod();
+        if ($syncMeili) {
+            Cache::forget(self::RANKED_PERIOD_KEY);
+        }
         $start = hrtime(true);
         $result = $this->calculate();
         $calculated = hrtime(true);
@@ -87,8 +119,12 @@ class CatalogRankerService
         }
 
         $searched = hrtime(true);
-        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $result['altCacheForHome'], now()->addHours(36));
+        $expires = now()->addDays(21);
+        Cache::put(self::ALT_CANDIDATES_CACHE_KEY, $result['altCacheForHome'], $expires);
         TrendBrandIndex::publish($result['topBrands']);
+        if ($syncMeili && $result['scores']->count() > 0) {
+            Cache::put(self::RANKED_PERIOD_KEY, $period, $expires);
+        }
         Log::info('Catalog ranking timings', [
             'calculation_ms' => (int) round(($calculated - $start) / 1e6),
             'persistence_ms' => (int) round(($saved - $calculated) / 1e6),

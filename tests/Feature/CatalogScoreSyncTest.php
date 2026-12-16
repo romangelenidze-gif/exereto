@@ -81,11 +81,35 @@ class CatalogScoreSyncTest extends TestCase
 
         Cache::put(CatalogRankerService::ALT_CANDIDATES_CACHE_KEY, ['previous']);
         $this->artisan('showcase:rebuild --no-warm')->expectsOutputToContain('task 0 did not succeed')->assertFailed();
+        $this->assertTrue(CatalogRankerService::rankingDue());
         $this->assertSame(['previous'], Cache::get(CatalogRankerService::ALT_CANDIDATES_CACHE_KEY));
         $this->assertNotSame(100000, DB::table('feed_products')->value('catalog_score'));
         $result = app(CatalogRankerService::class)->recomputeAndSync();
         $this->assertSame(0, $result['updated_db']);
         $this->assertSame(1, $result['updated_meili']);
+        $this->assertFalse(CatalogRankerService::rankingDue());
+    }
+
+    public function test_ranking_is_reused_until_the_next_trend_period_unless_alternatives_are_lost(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->product();
+        $ranker = app(CatalogRankerService::class);
+        $this->travelTo('2026-12-01 05:00:00 UTC');
+        $this->assertTrue(CatalogRankerService::rankingDue());
+        $ranker->recomputeAndSync();
+        $this->travelTo('2026-12-14 23:59:59 UTC');
+        $this->assertFalse(CatalogRankerService::rankingDue());
+        $this->travelTo('2026-12-15 00:00:00 UTC');
+        $this->assertTrue(CatalogRankerService::rankingDue());
+        $ranker->recomputeAndSync();
+        $this->travelTo('2026-12-31 23:59:59 UTC');
+        $this->assertFalse(CatalogRankerService::rankingDue());
+        $this->travelTo('2027-01-01 00:00:00 UTC');
+        $this->assertTrue(CatalogRankerService::rankingDue());
+        $ranker->recomputeAndSync();
+        Cache::forget(CatalogRankerService::ALT_CANDIDATES_CACHE_KEY);
+        $this->assertTrue(CatalogRankerService::rankingDue());
     }
 
     public function test_only_different_scores_are_sent_and_matching_index_gets_no_writes(): void
