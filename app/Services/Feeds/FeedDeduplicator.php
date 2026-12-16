@@ -18,6 +18,9 @@ class FeedDeduplicator
      */
     public function run(bool $syncScout = true, bool $dryRun = false, array $deferredFeeds = [], ?OfferMeasureAudit $audit = null): array
     {
+        if ($audit !== null && ! $dryRun) {
+            throw new \InvalidArgumentException('Offer audits require a dry run.');
+        }
         $started = hrtime(true);
         [$components, $previous] = $this->scan();
         $scanMs = (int) round((hrtime(true) - $started) / 1e6);
@@ -33,8 +36,11 @@ class FeedDeduplicator
                     continue;
                 }
 
+                if ($audit?->inspect($targets, $rows)) {
+                    // Leave existing flags in $previous so the normal ungrouping path counts their removal.
+                    continue;
+                }
                 $groups++;
-                $audit?->inspect($targets, $rows);
                 foreach ($targets as $id => $target) {
                     unset($previous[$id]);
                     $hidden += $target['cascade_hidden'];

@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use App\Services\Feeds\FeedDeduplicator;
 use App\Services\Feeds\OfferMeasureAudit;
+use App\Services\Feeds\OfferSeparationPreview;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +16,47 @@ use Tests\TestCase;
 class OfferDeduplicationTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_separation_preview_counts_saved_group_keys_and_leaves_customer_data_and_products_intact(): void
+    {
+        $ean = '0771877904141';
+        $key = 'g:ean:'.$ean;
+        $base = ['offer_group_key' => 'ean:'.$ean, 'offers_count' => 2, 'offer_min_price' => 10];
+        foreach ([
+            $this->offer(1, 'notino', $ean, ['sizes' => '["2.5 g"]'] + $base),
+            $this->offer(2, 'galeriedebeaute', $ean, ['name' => 'Shadow 25 g', 'cascade_hidden' => 1] + $base),
+            $this->offer(3, 'notino', '4006381333931', ['variant_label' => '10 ml']),
+            $this->offer(4, 'pharm24', '4006381333931', ['name' => 'Cream 50 ml']),
+            $this->offer(5, 'notino', '0123456789012', ['name' => 'Cream 500 ml']),
+            $this->offer(6, 'pharm24', '0123456789012', ['name' => 'Cream 0.5 L']),
+        ] as $row) {
+            DB::table('feed_products')->insert($row);
+        }
+        DB::table('user_favorites')->insert([
+            'user_id' => User::factory()->create()->id, 'feed' => 'notino', 'sku' => 'sku-1',
+            'price_key' => $key, 'notify_price_drop' => true,
+        ]);
+        foreach (['2026-12-15', '2026-12-16'] as $date) {
+            DB::table('feed_product_price_history')->insert([
+                'price_key' => $key, 'recorded_date' => $date, 'price' => 10, 'min_feed' => 'notino',
+            ]);
+        }
+        $before = DB::table('feed_products')->orderBy('id')->get()->all();
+        $this->artisan('feeds:deduplicate --preview-separation')->assertExitCode(2);
+        $this->artisan('feeds:deduplicate --dry-run --preview-separation')
+            ->expectsOutputToContain('separated_groups=1')
+            ->expectsOutputToContain('additional_visible=1')
+            ->expectsOutputToContain('favorite_rows=1')
+            ->expectsOutputToContain('active_alerts=1')
+            ->expectsOutputToContain('keys_with_history=1')
+            ->expectsOutputToContain('Preview: groups=2 hidden=2 restored=1 would_update=6')
+            ->assertSuccessful();
+        $this->assertEquals($before, DB::table('feed_products')->orderBy('id')->get()->all());
+        $this->assertDatabaseHas('user_favorites', ['price_key' => $key, 'notify_price_drop' => 1]);
+        $this->assertDatabaseCount('feed_product_price_history', 2);
+        $this->expectException(\InvalidArgumentException::class);
+        app(FeedDeduplicator::class)->run(audit: new OfferMeasureAudit(new OfferSeparationPreview));
+    }
 
     private function offer(int $id, string $feed, ?string $ean, array $fields = []): array
     {

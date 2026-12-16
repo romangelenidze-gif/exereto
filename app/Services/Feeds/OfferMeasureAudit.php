@@ -5,6 +5,8 @@ namespace App\Services\Feeds;
 /** Preview only. Inspect the offers that actually reach the comparison table, after filtering and store selection. */
 final class OfferMeasureAudit
 {
+    public function __construct(private readonly ?OfferSeparationPreview $separation = null) {}
+
     private array $counts = [
         'checked' => 0, 'insufficient' => 0, 'equal' => 0, 'equivalent' => 0,
         'different_amount' => 0, 'different_type' => 0, 'in_stock_conflicts' => 0,
@@ -23,7 +25,7 @@ final class OfferMeasureAudit
      * @param  array<int, array<string, mixed>>  $targets
      * @param  array<int, object>  $rows
      */
-    public function inspect(array $targets, array $rows): void
+    public function inspect(array $targets, array $rows): bool
     {
         $this->counts['checked']++;
         $this->inspectLeader($targets, $rows);
@@ -61,14 +63,21 @@ final class OfferMeasureAudit
         };
         $this->counts[$kind]++;
         if (count($quantities) < 2) {
-            return;
+            return false;
         }
 
         $this->counts['in_stock_conflicts'] += (int) (count($available) > 1);
         foreach ($stores as $feed => $_) {
             $this->feeds[$feed] = ($this->feeds[$feed] ?? 0) + 1;
         }
-        $this->inspectEvidence($offers, $kind, array_keys($quantities));
+        $directConflict = $this->inspectEvidence($offers, $kind, array_keys($quantities));
+        if ($directConflict && $this->separation !== null) {
+            $this->separation->record($targets, $rows, $known);
+
+            return true;
+        }
+
+        return false;
     }
 
     /** Only count a switch within the same stored group, with exactly one previous leader. */
@@ -101,7 +110,7 @@ final class OfferMeasureAudit
     }
 
     /** @param array<int, object> $offers */
-    private function inspectEvidence(array $offers, string $kind, array $keys): void
+    private function inspectEvidence(array $offers, string $kind, array $keys): bool
     {
         if ($kind === 'different_amount' && count($keys) === 2) {
             $values = array_map(static fn (string $key): float => (float) explode(':', $key, 2)[1], $keys);
@@ -137,6 +146,8 @@ final class OfferMeasureAudit
         if (count($this->examples[$kind] ?? []) < 3) {
             $this->examples[$kind][] = $kind.' | '.implode(' | ', array_slice($examples, 0, 3));
         }
+
+        return count($direct) > 1;
     }
 
     /** A number next to a measured size can be a split decimal. Never reconstruct it from sorted data. */

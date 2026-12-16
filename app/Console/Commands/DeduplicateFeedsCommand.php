@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedDeduplicator;
 use App\Services\Feeds\OfferMeasureAudit;
+use App\Services\Feeds\OfferSeparationPreview;
 use Illuminate\Console\Command;
 
 class DeduplicateFeedsCommand extends Command
@@ -12,6 +13,7 @@ class DeduplicateFeedsCommand extends Command
     protected $signature = 'feeds:deduplicate
                             {--dry-run : Рассчитать изменения без записи, индексации и прогрева}
                             {--measures : Проверить фасовки сравниваемых предложений только в режиме --dry-run}
+                            {--preview-separation : Оценить разделение групп с конфликтом фасовок в данных фидов}
                             {--defer-search=* : Фиды с финальной сверкой индекса в feeds:sync-all}
                             {--no-warm : Не прогревать кэш категорий}';
 
@@ -20,7 +22,8 @@ class DeduplicateFeedsCommand extends Command
     public function handle(FeedDeduplicator $deduplicator, FeedCategoryTiles $tiles): int
     {
         $preview = (bool) $this->option('dry-run');
-        if ($this->option('measures') && ! $preview) {
+        $separation = $this->option('preview-separation') ? new OfferSeparationPreview : null;
+        if (($this->option('measures') || $separation !== null) && ! $preview) {
             $this->error('Для проверки фасовок добавьте --dry-run.');
 
             return self::INVALID;
@@ -29,14 +32,21 @@ class DeduplicateFeedsCommand extends Command
             memory_reset_peak_usage();
         }
         $started = hrtime(true);
-        $audit = $this->option('measures') ? new OfferMeasureAudit : null;
+        $audit = ($this->option('measures') || $separation !== null) ? new OfferMeasureAudit($separation) : null;
         $stats = $deduplicator->run(dryRun: $preview, deferredFeeds: $this->option('defer-search'), audit: $audit);
 
         if ($preview) {
+            if ($separation !== null) {
+                $this->info('[DRY-RUN] После разделения конфликтующих групп');
+                foreach ($separation->summary() as $name => $count) {
+                    $this->line("  {$name}={$count}");
+                }
+            }
             $this->info("Preview: groups={$stats['offer_groups']} hidden={$stats['hidden']} restored={$stats['restored']} would_update={$stats['updated']}");
             $this->line(sprintf('Candidates=%d | Scan=%d ms | Total=%.2f s | PHP peak=%.1f MiB',
                 $stats['candidates'], $stats['scan_ms'], (hrtime(true) - $started) / 1e9, memory_get_peak_usage() / 1048576));
             if ($audit !== null) {
+                $this->line('Проверка фасовок до разделения');
                 $summary = $audit->summary();
                 foreach ($summary['counts'] + $summary['evidence'] as $name => $count) {
                     $this->line("  {$name}={$count}");
