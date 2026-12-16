@@ -17,7 +17,7 @@ final class OfferMeasureAudit
     private array $examples = [];
 
     private array $evidence = [
-        'feed_conflicts' => 0, 'source_disagreement' => 0, 'factor_ten' => 0, 'possible_split_sizes' => 0,
+        'feed_conflicts' => 0, 'masked_by_variant_label' => 0, 'source_disagreement' => 0, 'factor_ten' => 0, 'possible_split_sizes' => 0,
         'leader_switches' => 0, 'one_cent_switches' => 0,
     ];
 
@@ -29,19 +29,25 @@ final class OfferMeasureAudit
     {
         $this->counts['checked']++;
         $this->inspectLeader($targets, $rows);
-        $labels = $types = $quantities = $available = $stores = $offers = [];
-        $known = 0;
+        $labels = $types = $quantities = $available = $stores = $offers = $direct = [];
+        $known = $directKnown = 0;
         foreach ($targets as $id => $target) {
             if ($target['offer_group_key'] === null) {
                 continue;
             }
 
             $row = $rows[$id];
-            $measure = SpecNormalizer::extractPrimaryMeasure($row);
-            if ($measure === null) {
+            $sources = iterator_to_array(SpecNormalizer::measureSources($row));
+            if ($sources === []) {
                 continue;
             }
 
+            $measure = reset($sources);
+            $local = $sources['sizes'] ?? $sources['name'] ?? null;
+            if ($local !== null) {
+                $directKnown++;
+                $direct[OfferPackGrouping::quantityKey($local)] = true;
+            }
             $known++;
             $key = OfferPackGrouping::quantityKey($measure);
             $types[$measure['type']] = true;
@@ -51,7 +57,7 @@ final class OfferMeasureAudit
                 $available[$key] = true;
             }
             $stores[$row->feed] = true;
-            $offers[$id] = $row;
+            $offers[$id] = [$row, $sources];
         }
 
         $kind = match (true) {
@@ -63,9 +69,16 @@ final class OfferMeasureAudit
         };
         $this->counts[$kind]++;
         if ($partition !== null) {
-            $this->separation?->record($targets, $rows, $known, $partition);
+            $this->separation?->record($targets, $rows, $directKnown, $partition);
         }
+        $feedConflict = count($direct) > 1;
+        $this->evidence['feed_conflicts'] += (int) $feedConflict;
         if (count($quantities) < 2) {
+            if ($feedConflict) {
+                $this->evidence['masked_by_variant_label']++;
+                $this->inspectEvidence($offers, 'masked_by_variant_label', array_keys($direct));
+            }
+
             return;
         }
 
@@ -105,7 +118,7 @@ final class OfferMeasureAudit
         }
     }
 
-    /** @param array<int, object> $offers */
+    /** @param array<int, array{object, array<string, array>}> $offers */
     private function inspectEvidence(array $offers, string $kind, array $keys): void
     {
         if ($kind === 'different_amount' && count($keys) === 2) {
@@ -116,14 +129,9 @@ final class OfferMeasureAudit
             }
         }
 
-        $direct = $examples = [];
+        $examples = [];
         $disagreement = $split = false;
-        foreach ($offers as $id => $row) {
-            $sources = iterator_to_array(SpecNormalizer::measureSources($row));
-            $local = $sources['sizes'] ?? $sources['name'] ?? null;
-            if ($local !== null) {
-                $direct[OfferPackGrouping::quantityKey($local)] = true;
-            }
+        foreach ($offers as $id => [$row, $sources]) {
             $values = $parts = [];
             foreach ($sources as $field => $measure) {
                 $values[OfferPackGrouping::quantityKey($measure)] = true;
@@ -134,9 +142,11 @@ final class OfferMeasureAudit
                 $parts[] = '[possible split]';
                 $split = true;
             }
-            $examples[OfferPackGrouping::quantityKey(reset($sources))] ??= "{$row->feed}#{$id} ".implode(' ', $parts);
+            $measure = $kind === 'masked_by_variant_label' ? ($sources['sizes'] ?? $sources['name'] ?? null) : reset($sources);
+            if ($measure !== null) {
+                $examples[OfferPackGrouping::quantityKey($measure)] ??= "{$row->feed}#{$id} ".implode(' ', $parts);
+            }
         }
-        $this->evidence['feed_conflicts'] += (int) (count($direct) > 1);
         $this->evidence['source_disagreement'] += (int) $disagreement;
         $this->evidence['possible_split_sizes'] += (int) $split;
         if (count($this->examples[$kind] ?? []) < 3) {

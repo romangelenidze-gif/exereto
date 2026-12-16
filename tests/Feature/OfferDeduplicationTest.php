@@ -171,6 +171,24 @@ class OfferDeduplicationTest extends TestCase
         $this->assertSame(0, app(FeedDeduplicator::class)->run(false)['updated']);
     }
 
+    public function test_preview_reports_conflicts_masked_by_matching_variant_labels(): void
+    {
+        $ean = '0771877904141';
+        DB::table('feed_products')->insert($this->offer(1, 'one', $ean, ['variant_label' => '25 g', 'name' => 'Shadow 2.5 g']));
+        DB::table('feed_products')->insert($this->offer(2, 'two', $ean, ['sizes' => '["25 g"]']));
+        DB::table('feed_products')->insert($this->offer(3, 'three', $ean, ['variant_label' => '25 g']));
+
+        $this->artisan('feeds:deduplicate --dry-run --preview-separation')
+            ->expectsOutputToContain('separated_groups=1')
+            ->expectsOutputToContain('unknown_measure_groups=1')
+            ->expectsOutputToContain('equal=1')
+            ->expectsOutputToContain('feed_conflicts=1')
+            ->expectsOutputToContain('masked_by_variant_label=1')
+            ->expectsOutputToContain('one#1 variant_label=25 g name=2.5 g | two#2 sizes=25 g')
+            ->assertSuccessful();
+        $this->assertDatabaseCount('retired_offer_group_keys', 0);
+    }
+
     public function test_preview_traces_conflict_sources_and_one_cent_leader_switches_without_mutating_offers(): void
     {
         $ean = '0771877904141';
@@ -187,7 +205,7 @@ class OfferDeduplicationTest extends TestCase
         app(FeedDeduplicator::class)->run(dryRun: true, audit: $audit);
         $summary = $audit->summary();
         $this->assertSame([
-            'feed_conflicts' => 1, 'source_disagreement' => 1, 'factor_ten' => 1, 'possible_split_sizes' => 1,
+            'feed_conflicts' => 1, 'masked_by_variant_label' => 0, 'source_disagreement' => 1, 'factor_ten' => 1, 'possible_split_sizes' => 1,
             'leader_switches' => 1, 'one_cent_switches' => 1,
         ], $summary['evidence']);
         $examples = implode(' ', $summary['examples']);
