@@ -35,7 +35,7 @@ class SystemMonitorService
 
     public const SLOW_HTTP_MS = 1500;
 
-    /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string, stages?: list<array>}> */
+    /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string, stages?: list<array>, import_timings?: array}> */
     private static array $activeCommands = [];
 
     private static ?bool $tablesReady = null;
@@ -546,6 +546,14 @@ class SystemMonitorService
         }
     }
 
+    /** @param array<string, int> $timings */
+    public static function recordFeedTimings(string $feed, array $timings): void
+    {
+        if (isset(self::$activeCommands['feeds:sync-all'])) {
+            self::$activeCommands['feeds:sync-all']['import_timings'][$feed] = $timings;
+        }
+    }
+
     /** Server counters cover all processes during a stage. Only the PHP peak belongs to the importer. */
     public static function measureFeedStage(string $stage, callable $work, ?string $feed = null): mixed
     {
@@ -566,7 +574,12 @@ class SystemMonitorService
             $peak = memory_get_peak_usage(true);
             $growth = max(0, memory_get_peak_usage() - $used);
             $delta = ServerActivity::differences($before, ServerActivity::counters());
-            self::$activeCommands['feeds:sync-all']['stages'][] = [
+            $details = [];
+            if ($stage === 'feeds:import' && isset(self::$activeCommands['feeds:sync-all']['import_timings'][$feed])) {
+                $details['timings'] = self::$activeCommands['feeds:sync-all']['import_timings'][$feed];
+                unset(self::$activeCommands['feeds:sync-all']['import_timings'][$feed]);
+            }
+            self::$activeCommands['feeds:sync-all']['stages'][] = $details + [
                 'stage' => $stage, 'feed' => $feed, 'started_at' => $startedAt,
                 'duration_ms' => $duration, 'php_peak_mib' => round($peak / 1048576, 1),
                 'php_start_mib' => round($reserved / 1048576, 1),

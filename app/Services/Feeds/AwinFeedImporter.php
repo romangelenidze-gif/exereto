@@ -24,7 +24,7 @@ class AwinFeedImporter
     ) {}
 
     /**
-     * @return array{total:int, imported:int, skipped:int, invalid_rows:int, filtered_rows:int, merged_rows:int, deactivated:int, deactivation_skipped:bool}
+     * @return array{total:int, imported:int, skipped:int, invalid_rows:int, filtered_rows:int, merged_rows:int, deactivated:int, deactivation_skipped:bool, timings:array<string,int>}
      */
     public function import(string $feedKey, ?string $source = null, int $limit = 0, bool $forceDeactivate = false): array
     {
@@ -46,9 +46,16 @@ class AwinFeedImporter
         }
 
         $startedAt = now()->toDateTimeString();
-        $stats = $this->sourceLoader->withFile($source, fn (string $path): array => $this->process(
-            $feedKey, $cfg, $path, $startedAt, max(0, $limit), $forceDeactivate
-        ));
+        $start = hrtime(true);
+        $stats = $this->sourceLoader->withFile($source, function (string $path) use ($source, $start, $feedKey, $cfg, $startedAt, $limit, $forceDeactivate): array {
+            $downloadMs = $path === $source ? 0 : (int) round((hrtime(true) - $start) / 1e6);
+            clearstatcache(true, $path);
+            $bytes = (int) filesize($path);
+            $result = $this->process($feedKey, $cfg, $path, $startedAt, max(0, $limit), $forceDeactivate);
+            $result['timings'] += ['download_ms' => $downloadMs, 'source_bytes' => $bytes];
+
+            return $result;
+        });
         Cache::forget("home.category_chips.v2.{$feedKey}");
         Cache::forget('autocomplete.brands.all.v1');
 
@@ -58,7 +65,9 @@ class AwinFeedImporter
     protected function process(string $feedKey, array $cfg, string $path, string $startedAt, int $limit = 0, bool $forceDeactivate = false): array
     {
         $network = strtolower((string) ($cfg['network'] ?? 'awin'));
+        $timings = new FeedImportTimings;
         $activeBefore = DB::table('feed_products')->where('feed', $feedKey)->where('is_active', true)->count();
+        $timings->finish('count');
 
         $total = 0;
         $validRows = 0;
@@ -72,8 +81,10 @@ class AwinFeedImporter
         $imported = 0;
 
         foreach ($this->reader->rows($path, $network) as $row) {
+            $timings->finish('csv');
             $total++;
             $mapped = self::mapRow($row, $feedKey, $cfg, $startedAt, $this->gatekeeper, $filteredByRules);
+            $timings->finish('mapping');
 
             if ($mapped === null) {
                 if ($filteredByRules) {
@@ -95,20 +106,22 @@ class AwinFeedImporter
                 $imported = count($seenSkus);
             }
             $batch[$mapped['sku']] = $mapped;
+            $timings->finish('merge');
 
             if ($limit > 0 && $imported >= $limit) {
-                $this->flush($batch);
-                $batch = [];
                 break;
             }
 
             if (count($batch) >= self::BATCH) {
-                $this->flush($batch);
+                $timings->wroteBatch($this->flush($batch));
                 $batch = [];
             }
         }
 
-        $this->flush($batch);
+        $timings->finish('csv');
+        if ($batch !== []) {
+            $timings->wroteBatch($this->flush($batch));
+        }
 
         if ($imported === 0) {
             throw new \RuntimeException('В фиде не нашлось ни одного пригодного товара: база не изменена.');
@@ -130,6 +143,7 @@ class AwinFeedImporter
                 ->where('is_active', true)
                 ->where('last_seen_at', '<', $startedAt)
                 ->update(['is_active' => false, 'updated_at' => $startedAt]);
+            $timings->finish('deactivate');
         }
 
         $stats = [
@@ -144,7 +158,7 @@ class AwinFeedImporter
         ];
         Log::info('Feed import finished', ['feed' => $feedKey, 'valid_rows' => $validRows] + $stats);
 
-        return $stats;
+        return $stats + ['timings' => $timings->summary()];
     }
 
     protected function flush(array $batch): int

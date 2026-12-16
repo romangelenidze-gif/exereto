@@ -294,6 +294,45 @@
         @if(!empty($latestTasks['feeds:sync-all']['stages']))
             <details class="ex-cc-card">
                 <summary style="cursor:pointer;font-weight:600;">Этапы импорта · {{ $latestTasks['feeds:sync-all']['started_at'] }} UTC</summary>
+                @php
+                    $imports = collect($latestTasks['feeds:sync-all']['stages'])->whereNotNull('timings')->sortByDesc('duration_ms');
+                    $phases = [
+                        'download_ms' => 'Загрузка', 'count_ms' => 'Подсчёт', 'csv_ms' => 'CSV / GZIP',
+                        'mapping_ms' => 'Правила и разбор', 'merge_ms' => 'Объединение', 'upsert_ms' => 'Запись',
+                        'deactivate_ms' => 'Деактивация', 'cleanup_ms' => 'Очистка',
+                        'translation_dispatch_ms' => 'Очередь переводов', 'classification_ms' => 'Категории',
+                    ];
+                @endphp
+                @if($imports->isNotEmpty())
+                    <h3 class="ex-cc-title">Время обработки фидов, с</h3>
+                    <p class="ex-cc-sub">Сначала самые долгие импорты. CSV включает проверку GZIP. Один товар может попасть в несколько пакетов записи.</p>
+                    <div style="overflow-x:auto;">
+                        <table class="ex-cc-tbl">
+                            <thead><tr>
+                                <th>Фид</th><th>Всего, с</th><th>Файл, МиБ</th><th>Строк / товаров</th>
+                                @foreach($phases as $label)
+                                    <th>{{ $label }}</th>
+                                @endforeach
+                                <th>Строк на запись / пакетов</th>
+                            </tr></thead>
+                            <tbody>
+                                @foreach($imports as $import)
+                                    @php $metrics = $import['timings']; @endphp
+                                    <tr>
+                                        <td>{{ $import['feed'] }}</td>
+                                        <td><strong>{{ round($import['duration_ms'] / 1000, 2) }}</strong></td>
+                                        <td>{{ round($metrics['source_bytes'] / 1048576, 2) }}</td>
+                                        <td style="white-space:nowrap">{{ $metrics['rows'] }} / {{ $metrics['products'] }}</td>
+                                        @foreach($phases as $metric => $label)
+                                            <td>{{ isset($metrics[$metric]) ? round($metrics[$metric] / 1000, 3) : '—' }}</td>
+                                        @endforeach
+                                        <td style="white-space:nowrap">{{ $metrics['upsert_rows'] }} / {{ $metrics['upsert_batches'] }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
                 <p class="ex-cc-sub">Старт и пик PHP показывают память, зарезервированную процессом импорта. Прирост показывает, насколько выросла фактически занятая память от начала этапа до пика. Чтения InnoDB и обмен со SWAP учитывают весь сервер за время этапа.</p>
                 <div style="overflow-x:auto;">
                     <table class="ex-cc-tbl">

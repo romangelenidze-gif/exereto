@@ -5,10 +5,17 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedCsvReader;
+use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSource;
+use App\Services\SystemMonitorService;
+use Illuminate\Console\Events\CommandFinished;
+use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
 
 class FeedCsvReaderTest extends TestCase
@@ -79,10 +86,37 @@ class FeedCsvReaderTest extends TestCase
 
     public function test_remote_gzip_import_keeps_the_tracking_url(): void
     {
-        Http::fake(['feed.example/*' => Http::response(gzencode($this->csv()))]);
+        $gzip = gzencode($this->csv());
+        Http::fake(['feed.example/*' => Http::response($gzip)]);
         $stats = app(AwinFeedImporter::class)->import('notos', self::URL);
         $this->assertSame(1, $stats['imported']);
+        $this->assertSame(strlen($gzip), $stats['timings']['source_bytes']);
+        foreach (['download_ms', 'count_ms', 'csv_ms', 'mapping_ms', 'merge_ms', 'upsert_ms', 'deactivate_ms'] as $metric) {
+            $this->assertGreaterThanOrEqual(0, $stats['timings'][$metric]);
+        }
+        $this->assertStringNotContainsString('private', json_encode($stats['timings']));
         $this->assertSame(self::LINK, FeedProduct::query()->sole()->outboundUrl());
+    }
+
+    public function test_import_records_numeric_metrics_only_on_its_own_stage(): void
+    {
+        Http::fake(['feed.example/*' => Http::response($this->csv())]);
+        $this->mock(FeedEntityLocalizer::class)->shouldReceive('dispatchMissingTranslations')->once()->andReturn(0);
+        $input = new ArrayInput([]);
+        $output = new BufferedOutput;
+        event(new CommandStarting('feeds:sync-all', $input, $output));
+        SystemMonitorService::measureFeedStage('feeds:import', function (): void {
+            $this->artisan('feeds:import', ['feed' => 'notos', '--source' => self::URL, '--no-warm' => true])->assertSuccessful();
+        }, 'notos');
+        SystemMonitorService::measureFeedStage('meilisearch', static fn (): int => 0, 'notos');
+        event(new CommandFinished('feeds:sync-all', $input, $output, 0));
+        $meta = DB::table('system_task_runs')->where('command', 'feeds:sync-all')->value('meta');
+        $stages = json_decode($meta, true)['stages'];
+        $this->assertSame(1, $stages[0]['timings']['upsert_rows']);
+        $this->assertSame(1, $stages[0]['timings']['products']);
+        $this->assertArrayHasKey('classification_ms', $stages[0]['timings']);
+        $this->assertContainsOnlyInt($stages[0]['timings']);
+        $this->assertArrayNotHasKey('timings', $stages[1]);
     }
 
     public function test_truncated_archive_is_rejected_before_yielding_any_rows(): void

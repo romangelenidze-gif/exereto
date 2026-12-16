@@ -289,6 +289,11 @@ class ProductionMaintenanceTest extends TestCase
             'meta' => json_encode(['stages' => [[
                 'stage' => 'feeds:import', 'feed' => 'demo', 'started_at' => now()->toDateTimeString(),
                 'duration_ms' => 1000, 'php_peak_mib' => 12,
+            ], [
+                'stage' => 'feeds:import', 'feed' => 'other', 'started_at' => now()->toDateTimeString(),
+                'duration_ms' => 5000, 'php_peak_mib' => 16,
+                'timings' => ['source_bytes' => 1048576, 'rows' => 700, 'products' => 500,
+                    'upsert_rows' => 501, 'upsert_batches' => 2, 'upsert_ms' => 3219],
             ]]]),
         ]);
         DB::table('system_task_runs')->insert([
@@ -301,6 +306,7 @@ class ProductionMaintenanceTest extends TestCase
         DB::enableQueryLog();
         Livewire::test(SystemCommandCenter::class)
             ->assertSee('Этапы импорта')->assertSee('feeds:import')
+            ->assertSee('Время обработки фидов')->assertSee('3.219')->assertSee('501 / 2')
             ->assertSee('Требует внимания')->assertSee('HTTP 503')->assertSee('2.8029');
         $this->assertStringNotContainsString('feed_products', json_encode(DB::getQueryLog()));
     }

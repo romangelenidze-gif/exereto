@@ -154,6 +154,9 @@ class FeedPipelineIntegrityTest extends TestCase
         $rows[] = $sold;
         $stats = $this->importRows('notos', $rows);
         $this->assertSame(500, $stats['imported']);
+        $this->assertSame(2, $stats['timings']['upsert_batches']);
+        $this->assertSame(501, $stats['timings']['upsert_rows']);
+        $this->assertSame(0, $stats['timings']['download_ms']);
         $product = FeedProduct::query()->where('sku', 'SHOES01')->firstOrFail();
         $this->assertSame(['40', '41', '42'], array_column($product->sizes, 'size'));
         $this->assertSame(80.0, (float) $product->price);

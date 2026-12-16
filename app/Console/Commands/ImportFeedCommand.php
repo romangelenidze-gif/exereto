@@ -7,6 +7,7 @@ use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSearchSync;
+use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -95,13 +96,15 @@ class ImportFeedCommand extends Command
             return self::FAILURE;
         }
 
-        Log::info('Feed import timings', [
-            'feed' => $feed,
-            'products' => $stats['imported'],
+        $timings = $stats['timings'] + [
             'download_and_import_ms' => (int) round(($importedAt - $start) / 1e6),
             'cleanup_ms' => (int) round(($translationsStarted - $importedAt) / 1e6),
             'translation_dispatch_ms' => (int) round(($classificationStarted - $translationsStarted) / 1e6),
             'classification_ms' => (int) round((hrtime(true) - $classificationStarted) / 1e6),
+        ];
+        Log::info('Feed import timings', ['feed' => $feed, 'products' => $stats['imported']] + $timings);
+        SystemMonitorService::recordFeedTimings($feed, $timings + [
+            'rows' => $stats['total'], 'products' => $stats['imported'],
         ]);
 
         if ($this->option('no-warm')) {
