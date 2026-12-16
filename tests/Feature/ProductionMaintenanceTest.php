@@ -21,6 +21,8 @@ use Illuminate\Support\Sleep;
 use Laravel\Scout\EngineManager;
 use Laravel\Scout\Engines\Engine;
 use Livewire\Livewire;
+use Meilisearch\Client;
+use Meilisearch\Endpoints\Indexes;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
@@ -234,6 +236,45 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertSame(-100.0, $stats['feeds'][1]['delta_pct']);
         $this->assertSame(0.0, $stats['feeds'][0]['delta_pct']);
         Http::assertNothingSent();
+    }
+
+    public function test_audit_counts_forbidden_categories_in_one_scan_and_checks_only_visible_documents(): void
+    {
+        config(['scout.driver' => 'meilisearch']);
+        $this->product(1, ['feed' => 'public', 'category_top' => 'Certified Refurbished']);
+        $this->product(2, ['feed' => 'toysgr', 'category_top' => 'Βρεφικά', 'cascade_hidden' => true]);
+        $this->product(3, ['feed' => 'moustakas', 'category_top' => 'Βρεφικά', 'is_active' => false]);
+        $this->product(4, ['feed' => 'demo', 'category_top' => 'Βρεφικά', 'in_stock' => false]);
+        $this->product(5, ['feed' => 'public', 'category_top' => null]);
+
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('stats')->willReturnOnConsecutiveCalls(
+            ['numberOfDocuments' => 3], ['numberOfDocuments' => 504]
+        );
+        $this->mock(Client::class)->shouldReceive('index')->twice()->andReturn($index);
+
+        DB::enableQueryLog();
+        $this->artisan('feeds:audit')
+            ->expectsOutputToContain('MySQL active: 4 (visible: 3)')
+            ->expectsOutputToContain('WARN: Найдено 2 активных товаров')
+            ->expectsOutputToContain('Audit timing: SQL=')
+            ->assertSuccessful();
+        $queries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'feed_products'));
+        $this->assertCount(1, $queries);
+        $this->artisan('feeds:audit')->expectsOutputToContain('CRITICAL:')->assertFailed();
+    }
+
+    public function test_audit_explain_only_requests_plans_without_calling_search(): void
+    {
+        config(['scout.driver' => 'meilisearch']);
+        $this->mock(Client::class)->shouldNotReceive('index');
+        DB::enableQueryLog();
+        $this->artisan('feeds:audit --explain')->expectsOutputToContain('Combined audit')->assertSuccessful();
+        $queries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'feed_products'));
+        $this->assertCount(3, $queries);
+        foreach ($queries as $query) {
+            $this->assertStringStartsWith('EXPLAIN ', $query['query']);
+        }
     }
 
     public function test_dashboard_retains_infrequent_failures_and_reads_saved_statistics_only(): void

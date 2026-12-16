@@ -3,29 +3,36 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\FeedAuditQuery;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Meilisearch\Client;
 
 class AuditFeedsCommand extends Command
 {
-    protected $signature = 'feeds:audit';
+    protected $signature = 'feeds:audit {--explain : Показать планы SQL без запуска аудита}';
 
     protected $description = 'Проверка целостности БД, синхронизации с Meilisearch, свежести фидов и качества фильтрации';
 
-    public function handle(): int
+    public function handle(FeedAuditQuery $audit): int
     {
+        if ($this->option('explain')) {
+            foreach ($audit->plans() as $label => $plan) {
+                $this->line($label.' '.json_encode($plan, JSON_THROW_ON_ERROR));
+            }
+
+            return self::SUCCESS;
+        }
+
         $warnings = [];
         $critical = [];
 
-        $rows = DB::table('feed_products')
-            ->selectRaw('feed, COUNT(*) as total, SUM(is_active = 1) as active, SUM(is_active = 1 AND cascade_hidden = 0) as visible, SUM(is_active = 0) as inactive, SUM(is_active = 1 AND in_stock = 0) as active_oos, SUM(is_active = 1 AND ean IS NOT NULL) as with_ean, SUM(cascade_hidden = 1) as cascade_cnt, MAX(last_seen_at) as last_seen')
-            ->selectRaw("SUM(is_active = 1 AND in_stock = 1) AS available, SUM(is_active = 1 AND in_stock = 1 AND (image_url IS NULL OR image_url = '')) AS no_img")
-            ->groupBy('feed')
-            ->orderByDesc('active')
-            ->get();
+        $started = hrtime(true);
+        $rows = $audit->summary()->get();
+        $sqlMs = (int) round((hrtime(true) - $started) / 1e6);
+        $meiliMs = null;
 
         SystemMonitorService::recordFeedAudit($rows);
 
@@ -58,6 +65,7 @@ class AuditFeedsCommand extends Command
         );
 
         if (config('scout.driver') === 'meilisearch') {
+            $started = hrtime(true);
             try {
                 $client = app(Client::class);
                 $indexName = (new FeedProduct)->searchableAs();
@@ -71,15 +79,15 @@ class AuditFeedsCommand extends Command
                 }
             } catch (\Throwable $e) {
                 $critical[] = 'Meilisearch недоступен: '.$e->getMessage();
+            } finally {
+                $meiliMs = (int) round((hrtime(true) - $started) / 1e6);
             }
         }
 
-        $forbiddenTops = ['Είδη σπιτιού', 'Bebe-Βρεφικά Είδη', 'Βρεφικά', 'Τρίκυκλα-Ποδήλατα-Πατίνια', 'Παιδικό Δωμάτιο', 'Certified Refurbished'];
-        $junkCount = DB::table('feed_products')
-            ->whereIn('feed', ['toysgr', 'moustakas', 'public'])
-            ->where('is_active', true)
-            ->whereIn('category_top', $forbiddenTops)
-            ->count();
+        $this->line('Audit timing: SQL='.$sqlMs.' ms | Meilisearch='.($meiliMs === null ? 'off' : $meiliMs.' ms'));
+        Log::info('Feed audit timings', ['sql_ms' => $sqlMs, 'meilisearch_ms' => $meiliMs]);
+
+        $junkCount = (int) $rows->sum('forbidden_count');
 
         if ($junkCount > 0) {
             $warnings[] = "Найдено {$junkCount} активных товаров из запрещённых категорий в toysgr/moustakas/public.";
