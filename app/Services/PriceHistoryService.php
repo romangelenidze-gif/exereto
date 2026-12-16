@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\FeedProduct;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class PriceHistoryService
 {
@@ -18,7 +19,7 @@ class PriceHistoryService
     public function snapshot(?string $date = null): array
     {
         $started = microtime(true);
-        $today = $date ?: now()->toDateString();
+        $today = $this->snapshotDate($date);
 
         $scanned = 0;
         $recorded = 0;
@@ -141,6 +142,27 @@ class PriceHistoryService
                 'offers_count' => (int) $r->offers_count,
             ])
             ->all();
+    }
+
+    private function snapshotDate(?string $date): string
+    {
+        $today = now()->toDateString();
+        $date ??= $today;
+        if (! preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)
+            || (int) $parts[1] < 1000
+            || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            throw new InvalidArgumentException('Укажите существующую дату в формате YYYY-MM-DD.');
+        }
+        if ($date > $today) {
+            throw new InvalidArgumentException("Нельзя записать текущие цены за будущую дату {$date}.");
+        }
+
+        $latest = DB::table('feed_product_price_history')->max('recorded_date');
+        if ($latest !== null && $date < $latest) {
+            throw new InvalidArgumentException("Снимок за {$date} отменён. В каталоге уже есть более поздняя история за {$latest}.");
+        }
+
+        return $date;
     }
 
     private static function toCents(string|int|float $price): int

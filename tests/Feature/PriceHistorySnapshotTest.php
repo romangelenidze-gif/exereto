@@ -12,6 +12,32 @@ class PriceHistorySnapshotTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_manual_snapshots_reject_invalid_future_and_out_of_order_dates_before_writing(): void
+    {
+        $this->travelTo('2026-12-16 12:00:00');
+        $id = DB::table('feed_products')->insertGetId([
+            'feed' => 'demo', 'sku' => 'DATE', 'name' => 'Sample', 'price' => 100,
+            'deep_link' => 'https://example.test', 'search_text' => 'sample',
+        ]);
+        $this->artisan('prices:snapshot --date=2026-12-14')->assertSuccessful();
+        DB::table('feed_products')->where('id', $id)->update(['price' => 90]);
+        $this->artisan('prices:snapshot')->assertSuccessful();
+        DB::table('feed_products')->where('id', $id)->update(['price' => 85]);
+
+        foreach (['2026-12-14', '2026-12-15', '2026-12-17', '2026-02-30', '2026-1-2'] as $date) {
+            $this->artisan('prices:snapshot', ['--date' => $date])->assertExitCode(2);
+        }
+        $this->assertDatabaseCount('feed_product_price_history', 2);
+        $this->assertDatabaseHas('feed_product_price_history', ['recorded_date' => '2026-12-14', 'price' => 100]);
+        $this->assertDatabaseHas('feed_product_price_history', ['recorded_date' => '2026-12-16', 'price' => 90]);
+
+        $this->artisan('prices:snapshot --date=2026-12-16')->assertSuccessful();
+        $this->assertDatabaseCount('feed_product_price_history', 2);
+        $this->assertDatabaseHas('feed_product_price_history', [
+            'recorded_date' => '2026-12-16', 'price' => 85, 'previous_price' => 100,
+        ]);
+    }
+
     public function test_one_cent_drop_and_recovery_are_recorded_once_each(): void
     {
         $id = DB::table('feed_products')->insertGetId([
