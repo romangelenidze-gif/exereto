@@ -34,7 +34,7 @@ final class VariantProduct
     public ?string $signature = null;
 
     /** @param array{base_key:string,extracted_colour:?string,variant_label:?string} $parsed */
-    public function __construct(string $feed, object $row, array $parsed)
+    public function __construct(string $feed, object $row, array $parsed, ?string $measure = null)
     {
         $this->id = (int) $row->id;
         $this->sku = (string) $row->sku;
@@ -52,9 +52,11 @@ final class VariantProduct
         $colour = trim((string) $this->oldColour);
         $colour = $colour === '' ? $parsed['extracted_colour'] : $colour;
         $this->colour = $colour === null ? null : mb_substr($colour, 0, 255);
-        $this->label = $parsed['variant_label'] === null ? null : mb_substr($parsed['variant_label'], 0, 120);
+        $label = $parsed['variant_label'] ?? $measure;
+        $this->label = $label === null ? null : mb_substr($label, 0, 120);
 
-        if (($this->label !== null || $parsed['extracted_colour'] !== null) && mb_strlen($parsed['base_key']) >= 4) {
+        // A size supplied separately by the feed must not create a new model group.
+        if (($parsed['variant_label'] !== null || $parsed['extracted_colour'] !== null) && mb_strlen($parsed['base_key']) >= 4) {
             $this->signature = implode('|', [
                 $feed, mb_strtolower(trim((string) $row->brand)), $row->category_id ?? 0,
                 $row->gender ?? 'unisex', $parsed['base_key'],

@@ -89,6 +89,7 @@ class FeedVariantGrouper
      *   grouped_products: int,
      *   colors_extracted: int,
      *   variants_labeled: int,
+     *   measures_preserved: int,
      *   price_ranges: int,
      *   updated_rows: int,
      *   changed_ids: int[]
@@ -113,6 +114,7 @@ class FeedVariantGrouper
             'grouped_products' => 0,
             'colors_extracted' => 0,
             'variants_labeled' => 0,
+            'measures_preserved' => 0,
             'price_ranges' => 0,
             'updated_rows' => 0,
             'changed_ids' => [],
@@ -125,6 +127,7 @@ class FeedVariantGrouper
             $totals['grouped_products'] += $stats['grouped_products'];
             $totals['colors_extracted'] += $stats['colors_extracted'];
             $totals['variants_labeled'] += $stats['variants_labeled'];
+            $totals['measures_preserved'] += $stats['measures_preserved'];
             $totals['price_ranges'] += $stats['price_ranges'];
             $totals['updated_rows'] += $stats['updated_rows'];
             if ($stats['changed_ids'] !== []) {
@@ -142,6 +145,7 @@ class FeedVariantGrouper
      *   grouped_products: int,
      *   colors_extracted: int,
      *   variants_labeled: int,
+     *   measures_preserved: int,
      *   price_ranges: int,
      *   updated_rows: int,
      *   changed_ids: int[]
@@ -149,6 +153,7 @@ class FeedVariantGrouper
      */
     public function processFeed(string $feed, bool $dryRun = false): array
     {
+        $measureFeed = in_array($feed, SpecNormalizer::MEASURE_FEEDS, true);
         $rows = DB::table('feed_products')
             ->where('feed', $feed)
             ->where('is_active', true)
@@ -160,6 +165,7 @@ class FeedVariantGrouper
                 'name',
                 'colour',
                 'variant_label',
+                ...($measureFeed ? ['sizes'] : []),
                 'category_id',
                 'gender',
                 'price',
@@ -176,6 +182,7 @@ class FeedVariantGrouper
             'grouped_products' => 0,
             'colors_extracted' => 0,
             'variants_labeled' => 0,
+            'measures_preserved' => 0,
             'price_ranges' => 0,
             'updated_rows' => 0,
             'changed_ids' => [],
@@ -184,7 +191,12 @@ class FeedVariantGrouper
         $products = [];
         $nativeCounts = [];
         foreach ($rows as $row) {
-            $product = new VariantProduct($feed, $row, $this->parseName((string) $row->name, $row->colour));
+            $parsed = $this->parseName((string) $row->name, $row->colour);
+            $measure = $measureFeed && $parsed['variant_label'] === null ? SpecNormalizer::feedMeasure($row) : null;
+            if ($measure !== null && $row->variant_label === $measure) {
+                $stats['measures_preserved']++;
+            }
+            $product = new VariantProduct($feed, $row, $parsed, $measure);
             $products[] = $product;
             $native = $product->nativeModel();
             if ($native !== null) {
