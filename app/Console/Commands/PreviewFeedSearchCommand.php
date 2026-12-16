@@ -1,0 +1,48 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Services\Catalog\CatalogIndexSyncFailed;
+use App\Services\Feeds\FeedSearchSync;
+use Illuminate\Console\Command;
+
+class PreviewFeedSearchCommand extends Command
+{
+    protected $signature = 'feeds:preview-search {feed* : Ключи фидов из config/feeds.php}';
+
+    protected $description = 'Сверить поисковые документы фидов с Meilisearch без импорта и записи';
+
+    public function handle(FeedSearchSync $search): int
+    {
+        if (config('scout.driver') !== 'meilisearch') {
+            $this->error('Meilisearch is not configured.');
+
+            return self::FAILURE;
+        }
+        $feeds = array_unique($this->argument('feed'));
+        if (array_diff($feeds, array_keys(config('feeds.feeds', []))) !== []) {
+            $this->error('Unknown feed.');
+
+            return self::INVALID;
+        }
+
+        $this->info('Sync mode: '.(config('scout.queue') ? 'Scout queue (comparison only)' : 'incremental'));
+        foreach ($feeds as $feed) {
+            memory_reset_peak_usage();
+            try {
+                $stats = $search->preview($feed);
+            } catch (CatalogIndexSyncFailed $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+            $this->info(sprintf(
+                '%s | create=%d update=%d unchanged=%d delete=%d | read=%d ms total=%d ms PHP_peak=%.1f MiB',
+                $feed, $stats['created'], $stats['changed'], $stats['unchanged'], $stats['removed'],
+                $stats['read_ms'], $stats['total_ms'], memory_get_peak_usage() / 1048576
+            ));
+        }
+
+        return self::SUCCESS;
+    }
+}

@@ -4,4 +4,4 @@ namespace App\Services\Catalog;
 
 use RuntimeException;
 
-final class CatalogScoreSyncFailed extends RuntimeException {}
+final class CatalogIndexSyncFailed extends RuntimeException {}

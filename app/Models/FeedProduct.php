@@ -26,9 +26,16 @@ class FeedProduct extends Model
         'discount_percent', 'currency', 'rating', 'in_stock', 'deep_link', 'merchant_url',
     ];
 
+    public const SEARCH_COLUMNS = [
+        'id', 'feed', 'sku', 'model_code', 'name', 'brand', 'colour', 'gender', 'category_top',
+        'category_path', 'category_id', 'search_text', 'sizes', 'group_sizes', 'specs', 'variant_label',
+        'offer_group_key', 'offers_count', 'offer_min_price', 'price', 'rating', 'image_url',
+        'discount_percent', 'priority_score', 'catalog_score', 'in_stock', 'is_active', 'cascade_hidden',
+    ];
+
     protected $guarded = [];
 
-    /** @var array<string, array<string, EntityTranslation>>|null */
+    /** @var array<string, array<string, array<string, string|array<string, string>>>> */
     private static array $translationCache = [];
 
     /** @var array<int, array<string, mixed>>|null */
@@ -420,13 +427,18 @@ class FeedProduct extends Model
             'spec' => [],
         ];
 
-        EntityTranslation::query()
-            ->select(['entity_type', 'source_hash', 'source_text', 'text_en', 'text_ru', 'text_ka'])
-            ->whereIn('entity_type', ['title_prefix', 'category_segment', 'color', 'spec'])
-            ->get()
-            ->each(function (EntityTranslation $row) use (&$dict) {
-                $dict[$row->entity_type][$row->source_hash] = $row;
-            });
+        $rows = DB::table('entity_translations')
+            ->select(['id', 'entity_type', 'source_hash', 'source_text', 'text_en', 'text_ru', 'text_ka'])
+            ->whereIn('entity_type', array_keys($dict))
+            ->lazyById(2000);
+
+        foreach ($rows as $row) {
+            $dict[$row->entity_type][$row->source_hash] = [
+                'en' => EntityTranslation::resolveForLocale($row, 'en'),
+                'ru' => EntityTranslation::resolveForLocale($row, 'ru'),
+                'ka' => EntityTranslation::resolveForLocale($row, 'ka'),
+            ];
+        }
 
         if (! app()->runningUnitTests()) {
             self::$translationCache[$cacheKey] = $dict;

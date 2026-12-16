@@ -14,7 +14,7 @@ class SyncAllFeedsCommand extends Command
 {
     protected $signature = 'feeds:sync-all {--skip-import : Пропустить загрузку фидов (только группировка, каскад, автокомплит и прогрев)}';
 
-    protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> Meilisearch -> каскад -> автокомплит -> прогрев кэша';
+    protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> каскад -> Meilisearch -> автокомплит -> прогрев кэша';
 
     public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
     {
@@ -45,10 +45,6 @@ class SyncAllFeedsCommand extends Command
                         continue;
                     }
 
-                    if (config('scout.driver') === 'meilisearch') {
-                        $this->info("Синхронизация Meilisearch для «{$key}»...");
-                        SystemMonitorService::measureFeedStage('meilisearch', static fn () => $search->sync($key), $key);
-                    }
                     $syncedFeeds[] = $key;
                 } catch (\Throwable $e) {
                     $failed[] = "фид {$key}";
@@ -66,6 +62,20 @@ class SyncAllFeedsCommand extends Command
         // Продолжаем обслуживание уже импортированных фидов, сохраняя ошибки до конца цикла.
         if ($this->runStage('feeds:deduplicate', $failed, ['--no-warm' => true])) {
             $this->runStage('feeds:enrich-specs', $failed);
+        }
+
+        // Compare final offer prices, visibility, sizes and enriched spec tags.
+        if (config('scout.driver') === 'meilisearch') {
+            foreach ($syncedFeeds as $key) {
+                try {
+                    $this->info("Синхронизация Meilisearch для «{$key}»...");
+                    SystemMonitorService::measureFeedStage('meilisearch', static fn () => $search->sync($key), $key);
+                } catch (\Throwable $e) {
+                    $failed[] = "meilisearch ({$key})";
+                    Log::error("SyncAllFeeds: Meilisearch {$key}", ['error' => $e->getMessage()]);
+                    $this->error("Meilisearch {$key}: {$e->getMessage()}");
+                }
+            }
         }
 
         if (Schema::hasTable('feed_product_price_history')) {
@@ -89,7 +99,7 @@ class SyncAllFeedsCommand extends Command
         $this->runStage('feeds:audit', $failed);
 
         $elapsed = round(microtime(true) - $started, 1);
-        $this->info("Ночной цикл завершён за {$elapsed} сек. Успешных фидов: ".count($syncedFeeds).' | Ошибок: '.count($failed));
+        $this->info("Ночной цикл завершён за {$elapsed} сек. Импортировано фидов: ".count($syncedFeeds).' | Ошибок: '.count($failed));
         if ($failed !== []) {
             return $this->reportFailure('Не выполнено: '.implode(', ', $failed));
         }

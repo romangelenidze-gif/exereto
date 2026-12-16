@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Console\Commands\SyncAllFeedsCommand;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -177,6 +178,39 @@ class NightlyCatalogTest extends TestCase
         $this->task('feeds:sync-all')->finish($this->app, 1);
         $this->assertFalse($this->task('prices:notify-drops')->filtersPass($this->app));
         $this->assertFalse($this->task('sitemap:generate')->filtersPass($this->app));
+    }
+
+    public function test_nightly_search_uses_enriched_products_and_reports_failures_without_skipping_other_feeds(): void
+    {
+        $feed = ['enabled' => true, 'url' => 'https://example.test'];
+        config([
+            'feeds.feeds' => ['one' => $feed, 'two' => $feed],
+            'scout.driver' => 'meilisearch',
+        ]);
+        $calls = [];
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->twice()
+            ->andReturnUsing(static function (string $key) use (&$calls): void {
+                $calls[] = 'index:'.$key;
+                if ($key === 'one') {
+                    throw new \RuntimeException('Test failure');
+                }
+            });
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $sync->method('call')->willReturnCallback(static function (string $command) use (&$calls): int {
+            $calls[] = $command;
+
+            return 0;
+        });
+        $output = new BufferedOutput;
+        $this->assertSame(1, $sync->run(new ArrayInput([]), $output));
+        $this->assertStringContainsString('meilisearch (one)', $output->fetch());
+        $this->assertSame([
+            'feeds:import', 'feeds:group-variants', 'feeds:import', 'feeds:group-variants',
+            'feeds:deduplicate', 'feeds:enrich-specs', 'index:one', 'index:two',
+        ], array_slice($calls, 0, 8));
+        $this->assertSame('feeds:audit', end($calls));
     }
 
     public static function stages(): array

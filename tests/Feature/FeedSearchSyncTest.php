@@ -1,0 +1,198 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EntityTranslation;
+use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogIndexSyncFailed;
+use App\Services\Feeds\FeedSearchSync;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Meilisearch\Client;
+use Meilisearch\Contracts\DocumentsQuery;
+use Meilisearch\Contracts\DocumentsResults;
+use Meilisearch\Endpoints\Indexes;
+use Meilisearch\Exceptions\CommunicationException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class FeedSearchSyncTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Client $client;
+
+    private Indexes $index;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'feeds.feeds.demo' => ['enabled' => true], 'scout.driver' => 'meilisearch',
+            'scout.queue' => false, 'scout.chunk.searchable' => 2, 'scout.prefix' => 'test_',
+        ]);
+        $this->index = $this->createMock(Indexes::class);
+        $this->client = $this->createMock(Client::class);
+        $this->client->method('index')->with('test_feed_products')->willReturn($this->index);
+        $this->app->instance(Client::class, $this->client);
+    }
+
+    private function product(int $id, array $fields = []): array
+    {
+        DB::table('feed_products')->insert($fields + [
+            'id' => $id, 'feed' => 'demo', 'sku' => (string) $id, 'name' => 'Sample',
+            'price' => 50, 'deep_link' => 'https://example.test/affiliate', 'search_text' => 'sample',
+            'category_path' => 'Running shoes', 'colour' => 'Black', 'gender' => 'women',
+            'model_code' => 'model', 'image_url' => 'https://example.test/p.jpg',
+        ]);
+
+        return FeedProduct::findOrFail($id)->toSearchableArray();
+    }
+
+    private function page(array $rows, int $offset = 0, ?int $total = null): DocumentsResults
+    {
+        return new DocumentsResults([
+            'offset' => $offset, 'limit' => 500, 'total' => $total ?? count($rows), 'results' => $rows,
+        ]);
+    }
+
+    public function test_preview_counts_changes_and_never_mutates_index_or_sql(): void
+    {
+        $same = $this->product(1);
+        $changed = $this->product(2);
+        $this->product(3);
+        $hidden = $this->product(4, ['cascade_hidden' => true]);
+        $this->product(5, ['is_active' => false]);
+        $this->product(6, ['feed' => 'other']);
+        $this->index->expects($this->once())->method('getDocuments')
+            ->with($this->callback(static fn (DocumentsQuery $q): bool => $q->toArray()['filter'] === ['feed = "demo"']))
+            ->willReturn($this->page([array_reverse($same, true), ['in_stock' => false] + $changed, $hidden]));
+        $this->index->expects($this->never())->method('addDocuments');
+        $this->index->expects($this->never())->method('deleteDocuments');
+        DB::enableQueryLog();
+        $this->artisan('feeds:preview-search unknown')->assertExitCode(2);
+        $this->artisan('feeds:preview-search demo')->expectsOutputToContain('create=1 update=1 unchanged=1 delete=1')->assertSuccessful();
+        $sql = implode(' ', array_column(DB::getQueryLog(), 'query'));
+        $this->assertDoesNotMatchRegularExpression('/\b(insert|update|delete|deep_link|merchant_url)\b/i', $sql);
+    }
+
+    public function test_delta_replaces_complete_documents_and_removes_only_indexed_hidden_or_inactive_ids(): void
+    {
+        $same = $this->product(1);
+        $offer = $this->product(3, [
+            'offer_group_key' => 'ean:demo', 'offer_min_price' => 19.99, 'offers_count' => 3,
+            'group_sizes' => '["M","L"]', 'sizes' => '["XL"]', 'variant_label' => 'Running', 'specs' => '["Trail"]',
+        ]);
+        $outOfStock = $this->product(7, ['in_stock' => false]);
+        $new = $this->product(15);
+        $hidden = $this->product(32, ['cascade_hidden' => true]);
+        $inactive = $this->product(33, ['is_active' => false]);
+        $this->product(34, ['is_active' => false]);
+        $this->product(35, ['feed' => 'other']);
+        $this->index->expects($this->exactly(2))->method('getDocuments')->willReturn(
+            $this->page([$hidden, ['price' => 31.99] + $offer, $same], 0, 5),
+            $this->page([['in_stock' => true] + $outOfStock, $inactive], 3, 5)
+        );
+        $batches = [];
+        $verified = [];
+        $this->index->expects($this->exactly(2))->method('addDocuments')->willReturnCallback(
+            static function (array $docs, string $key) use (&$batches): array {
+                self::assertSame('id', $key);
+                $batches[] = $docs;
+
+                return ['taskUid' => count($batches)];
+            }
+        );
+        $this->index->expects($this->once())->method('deleteDocuments')->willReturnCallback(
+            static function (array $ids) use (&$verified): array {
+                self::assertSame([1, 2], $verified);
+                self::assertSame([32, 33], $ids);
+
+                return ['taskUid' => 3];
+            }
+        );
+        $this->client->expects($this->exactly(3))->method('waitForTask')->willReturnCallback(
+            static function (int $uid) use (&$verified): array {
+                $verified[] = $uid;
+
+                return ['status' => 'succeeded'];
+            }
+        );
+        app(FeedSearchSync::class)->sync('demo');
+        $this->assertSame([[$offer, $outOfStock], [$new]], $batches);
+        $this->assertSame([1, 2, 3], $verified);
+        $this->assertTrue($offer['has_multiple_offers']);
+        $this->assertSame(19.99, $offer['price']);
+        $this->assertFalse($outOfStock['in_stock']);
+    }
+
+    public function test_matching_index_skips_writes_and_keeps_translation_fallbacks(): void
+    {
+        DB::table('entity_translations')->insert([
+            'entity_type' => 'title_prefix', 'source_text' => 'Παπούτσια',
+            'source_hash' => EntityTranslation::hash('Παπούτσια'), 'text_en' => 'shoes',
+            'text_ru' => 'туфли', 'text_ka' => null,
+        ]);
+        $document = $this->product(1, ['name' => 'Παπούτσια']);
+        $this->assertSame('Shoes', $document['title_en']);
+        $this->assertSame('Туфли', $document['title_ru']);
+        $this->assertSame('shoes', $document['title_ka']);
+        $this->assertSame('Παπούτσια', $document['title_el']);
+        $this->index->method('getDocuments')->willReturn($this->page([['price' => 50] + $document]));
+        $this->index->expects($this->never())->method('addDocuments');
+        $this->index->expects($this->never())->method('deleteDocuments');
+        app(FeedSearchSync::class)->sync('demo');
+    }
+
+    public static function unsafePages(): array
+    {
+        $doc = ['id' => 1, 'feed' => 'demo'];
+
+        return [
+            'duplicate id' => [[$doc, $doc]],
+            'wrong feed' => [[['feed' => 'other'] + $doc]],
+            'unowned id' => [[['id' => 2] + $doc]],
+            'missing database row' => [[['id' => 42] + $doc]],
+            'malformed id' => [[['id' => '1a'] + $doc]],
+        ];
+    }
+
+    #[DataProvider('unsafePages')]
+    public function test_unsafe_removals_are_rejected(array $documents): void
+    {
+        $this->product(1, ['is_active' => false]);
+        $this->product(2, ['feed' => 'other', 'is_active' => false]);
+        $this->index->method('getDocuments')->willReturn($this->page($documents));
+        $this->index->expects($this->never())->method('deleteDocuments');
+        $this->expectException(CatalogIndexSyncFailed::class);
+        app(FeedSearchSync::class)->sync('demo');
+    }
+
+    public function test_failed_replacement_prevents_deletions_and_retry_compares_the_live_index(): void
+    {
+        $product = $this->product(1);
+        $hidden = $this->product(2, ['cascade_hidden' => true]);
+        $this->index->method('getDocuments')->willReturn($this->page([$hidden]), $this->page([$hidden]), $this->page([$product]));
+        $this->index->expects($this->exactly(2))->method('addDocuments')->with([$product], 'id')
+            ->willReturn(['taskUid' => 0], ['taskUid' => 1]);
+        $this->index->expects($this->once())->method('deleteDocuments')->with([2])->willReturn(['taskUid' => 2]);
+        $this->client->expects($this->exactly(3))->method('waitForTask')
+            ->willReturn(['status' => 'failed'], ['status' => 'succeeded'], ['status' => 'succeeded']);
+        $service = app(FeedSearchSync::class);
+        try {
+            $service->sync('demo');
+            $this->fail('A failed task must abort synchronization.');
+        } catch (CatalogIndexSyncFailed $e) {
+            $this->assertStringContainsString('task 0 did not succeed', $e->getMessage());
+        }
+        $service->sync('demo');
+        $service->sync('demo');
+    }
+
+    public function test_preview_redacts_sdk_errors(): void
+    {
+        $this->index->method('getDocuments')->willThrowException(new CommunicationException('private data'));
+        $this->artisan('feeds:preview-search demo')->expectsOutputToContain('CommunicationException')
+            ->doesntExpectOutputToContain('private data')->assertFailed();
+    }
+}

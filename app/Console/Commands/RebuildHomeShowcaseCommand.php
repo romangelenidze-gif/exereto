@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\HomeController;
+use App\Services\Catalog\CatalogIndexSyncFailed;
 use App\Services\Catalog\CatalogRankerService;
-use App\Services\Catalog\CatalogScoreSyncFailed;
 use App\Services\HomeShowcaseService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -29,7 +29,7 @@ class RebuildHomeShowcaseCommand extends Command
 
         try {
             return $this->rebuild($showcase, $ranker);
-        } catch (CatalogScoreSyncFailed $e) {
+        } catch (CatalogIndexSyncFailed $e) {
             $this->error($e->getMessage());
             Log::error('Catalog score sync failed', ['reason' => $e->getMessage()]);
 

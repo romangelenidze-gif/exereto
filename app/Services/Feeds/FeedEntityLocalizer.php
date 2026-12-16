@@ -425,7 +425,7 @@ class FeedEntityLocalizer
      * Переводит любую строку (заголовок, цвет, характеристику) через словарь Gemini (entity_translations) и CORE_LEXICON.
      * Сперва проверяет перевод всей строки целиком, затем переводит греческие спаны на месте.
      *
-     * @param  array<string, array<string, string|EntityTranslation>>  $dict
+     * @param  array<string, array<string, string|EntityTranslation|array<string, string>>>  $dict
      */
     public static function translateTextWithDictionary(string $text, string $locale, array $dict = []): string
     {
@@ -559,9 +559,12 @@ class FeedEntityLocalizer
                 continue;
             }
             $entry = $dict[$type][$h];
-            $val = is_object($entry) && method_exists($entry, 'forLocale')
-                ? $entry->forLocale($locale)
-                : (is_string($entry) ? $entry : null);
+            $val = match (true) {
+                is_string($entry) => $entry,
+                is_array($entry) => $entry[$locale] ?? null,
+                $entry instanceof EntityTranslation => $entry->forLocale($locale),
+                default => null,
+            };
 
             if (is_string($val) && trim($val) !== '') {
                 return trim($val);

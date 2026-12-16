@@ -3,10 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogIndexSyncFailed;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\Catalog\CatalogScores;
 use App\Services\Catalog\CatalogScoreSync;
-use App\Services\Catalog\CatalogScoreSyncFailed;
 use App\Services\HomeShowcaseService;
 use App\Services\HomeTrendSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -135,7 +135,7 @@ class CatalogScoreSyncTest extends TestCase
             }
         );
         $this->client->expects($this->once())->method('waitForTask')->with(1)->willReturn(['status' => 'canceled']);
-        $this->expectException(CatalogScoreSyncFailed::class);
+        $this->expectException(CatalogIndexSyncFailed::class);
         $this->expectExceptionMessage('task 1 did not succeed');
         app(CatalogScoreSync::class)->reconcile($scores);
     }
@@ -161,7 +161,7 @@ class CatalogScoreSyncTest extends TestCase
         $scores->add(2, 0, 200, 0, null);
         $this->index->method('getDocuments')->willReturn($this->page($rows, 0, $total));
         $this->index->expects($this->never())->method('updateDocuments');
-        $this->expectException(CatalogScoreSyncFailed::class);
+        $this->expectException(CatalogIndexSyncFailed::class);
         app(CatalogScoreSync::class)->reconcile($scores);
     }
 
