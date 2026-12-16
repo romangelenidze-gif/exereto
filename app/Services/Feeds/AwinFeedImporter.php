@@ -65,8 +65,10 @@ class AwinFeedImporter
         $skipped = 0;
         $batch = [];
         $seenSkus = [];
-        $mergedMeta = [];
-        $dedupeKeyToSku = [];
+        $variants = $network === 'linkwise' && ($cfg['merge_variants'] ?? true)
+            ? new LinkwiseVariantMerger($feedKey, $this->gatekeeper)
+            : null;
+        $imported = 0;
 
         foreach ($this->reader->rows($path, $network) as $row) {
             $total++;
@@ -80,23 +82,16 @@ class AwinFeedImporter
 
             $validRows++;
 
-            if ($network === 'linkwise' && ($cfg['merge_variants'] ?? true)) {
-                $dedupeKey = self::buildLinkwiseDedupeKey($mapped);
-                if ($dedupeKey !== null) {
-                    if (isset($dedupeKeyToSku[$dedupeKey])) {
-                        $mapped['sku'] = $dedupeKeyToSku[$dedupeKey];
-                    } else {
-                        $dedupeKeyToSku[$dedupeKey] = (string) $mapped['sku'];
-                    }
-                }
-
-                $mapped = $this->mergeLinkwiseVariant($mapped, $mergedMeta, $feedKey);
+            if ($variants !== null) {
+                $mapped = $variants->merge($mapped);
+                $imported = $variants->count();
+            } else {
+                $seenSkus[$mapped['sku']] = true;
+                $imported = count($seenSkus);
             }
-
-            $seenSkus[$mapped['sku']] = true;
             $batch[$mapped['sku']] = $mapped;
 
-            if ($limit > 0 && count($seenSkus) >= $limit) {
+            if ($limit > 0 && $imported >= $limit) {
                 $this->flush($batch);
                 $batch = [];
                 break;
@@ -109,7 +104,6 @@ class AwinFeedImporter
         }
 
         $this->flush($batch);
-        $imported = count($seenSkus);
 
         if ($imported === 0) {
             throw new \RuntimeException('В фиде не нашлось ни одного пригодного товара: база не изменена.');
@@ -144,121 +138,6 @@ class AwinFeedImporter
             'deactivated' => $deactivated,
             'deactivation_skipped' => $deactivationSkipped,
         ];
-    }
-
-    /**
-     * Схлопывает поразмерные строки одного цвета/модели Linkwise в единый массив sizes,
-     * сохраняя минимальную цену в наличии и самый полный набор фото.
-     *
-     * @param  array<string, mixed>  $mapped
-     * @param  array<string, array<string, mixed>>  $mergedMeta
-     * @return array<string, mixed>
-     */
-    protected function mergeLinkwiseVariant(array $mapped, array &$mergedMeta, string $feedKey): array
-    {
-        $sku = (string) $mapped['sku'];
-        $incomingSizes = $mapped['sizes'] !== null ? json_decode((string) $mapped['sizes'], true) : [];
-        if (! is_array($incomingSizes)) {
-            $incomingSizes = [];
-        }
-
-        $incomingImages = $mapped['image_urls'] !== null ? json_decode((string) $mapped['image_urls'], true) : [];
-        $incomingImageCount = is_array($incomingImages) ? count($incomingImages) : 0;
-
-        if (! isset($mergedMeta[$sku])) {
-            $sizeMap = [];
-            foreach ($incomingSizes as $entry) {
-                $label = trim((string) ($entry['size'] ?? ''));
-                if ($label !== '') {
-                    $sizeMap[mb_strtolower($label)] = $entry;
-                }
-            }
-
-            $mergedMeta[$sku] = [
-                'sizes' => $sizeMap,
-                'in_stock' => (int) $mapped['in_stock'],
-                'price' => (float) $mapped['price'],
-                'old_price' => $mapped['old_price'],
-                'discount_percent' => (int) $mapped['discount_percent'],
-                'deep_link' => $mapped['deep_link'],
-                'merchant_url' => $mapped['merchant_url'],
-                'gender' => $mapped['gender'],
-                'model_code' => $mapped['model_code'],
-                'ean' => $mapped['ean'],
-                'image_url' => $mapped['image_url'],
-                'image_urls' => $mapped['image_urls'],
-                'image_count' => $incomingImageCount,
-            ];
-
-            return $mapped;
-        }
-
-        $meta = &$mergedMeta[$sku];
-
-        foreach ($incomingSizes as $entry) {
-            $label = trim((string) ($entry['size'] ?? ''));
-            if ($label === '') {
-                continue;
-            }
-            $k = mb_strtolower($label);
-            if (! isset($meta['sizes'][$k]) || (empty($meta['sizes'][$k]['ean']) && ! empty($entry['ean']))) {
-                $meta['sizes'][$k] = $entry;
-            }
-        }
-
-        $incomingInStock = (int) $mapped['in_stock'];
-        $incomingPrice = (float) $mapped['price'];
-
-        if (
-            ($incomingInStock === 1 && ($meta['in_stock'] === 0 || $incomingPrice < $meta['price']))
-            || ($incomingInStock === 0 && $meta['in_stock'] === 0 && $incomingPrice < $meta['price'])
-        ) {
-            $meta['in_stock'] = $incomingInStock;
-            $meta['price'] = $incomingPrice;
-            $meta['old_price'] = $mapped['old_price'];
-            $meta['discount_percent'] = (int) $mapped['discount_percent'];
-            $meta['deep_link'] = $mapped['deep_link'];
-            $meta['merchant_url'] = $mapped['merchant_url'];
-        } elseif ($incomingInStock === 1) {
-            $meta['in_stock'] = 1;
-        }
-
-        if ($meta['ean'] === null && $mapped['ean'] !== null) {
-            $meta['ean'] = $mapped['ean'];
-        }
-
-        if ($incomingImageCount > $meta['image_count']) {
-            $meta['image_url'] = $mapped['image_url'];
-            $meta['image_urls'] = $mapped['image_urls'];
-            $meta['image_count'] = $incomingImageCount;
-        }
-
-        $meta['gender'] = self::mergeGender($meta['gender'], $mapped['gender'] ?? null);
-        if ($meta['model_code'] === null && ! empty($mapped['model_code'])) {
-            $meta['model_code'] = $mapped['model_code'];
-        }
-
-        $sortedSizes = FeedRowNormalizer::sortSizes(array_values($meta['sizes']));
-
-        $mapped['sizes'] = $sortedSizes === [] ? null : json_encode($sortedSizes, JSON_UNESCAPED_UNICODE);
-        $mapped['in_stock'] = $meta['in_stock'];
-        $mapped['price'] = $meta['price'];
-        $mapped['old_price'] = $meta['old_price'];
-        $mapped['discount_percent'] = $meta['discount_percent'];
-        $mapped['deep_link'] = $meta['deep_link'];
-        $mapped['merchant_url'] = $meta['merchant_url'];
-        $mapped['gender'] = $meta['gender'];
-        $mapped['model_code'] = $meta['model_code'];
-        $mapped['ean'] = $meta['ean'];
-        $mapped['image_url'] = $meta['image_url'];
-        $mapped['image_urls'] = $meta['image_urls'];
-        $mapped['priority_score'] = $this->gatekeeper->calculatePriority(
-            $feedKey,
-            $mapped['brand'] ?? null,
-            (int) $mapped['discount_percent']
-        );
-
-        return $mapped;
     }
 
     protected function flush(array $batch): int
@@ -305,48 +184,14 @@ class AwinFeedImporter
         return $mapped;
     }
 
-    /**
-     * Universal per-feed visual dedupe key for Linkwise products.
-     *
-     * @param  array<string, mixed>  $mapped
-     */
     public static function buildLinkwiseDedupeKey(array $mapped): ?string
     {
-        $image = trim((string) ($mapped['image_url'] ?? ''));
-        $name = mb_strtolower(trim((string) ($mapped['name'] ?? '')));
-        if ($image === '' || $name === '') {
-            return null;
-        }
-
-        $brand = mb_strtolower(trim((string) ($mapped['brand'] ?? '')));
-        $colour = mb_strtolower(trim((string) ($mapped['colour'] ?? '')));
-        $seed = $brand.'|'.$name.'|'.$colour.'|'.$image;
-
-        if (($mapped['sizes'] ?? null) === null && ! empty($mapped['ean'])) {
-            $seed .= '|ean:'.$mapped['ean'];
-        }
-
-        return md5($seed);
+        return LinkwiseVariantMerger::buildLinkwiseDedupeKey($mapped);
     }
 
     public static function mergeGender(?string $current, ?string $incoming): ?string
     {
-        $a = $current !== null ? strtolower(trim($current)) : null;
-        $b = $incoming !== null ? strtolower(trim($incoming)) : null;
-
-        if ($a === null || $a === '') {
-            return $b !== '' ? $b : null;
-        }
-        if ($b === null || $b === '' || $a === $b) {
-            return $a;
-        }
-
-        $adult = ['men', 'women', 'unisex'];
-        if (in_array($a, $adult, true) && in_array($b, $adult, true)) {
-            return 'unisex';
-        }
-
-        return $a;
+        return LinkwiseVariantState::mergeGender($current, $incoming);
     }
 
     public static function parseStructuredColourField(string $raw): array

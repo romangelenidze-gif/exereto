@@ -144,10 +144,36 @@ class FeedPipelineIntegrityTest extends TestCase
         $stats = $this->importRows('notos', $rows);
         $this->assertSame(500, $stats['imported']);
         $product = FeedProduct::query()->where('sku', 'SHOES01')->firstOrFail();
+        $this->assertSame(['40', '41', '42'], array_column($product->sizes, 'size'));
         $this->assertSame(80.0, (float) $product->price);
         $this->assertSame($winner['site_url'], $product->merchant_url);
         $this->assertSame($winner['tracking_url'], $product->deep_link);
         $this->get($product->detailUrl())->assertOk()->assertViewHas('outboundUrl', $winner['tracking_url']);
+    }
+
+    public function test_visual_merge_keeps_first_sku_and_equal_price_link_but_enriches_sizes_and_gallery(): void
+    {
+        $first = $this->variant('FIRST');
+        $first['size'] = 'XL';
+        $first['gtin'] = '';
+        $first['extra_images'] = '';
+        $next = $this->variant('SECOND');
+        $next['image_url'] = $first['image_url'];
+        $next['size'] = 'M,XL';
+        $next['gtin'] = '5702017424736';
+        $next['extra_images'] = 'https://store.example/other.jpg';
+
+        $this->assertSame(1, $this->importRows('notos', [$first, $next])['imported']);
+        $product = FeedProduct::query()->sole();
+        $this->assertSame('FIRST', $product->sku);
+        $this->assertSame($first['tracking_url'], $product->deep_link);
+        $this->assertSame($first['site_url'], $product->merchant_url);
+        $this->assertSame(['M', 'XL'], array_column($product->sizes, 'size'));
+        $this->assertSame($next['gtin'], $product->sizes[1]['ean']);
+        $this->assertCount(2, $product->image_urls);
+
+        config(['feeds.feeds.notos.merge_variants' => false]);
+        $this->assertSame(2, $this->importRows('notos', [$first, $next])['imported']);
     }
 
     public function test_awin_reimport_replaces_tracking_and_destination_together(): void
