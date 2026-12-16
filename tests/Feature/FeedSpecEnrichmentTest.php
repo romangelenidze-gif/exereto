@@ -6,6 +6,7 @@ use App\Services\Feeds\FeedSpecEnricher;
 use App\Services\Feeds\FeedVariantGrouper;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Laravel\Scout\EngineManager;
 use Tests\TestCase;
 
 class FeedSpecEnrichmentTest extends TestCase
@@ -43,6 +44,76 @@ class FeedSpecEnrichmentTest extends TestCase
         $this->artisan('feeds:group-variants --feed=notos --dry-run')
             ->expectsOutputToContain('Measures preserved=2')->expectsOutputToContain('Search changes=0')->assertSuccessful();
         $this->assertSame(0, $grouper->process()['updated_rows']);
+    }
+
+    public function test_repeated_grouping_and_enrichment_keep_verified_measures_without_search_changes(): void
+    {
+        $ean = '0771877904141';
+        foreach ([
+            1 => ['feed' => 'galeriedebeaute'],
+            2 => ['feed' => 'notino', 'cascade_hidden' => true, 'sizes' => '["50 ml"]'],
+            3 => ['feed' => 'pharm24'],
+        ] as $id => $fields) {
+            DB::table('feed_products')->insert($this->product($id, $fields + ['ean' => $ean]));
+        }
+
+        $grouper = app(FeedVariantGrouper::class);
+        $enricher = app(FeedSpecEnricher::class);
+        $grouper->process();
+        $this->assertSame(2, $enricher->run()['variants_enriched']);
+        $this->assertDatabaseHas('feed_products', ['id' => 1, 'variant_label' => '50 ml', 'deep_link' => 'https://example.test/affiliate?id=1']);
+
+        $preview = $grouper->process(dryRun: true);
+        $this->assertSame(0, $preview['updated_rows']);
+        $this->assertSame([], $preview['changed_ids']);
+        $this->assertSame(2, $preview['ean_measures_preserved']);
+        $this->assertSame($preview, $grouper->process());
+        $this->assertSame([], $enricher->run()['by_feed']);
+
+        config(['scout.driver' => 'meilisearch', 'scout.queue' => false]);
+        $this->mock(EngineManager::class)->shouldNotReceive('engine');
+        $this->artisan('feeds:group-variants --sync-meili')->assertSuccessful();
+
+        DB::table('feed_products')->where('id', 2)->update(['sizes' => '["75 ml"]']);
+        $this->assertSame(3, $grouper->process()['updated_rows']);
+        $this->assertSame(2, $enricher->run()['variants_enriched']);
+        $this->assertSame(3, DB::table('feed_products')->where('variant_label', '75 ml')->count());
+        $this->assertSame(0, $grouper->process()['updated_rows']);
+
+        DB::table('feed_products')->where('id', 2)->update(['is_active' => false]);
+        $this->assertSame(2, $grouper->process()['updated_rows']);
+        $this->assertSame([], $enricher->run()['by_feed']);
+        $this->assertSame(0, DB::table('feed_products')->where('is_active', true)->whereNotNull('variant_label')->count());
+    }
+
+    public function test_matching_labels_cannot_hide_conflicting_sources_from_enrichment(): void
+    {
+        foreach ([
+            1 => ['feed' => 'pharm24', 'name' => 'Powder 5 g', 'variant_label' => '5 ml'],
+            2 => ['feed' => 'galeriedebeaute', 'name' => 'Powder 5 ml', 'variant_label' => '5 ml', 'specs' => '["Volume: 5 ml"]'],
+            3 => [],
+            4 => ['ean' => '4006381333931', 'sizes' => '["50 ml","100 ml"]'],
+            5 => ['ean' => '4006381333931'],
+        ] as $id => $fields) {
+            DB::table('feed_products')->insert($this->product($id, $fields + ['ean' => '0771877904141']));
+        }
+        $stats = app(FeedSpecEnricher::class)->run();
+        $this->assertSame(2, $stats['conflicts']);
+        $this->assertSame(0, $stats['specs_enriched']);
+        $this->assertDatabaseHas('feed_products', ['id' => 3, 'variant_label' => null, 'specs' => null]);
+        $this->assertDatabaseHas('feed_products', ['id' => 5, 'variant_label' => null]);
+    }
+
+    public function test_enriched_specs_do_not_flow_back_into_the_original_donor_on_the_next_pass(): void
+    {
+        foreach ([1 => '["Shade: red"]', 2 => '["Type: cream","Texture: soft"]'] as $id => $specs) {
+            DB::table('feed_products')->insert($this->product($id, ['ean' => '0771877904141', 'specs' => $specs]));
+        }
+        $service = app(FeedSpecEnricher::class);
+        $this->assertSame(1, $service->run()['specs_enriched']);
+        $this->assertDatabaseHas('feed_products', ['id' => 1, 'specs' => '["Shade: red","Type: cream"]']);
+        $this->assertSame([], $service->run()['by_feed']);
+        $this->assertDatabaseHas('feed_products', ['id' => 2, 'specs' => '["Type: cream","Texture: soft"]']);
     }
 
     public function test_preview_and_write_preserve_own_specs_identifiers_labels_and_affiliate_links(): void

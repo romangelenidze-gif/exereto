@@ -211,7 +211,7 @@ class NightlyCatalogTest extends TestCase
         $this->assertSame(1, $sync->run(new ArrayInput([]), $output));
         $this->assertStringContainsString('meilisearch (one)', $output->fetch());
         $this->assertSame([
-            'feeds:import', 'feeds:group-variants', 'feeds:import', 'feeds:group-variants',
+            'feeds:import', 'feeds:import', 'feeds:group-variants', 'feeds:group-variants',
             'feeds:deduplicate', 'feeds:enrich-specs', 'index:one', 'index:two',
         ], array_slice($calls, 0, 8));
         $this->assertSame('feeds:audit', end($calls));
@@ -230,7 +230,11 @@ class NightlyCatalogTest extends TestCase
         $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
         $sync->setLaravel($this->app);
         $deferred = null;
-        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$deferred): int {
+        $grouped = [];
+        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$deferred, &$grouped): int {
+            if ($command === 'feeds:group-variants') {
+                $grouped[] = $arguments['--feed'];
+            }
             if ($command === 'feeds:deduplicate') {
                 $deferred = $arguments['--defer-search'] ?? [];
             }
@@ -239,6 +243,7 @@ class NightlyCatalogTest extends TestCase
                 || ($command === 'feeds:group-variants' && $arguments['--feed'] === 'three'));
         });
         $this->assertSame(1, $sync->run(new ArrayInput([]), new BufferedOutput));
+        $this->assertSame(['one', 'three'], $grouped);
         $this->assertSame(['one'], $deferred);
     }
 

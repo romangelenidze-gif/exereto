@@ -90,6 +90,7 @@ class FeedVariantGrouper
      *   colors_extracted: int,
      *   variants_labeled: int,
      *   measures_preserved: int,
+     *   ean_measures_preserved: int,
      *   change_fields: array<string, int>,
      *   price_ranges: int,
      *   updated_rows: int,
@@ -116,6 +117,7 @@ class FeedVariantGrouper
             'colors_extracted' => 0,
             'variants_labeled' => 0,
             'measures_preserved' => 0,
+            'ean_measures_preserved' => 0,
             'change_fields' => [],
             'price_ranges' => 0,
             'updated_rows' => 0,
@@ -130,6 +132,7 @@ class FeedVariantGrouper
             $totals['colors_extracted'] += $stats['colors_extracted'];
             $totals['variants_labeled'] += $stats['variants_labeled'];
             $totals['measures_preserved'] += $stats['measures_preserved'];
+            $totals['ean_measures_preserved'] += $stats['ean_measures_preserved'];
             foreach ($stats['change_fields'] as $field => $count) {
                 $totals['change_fields'][$field] = ($totals['change_fields'][$field] ?? 0) + $count;
             }
@@ -151,6 +154,7 @@ class FeedVariantGrouper
      *   colors_extracted: int,
      *   variants_labeled: int,
      *   measures_preserved: int,
+     *   ean_measures_preserved: int,
      *   change_fields: array<string, int>,
      *   price_ranges: int,
      *   updated_rows: int,
@@ -166,6 +170,7 @@ class FeedVariantGrouper
             ->select([
                 'id',
                 'sku',
+                'ean',
                 'model_code',
                 'brand',
                 'name',
@@ -189,6 +194,7 @@ class FeedVariantGrouper
             'colors_extracted' => 0,
             'variants_labeled' => 0,
             'measures_preserved' => 0,
+            'ean_measures_preserved' => 0,
             'change_fields' => [],
             'price_ranges' => 0,
             'updated_rows' => 0,
@@ -196,6 +202,7 @@ class FeedVariantGrouper
         ];
 
         $products = [];
+        $pending = [];
         $nativeCounts = [];
         foreach ($rows as $row) {
             $parsed = $this->parseName((string) $row->name, $row->colour);
@@ -204,6 +211,11 @@ class FeedVariantGrouper
                 $stats['measures_preserved']++;
             }
             $product = new VariantProduct($feed, $row, $parsed, $measure);
+            if ($product->label === null && $row->variant_label !== null
+                && preg_match('/^\d+(?:\.\d+)? (?:ml|L|g|kg|pcs)$/D', $row->variant_label)
+                && FeedRowNormalizer::extractEan($row->ean) !== null) {
+                $pending[$row->ean][] = $product;
+            }
             $products[] = $product;
             $native = $product->nativeModel();
             if ($native !== null) {
@@ -213,6 +225,9 @@ class FeedVariantGrouper
             $stats['variants_labeled'] += (int) ($product->label !== null);
         }
         $stats['scanned'] = count($products);
+        $stats['ean_measures_preserved'] = $this->preserveVerifiedMeasures($pending);
+        $stats['variants_labeled'] += $stats['ean_measures_preserved'];
+        unset($pending);
 
         $counts = [];
         foreach ($products as $product) {
@@ -276,6 +291,33 @@ class FeedVariantGrouper
         }
 
         return $stats;
+    }
+
+    /**
+     * Recheck only labels about to be removed. Read direct evidence from active offers,
+     * including hidden ones, without allowing old labels to validate each other.
+     *
+     * @param  array<int|string, list<VariantProduct>>  $pending
+     */
+    private function preserveVerifiedMeasures(array $pending): int
+    {
+        $kept = 0;
+        foreach (array_chunk(array_keys($pending), self::UPDATE_BATCH) as $eans) {
+            $rows = DB::table('feed_products')->where('is_active', true)
+                ->whereIn('ean', array_map('strval', $eans))->orderBy('id')
+                ->get(['id', 'ean', 'sizes', 'name'])->groupBy('ean');
+            foreach ($rows as $ean => $members) {
+                if ($members->count() < 2) {
+                    continue;
+                }
+                $measures = new EanMeasures($members->all());
+                foreach ($pending[$ean] ?? [] as $product) {
+                    $kept += (int) $product->preserveMeasure($measures->forProduct($product->id));
+                }
+            }
+        }
+
+        return $kept;
     }
 
     /**

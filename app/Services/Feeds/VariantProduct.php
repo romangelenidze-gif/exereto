@@ -29,7 +29,7 @@ final class VariantProduct
 
     public readonly ?string $colour;
 
-    public readonly ?string $label;
+    public ?string $label;
 
     public ?string $signature = null;
 
@@ -62,6 +62,16 @@ final class VariantProduct
                 $row->gender ?? 'unisex', $parsed['base_key'],
             ]);
         }
+    }
+
+    public function preserveMeasure(?string $measure): bool
+    {
+        if ($this->label !== null || $measure === null || $measure !== $this->oldLabel) {
+            return false;
+        }
+        $this->label = $measure;
+
+        return true;
     }
 
     public function nativeModel(): ?string

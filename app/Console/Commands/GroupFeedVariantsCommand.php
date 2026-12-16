@@ -45,6 +45,7 @@ class GroupFeedVariantsCommand extends Command
 
         if ($dryRun) {
             $this->line("Measures preserved={$stats['measures_preserved']}");
+            $this->line("EAN measures preserved={$stats['ean_measures_preserved']}");
             foreach ($stats['change_fields'] as $field => $count) {
                 $this->line("  {$field}={$count}");
             }

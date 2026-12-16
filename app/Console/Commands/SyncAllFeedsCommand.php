@@ -24,6 +24,7 @@ class SyncAllFeedsCommand extends Command
         $syncedFeeds = [];
 
         if (! $this->option('skip-import')) {
+            $imported = [];
             foreach ($feeds as $key => $cfg) {
                 $ruleEnabled = config("feed_rules.stores.{$key}.enabled", true);
                 if (empty($cfg['enabled']) || ! $ruleEnabled || empty($cfg['url'])) {
@@ -31,25 +32,14 @@ class SyncAllFeedsCommand extends Command
                 }
 
                 $this->info("=== Импорт: {$key} ===");
-                try {
-                    $code = $this->runMeasured('feeds:import', ['feed' => $key, '--no-warm' => true], $key);
-                    if ($code !== self::SUCCESS) {
-                        $failed[] = "feeds:import ({$key})";
-
-                        continue;
-                    }
-
-                    if ($this->runMeasured('feeds:group-variants', ['--feed' => $key], $key) !== self::SUCCESS) {
-                        $failed[] = "feeds:group-variants ({$key})";
-
-                        continue;
-                    }
-
+                if ($this->runStage('feeds:import', $failed, ['feed' => $key, '--no-warm' => true], $key)) {
+                    $imported[] = $key;
+                }
+            }
+            // Validate inherited measures only after later feeds have refreshed or withdrawn their offers.
+            foreach ($imported as $key) {
+                if ($this->runStage('feeds:group-variants', $failed, ['--feed' => $key], $key)) {
                     $syncedFeeds[] = $key;
-                } catch (\Throwable $e) {
-                    $failed[] = "фид {$key}";
-                    Log::error("SyncAllFeeds: ошибка фида {$key}", ['error' => $e->getMessage()]);
-                    $this->error("Ошибка {$key}: {$e->getMessage()}");
                 }
             }
             if ($syncedFeeds === [] && $failed === []) {
@@ -125,18 +115,19 @@ class SyncAllFeedsCommand extends Command
         return SystemMonitorService::measureFeedStage($command, fn (): int => $this->call($command, $arguments), $feed);
     }
 
-    private function runStage(string $command, array &$failed, array $arguments = []): bool
+    private function runStage(string $command, array &$failed, array $arguments = [], ?string $feed = null): bool
     {
+        $stage = $feed === null ? $command : "{$command} ({$feed})";
         try {
-            if ($this->runMeasured($command, $arguments) === self::SUCCESS) {
+            if ($this->runMeasured($command, $arguments, $feed) === self::SUCCESS) {
                 return true;
             }
         } catch (\Throwable $e) {
-            Log::error("SyncAllFeeds: {$command}", ['error' => $e->getMessage()]);
-            $this->error("{$command}: {$e->getMessage()}");
+            Log::error("SyncAllFeeds: {$stage}", ['error' => $e->getMessage()]);
+            $this->error("{$stage}: {$e->getMessage()}");
         }
 
-        $failed[] = $command;
+        $failed[] = $stage;
 
         return false;
     }
