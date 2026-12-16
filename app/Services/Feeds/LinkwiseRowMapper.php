@@ -61,8 +61,17 @@ final class LinkwiseRowMapper
         $imgEan = self::extractEanFromImageUrl($image);
         $ean = FeedRowNormalizer::extractEan($get('gtin'), $get('ean'), $get('sku'), $imgEan);
 
+        $rawSize = $get('size');
+        $sizeValue = $rawSize;
+        if (str_contains($rawSize, ',') && in_array($feedKey, SpecNormalizer::MEASURE_FEEDS, true)) {
+            $sizeValue = preg_replace(
+                '/(?<![\p{L}\p{N}.])(\d+),(\d+)(?=\s*(?:ml|μλ|l|lt|λ|kg|κγ|g|gr|γρ)\s*(?:,|$))/iu',
+                '$1.$2',
+                $rawSize
+            ) ?? $rawSize;
+        }
         $sizeList = array_values(array_filter(
-            FeedRowNormalizer::list($get('size')),
+            FeedRowNormalizer::list($sizeValue),
             static fn (string $s): bool => $s !== ''
         ));
         $sizes = FeedRowNormalizer::sortSizes(array_map(fn (string $s) => [
@@ -101,7 +110,8 @@ final class LinkwiseRowMapper
 
         // Нормализация SKU / model_code для схлопывания поразмерных дублей (modivo, epapoutsia, notos, stradivarius, energiers)
         $canonicalSku = $sku;
-        if (count($sizeList) === 1) {
+        // A newly recognized decimal pack must not strip an existing SKU or model suffix.
+        if (count($sizeList) === 1 && $rawSize === $sizeValue) {
             $singleSize = $sizeList[0];
             $strippedSku = self::stripTrailingSizeFromCode($sku, $singleSize, '[-_]');
             if ($strippedSku !== null) {

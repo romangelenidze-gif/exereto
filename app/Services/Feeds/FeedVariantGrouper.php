@@ -90,6 +90,7 @@ class FeedVariantGrouper
      *   colors_extracted: int,
      *   variants_labeled: int,
      *   measures_preserved: int,
+     *   change_fields: array<string, int>,
      *   price_ranges: int,
      *   updated_rows: int,
      *   changed_ids: int[]
@@ -115,6 +116,7 @@ class FeedVariantGrouper
             'colors_extracted' => 0,
             'variants_labeled' => 0,
             'measures_preserved' => 0,
+            'change_fields' => [],
             'price_ranges' => 0,
             'updated_rows' => 0,
             'changed_ids' => [],
@@ -128,6 +130,9 @@ class FeedVariantGrouper
             $totals['colors_extracted'] += $stats['colors_extracted'];
             $totals['variants_labeled'] += $stats['variants_labeled'];
             $totals['measures_preserved'] += $stats['measures_preserved'];
+            foreach ($stats['change_fields'] as $field => $count) {
+                $totals['change_fields'][$field] = ($totals['change_fields'][$field] ?? 0) + $count;
+            }
             $totals['price_ranges'] += $stats['price_ranges'];
             $totals['updated_rows'] += $stats['updated_rows'];
             if ($stats['changed_ids'] !== []) {
@@ -146,6 +151,7 @@ class FeedVariantGrouper
      *   colors_extracted: int,
      *   variants_labeled: int,
      *   measures_preserved: int,
+     *   change_fields: array<string, int>,
      *   price_ranges: int,
      *   updated_rows: int,
      *   changed_ids: int[]
@@ -183,6 +189,7 @@ class FeedVariantGrouper
             'colors_extracted' => 0,
             'variants_labeled' => 0,
             'measures_preserved' => 0,
+            'change_fields' => [],
             'price_ranges' => 0,
             'updated_rows' => 0,
             'changed_ids' => [],
@@ -252,6 +259,9 @@ class FeedVariantGrouper
             $stats['updated_rows']++;
             if ($product->searchChanged()) {
                 $stats['changed_ids'][] = $product->id;
+            }
+            foreach ($product->changeFields($update) as $field) {
+                $stats['change_fields'][$field] = ($stats['change_fields'][$field] ?? 0) + 1;
             }
             if (! $dryRun) {
                 $updates[] = $update;

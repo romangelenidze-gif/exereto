@@ -60,6 +60,34 @@ class OfferDeduplicationTest extends TestCase
         $this->assertSame(0, app(FeedDeduplicator::class)->run(false)['updated']);
     }
 
+    public function test_preview_traces_conflict_sources_and_one_cent_leader_switches_without_mutating_offers(): void
+    {
+        $ean = '0771877904141';
+        $group = ['offer_group_key' => 'ean:'.$ean, 'offers_count' => 2, 'offer_min_price' => 10];
+        DB::table('feed_products')->insert($this->offer(1, 'galeriedebeaute', $ean, [
+            'name' => 'Shadow 25 g', 'variant_label' => '25 g', 'priority_score' => 200,
+        ] + $group));
+        DB::table('feed_products')->insert($this->offer(2, 'notino', $ean, [
+            'sizes' => '["2.5 g"]', 'variant_label' => '25 g', 'price' => 9.99, 'cascade_hidden' => true,
+        ] + $group));
+        DB::table('feed_products')->insert($this->offer(3, 'pharm24', '4006381333931', ['variant_label' => '20 ml']));
+        DB::table('feed_products')->insert($this->offer(4, 'notino', '4006381333931', ['sizes' => '[{"size":"0"},{"size":"5 g"}]']));
+        $audit = new OfferMeasureAudit;
+        app(FeedDeduplicator::class)->run(dryRun: true, audit: $audit);
+        $summary = $audit->summary();
+        $this->assertSame([
+            'feed_conflicts' => 1, 'source_disagreement' => 1, 'factor_ten' => 1, 'possible_split_sizes' => 1,
+            'leader_switches' => 1, 'one_cent_switches' => 1,
+        ], $summary['evidence']);
+        $examples = implode(' ', $summary['examples']);
+        $this->assertStringContainsString('sizes=2.5 g variant_label=25 g', $examples);
+        $this->assertStringContainsString('name=25 g', $examples);
+        $this->assertStringNotContainsString('Shadow', $examples);
+        $this->assertDatabaseHas('feed_products', ['id' => 2, 'cascade_hidden' => 1]);
+        $this->artisan('feeds:deduplicate --dry-run --measures')
+            ->expectsOutputToContain('one_cent_switches=1')->assertSuccessful();
+    }
+
     public function test_only_deferred_stores_skip_immediate_scout_updates_and_removals(): void
     {
         config(['scout.driver' => 'meilisearch', 'scout.queue' => false]);

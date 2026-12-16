@@ -3,6 +3,8 @@
 namespace Tests\Unit;
 
 use App\Services\Feeds\AwinFeedImporter;
+use App\Services\Feeds\LinkwiseRowMapper;
+use App\Services\Feeds\SpecNormalizer;
 use Tests\TestCase;
 
 class FeedRowMappingTest extends TestCase
@@ -70,6 +72,35 @@ class FeedRowMappingTest extends TestCase
             'sizes' => '[{"size":"41","stock":null,"ean":"5702017424736"},{"size":"42","stock":null,"ean":"5702017424736"}]',
             'search_text' => ' adidas running shoes blue sport running shoes123 shoes123 zx9000 5702017424736 ',
         ]), $row);
+    }
+
+    public function test_linkwise_decimal_pack_sizes_do_not_change_product_identity_or_attribution(): void
+    {
+        $input = [
+            'sku' => 'PRODUCT-2-5g', 'model_name' => 'COSMETIC-2-5g', 'product_name' => 'Eye shadow',
+            'tracking_url' => 'https://go.linkwi.se/z/123/?subid=abc%2B1&lnkurl='.rawurlencode(self::DESTINATION),
+            'price' => '8,75', 'gtin' => '0771877904141',
+        ];
+        foreach (SpecNormalizer::MEASURE_FEEDS as $feed) {
+            $row = LinkwiseRowMapper::map($input + ['size' => '2,5g'], $feed, [], self::SEEN);
+            $this->assertSame('2.5 g', SpecNormalizer::feedMeasure((object) $row));
+            $this->assertCount(1, json_decode($row['sizes'], true));
+            $this->assertSame($input['sku'], $row['sku']);
+            $this->assertSame($input['model_name'], $row['model_code']);
+            $this->assertSame($input['tracking_url'], $row['deep_link']);
+            $this->assertSame(self::DESTINATION, $row['merchant_url']);
+        }
+        foreach ([
+            '0,2 g,2,5 g' => ['0.2 g', '2.5 g'],
+            '0,35 γρ' => ['0.35 γρ'],
+            '2,5 ml' => ['2.5 ml'],
+            '50 ml,100 ml' => ['50 ml', '100 ml'],
+            '42,41' => ['41', '42'],
+            'M,XL' => ['M', 'XL'],
+        ] as $size => $expected) {
+            $row = LinkwiseRowMapper::map($input + ['size' => $size], 'notos', [], self::SEEN);
+            $this->assertSame($expected, array_column(json_decode($row['sizes'], true), 'size'));
+        }
     }
 
     public function test_merchant_url_cannot_replace_a_missing_tracking_link(): void

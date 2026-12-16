@@ -84,6 +84,31 @@ final class VariantProduct
         return $this->model !== $this->oldModel || $this->colour !== $this->oldColour || $this->label !== $this->oldLabel;
     }
 
+    /** @return list<string> A single row can change several fields. */
+    public function changeFields(array $update): array
+    {
+        $fields = [];
+        foreach ([
+            'model_code' => $this->oldModel,
+            'colour' => $this->oldColour,
+            'variant_label' => $this->oldLabel,
+            'group_min_price' => $this->oldMinimum,
+            'variants_count' => $this->oldCount,
+            'has_price_range' => (int) $this->oldRange,
+        ] as $column => $previous) {
+            if ($update[$column] === $previous) {
+                continue;
+            }
+            $fields[] = $column !== 'variant_label' ? $column : match (true) {
+                $this->label === null => 'label_removed',
+                $this->oldLabel === null => 'label_added',
+                default => 'label_replaced',
+            };
+        }
+
+        return $fields;
+    }
+
     /** @return array<string, mixed>|null */
     public function changes(VariantPriceRange $range): ?array
     {

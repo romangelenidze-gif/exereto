@@ -97,37 +97,34 @@ class SpecNormalizer
      */
     public static function extractPrimaryMeasure(object $product): ?array
     {
-        $sources = [];
+        return self::measureSources($product)->current();
+    }
 
+    /** @return \Generator<string, array{type:string,num:string,unit:string,canonical:string}> First recognized measure per source in priority order. */
+    public static function measureSources(object $product): \Generator
+    {
+        $name = trim((string) ($product->name ?? ''));
         $rawSizes = $product->sizes ?? null;
         $sizeArr = is_string($rawSizes) ? json_decode($rawSizes, true) : (is_array($rawSizes) ? $rawSizes : []);
         if (is_array($sizeArr)) {
             foreach ($sizeArr as $entry) {
                 $val = is_array($entry) ? ($entry['size'] ?? $entry['label'] ?? $entry['value'] ?? '') : $entry;
                 if (is_scalar($val) && trim((string) $val) !== '') {
-                    $sources[] = trim((string) $val);
+                    $parsed = self::parseMeasureFromText((string) $val, $name);
+                    if ($parsed !== null) {
+                        yield 'sizes' => $parsed;
+                        break;
+                    }
                 }
             }
         }
 
-        $vLabel = trim((string) ($product->variant_label ?? ''));
-        if ($vLabel !== '') {
-            $sources[] = $vLabel;
-        }
-
-        $name = trim((string) ($product->name ?? ''));
-        if ($name !== '') {
-            $sources[] = $name;
-        }
-
-        foreach ($sources as $src) {
-            $parsed = self::parseMeasureFromText($src, $name);
+        foreach (['variant_label', 'name'] as $field) {
+            $parsed = self::parseMeasureFromText((string) ($product->{$field} ?? ''), $name);
             if ($parsed !== null) {
-                return $parsed;
+                yield $field => $parsed;
             }
         }
-
-        return null;
     }
 
     /**

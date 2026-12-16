@@ -45,6 +45,9 @@ class GroupFeedVariantsCommand extends Command
 
         if ($dryRun) {
             $this->line("Measures preserved={$stats['measures_preserved']}");
+            foreach ($stats['change_fields'] as $field => $count) {
+                $this->line("  {$field}={$count}");
+            }
             $this->info(sprintf('PHP peak=%.1f MiB | growth=%.1f MiB | Search changes=%d',
                 memory_get_peak_usage() / 1048576, (memory_get_peak_usage() - $baseline) / 1048576, count($stats['changed_ids'])));
         }

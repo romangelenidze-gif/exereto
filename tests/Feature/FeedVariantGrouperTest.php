@@ -89,6 +89,27 @@ class FeedVariantGrouperTest extends TestCase
         $this->assertSame(501, FeedProduct::query()->where('variants_count', 501)->where('group_min_price', 5)->count());
     }
 
+    public function test_preview_explains_label_changes_separately_from_price_and_model_changes(): void
+    {
+        foreach ([
+            1 => ['variant_label' => '20 g'],
+            2 => ['sizes' => '["25 g"]'],
+            3 => ['sizes' => '["5 g"]', 'variant_label' => '0.5 g'],
+            4 => ['group_min_price' => 12],
+        ] as $id => $overrides) {
+            DB::table('feed_products')->insert($this->product($id, $overrides + [
+                'feed' => 'galeriedebeaute', 'name' => 'Sample', 'group_min_price' => 10,
+            ]));
+        }
+        $service = app(FeedVariantGrouper::class);
+        $preview = $service->process('galeriedebeaute', true);
+        $this->assertEquals(['label_removed' => 1, 'label_added' => 1, 'label_replaced' => 1, 'group_min_price' => 1],
+            $preview['change_fields']);
+        $this->assertCount(3, $preview['changed_ids']);
+        $this->assertSame($preview, $service->process('galeriedebeaute'));
+        $this->assertSame([], $service->process('galeriedebeaute', true)['change_fields']);
+    }
+
     public function test_manual_sync_includes_label_only_changes_and_excludes_hidden_offers(): void
     {
         config(['scout.driver' => 'meilisearch', 'scout.queue' => false]);

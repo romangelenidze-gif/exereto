@@ -38,7 +38,7 @@ class DeduplicateFeedsCommand extends Command
                 $stats['candidates'], $stats['scan_ms'], (hrtime(true) - $started) / 1e9, memory_get_peak_usage() / 1048576));
             if ($audit !== null) {
                 $summary = $audit->summary();
-                foreach ($summary['counts'] as $name => $count) {
+                foreach ($summary['counts'] + $summary['evidence'] as $name => $count) {
                     $this->line("  {$name}={$count}");
                 }
                 foreach ($summary['feeds'] as $feed => $count) {
