@@ -8,8 +8,11 @@ use App\Models\User;
 use App\Models\UserAlertPreference;
 use App\Models\UserFavorite;
 use App\Services\PriceDropAlertService;
+use Illuminate\Auth\Events\Registered;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -17,6 +20,50 @@ use Tests\TestCase;
 class PriceDropAlertsTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_mass_sale_limits_digest_and_only_marks_delivered_favorites(): void
+    {
+        Mail::fake();
+        $user = User::factory()->create();
+        foreach (array_chunk(range(1, 1000), 50) as $ids) {
+            DB::table('feed_products')->insert(array_map(fn (int $id): array => [
+                'feed' => 'demo', 'sku' => 'sku-'.$id, 'name' => 'Item '.$id,
+                'category_top' => 'sale-'.($id % 4), 'price' => 50, 'old_price' => 100,
+                'discount_percent' => 50, 'deep_link' => 'https://example.test/'.$id, 'search_text' => 'sample',
+                'is_active' => true, 'in_stock' => true,
+            ], $ids));
+        }
+        foreach (range(0, 3) as $i) {
+            DB::table('user_category_alerts')->insert(['user_id' => $user->id, 'category_slug' => 'sale-'.$i]);
+        }
+        $service = app(PriceDropAlertService::class);
+        $this->assertSame(8, $service->dispatch(true)['drops_found']);
+        $this->assertDatabaseCount('user_alert_preferences', 0);
+        Mail::assertNothingSent();
+        $this->assertSame(1, $service->dispatch()['emails_sent']);
+        Mail::assertSent(PriceDropDigestMail::class, function (PriceDropDigestMail $mail): bool {
+            $this->assertTrue($mail->includesCategory);
+            $this->assertCount(8, array_unique(array_column($mail->drops, 'url')));
+            $this->assertStringContainsString(__('Актуальные скидки', [], $mail->alertLocale), $mail->render());
+
+            return true;
+        });
+        $counts = DB::table('user_category_alerts')->orderBy('id')->pluck('last_notified_keys')
+            ->map(fn ($keys): int => count(json_decode($keys ?? '[]', true)))->all();
+        $this->assertSame([3, 3, 2, 0], $counts);
+
+        foreach (range(101, 110) as $id) {
+            UserFavorite::create(['user_id' => $user->id, 'price_key' => 'p:demo:sku-'.$id,
+                'feed' => 'demo', 'sku' => 'sku-'.$id, 'saved_price' => 100, 'notify_price_drop' => true]);
+        }
+        $this->travel(1)->day();
+        $this->assertSame(8, $service->dispatch()['drops_found']);
+        $this->assertSame(8, UserFavorite::whereNotNull('last_notified_at')->count());
+        $this->travel(1)->day();
+        $this->assertSame(8, $service->dispatch()['drops_found']);
+        $this->assertSame(10, UserFavorite::whereNotNull('last_notified_at')->count());
+        Mail::assertSent(PriceDropDigestMail::class, 3);
+    }
 
     public function test_dispatches_size_aware_email_and_telegram_digest_with_cooldown(): void
     {
@@ -142,7 +189,7 @@ class PriceDropAlertsTest extends TestCase
             'message' => [
                 'chat' => ['id' => 555777],
                 'from' => ['username' => 'roman_ge'],
-                'text' => '/start ' . $m[1],
+                'text' => '/start '.$m[1],
             ],
         ])->assertOk();
 
@@ -160,7 +207,7 @@ class PriceDropAlertsTest extends TestCase
 
     public function test_gdpr_registration_opt_in_privacy_pages_and_customer_erasure(): void
     {
-        \Illuminate\Support\Facades\Event::fake([\Illuminate\Auth\Events\Registered::class]);
+        Event::fake([Registered::class]);
 
         // 1. Privacy policy updated across all 3 locales (mentions Brevo + erasure)
         $this->get('/privacy')->assertOk()->assertSee('Brevo');
@@ -203,7 +250,7 @@ class PriceDropAlertsTest extends TestCase
     {
         $user = User::factory()->create([
             'name' => 'Old Name',
-            'password' => \Illuminate\Support\Facades\Hash::make('OldPass123!'),
+            'password' => Hash::make('OldPass123!'),
             'email_verified_at' => null,
         ]);
 
@@ -240,7 +287,7 @@ class PriceDropAlertsTest extends TestCase
             ])
             ->assertRedirect();
 
-        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewSecret123!', $user->fresh()->password));
+        $this->assertTrue(Hash::check('NewSecret123!', $user->fresh()->password));
     }
 
     public function test_custom_min_drop_threshold_blocks_small_drops(): void
@@ -351,7 +398,7 @@ class PriceDropAlertsTest extends TestCase
 
         $user = User::factory()->create([
             'email' => 'catalert@example.com',
-            'password' => \Illuminate\Support\Facades\Hash::make('Pass12345!'),
+            'password' => Hash::make('Pass12345!'),
         ]);
         UserAlertPreference::forUser($user)->update(['email_enabled' => true]);
 

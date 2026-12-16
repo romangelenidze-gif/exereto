@@ -14,9 +14,15 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
+use Minishlink\WebPush\Subscription;
+use Minishlink\WebPush\WebPush;
 
 class PriceDropAlertService
 {
+    private const DIGEST_LIMIT = 8;
+
+    private const CATEGORY_LIMIT = 3;
+
     /** @var array<string, int[]> */
     private array $categoryDescendantCache = [];
 
@@ -59,24 +65,24 @@ class PriceDropAlertService
 
         foreach ($userIds as $userId) {
             $user = User::find($userId);
-            if (!$user) {
+            if (! $user) {
                 continue;
             }
             $stats['users_checked']++;
 
-            $pref = UserAlertPreference::forUser($user);
+            $pref = UserAlertPreference::forUser($user, persist: ! $dryRun);
             $pushSubs = UserPushSubscription::query()->where('user_id', $user->id)->get();
 
-            $canEmail = $pref->email_enabled && !empty($user->email);
+            $canEmail = $pref->email_enabled && ! empty($user->email);
             $canTelegram = $pref->telegram_enabled
-                && !empty($pref->telegram_chat_id)
-                && !empty(config('services.telegram.bot_token'));
+                && ! empty($pref->telegram_chat_id)
+                && ! empty(config('services.telegram.bot_token'));
             $canPush = $pref->push_enabled
                 && $pushSubs->isNotEmpty()
-                && !empty(config('services.webpush.public_key'))
-                && !empty(config('services.webpush.private_key'));
+                && ! empty(config('services.webpush.public_key'))
+                && ! empty(config('services.webpush.private_key'));
 
-            if (!$canEmail && !$canTelegram && !$canPush) {
+            if (! $canEmail && ! $canTelegram && ! $canPush) {
                 continue;
             }
 
@@ -98,11 +104,11 @@ class PriceDropAlertService
             $favorites = UserFavorite::query()
                 ->where('user_id', $user->id)
                 ->where('notify_price_drop', true)
-                ->get();
+                ->lazyById(100);
 
             foreach ($favorites as $fav) {
                 $offer = $this->resolveCurrentBestOffer($fav);
-                if (!$offer) {
+                if (! $offer) {
                     continue;
                 }
 
@@ -116,10 +122,11 @@ class PriceDropAlertService
                     : ($fav->saved_price !== null ? (float) $fav->saved_price : null);
 
                 if ($baseline === null || $baseline <= 0) {
-                    if (!$dryRun) {
+                    if (! $dryRun) {
                         $fav->saved_price = $currentPrice;
                         $fav->save();
                     }
+
                     continue;
                 }
 
@@ -162,16 +169,21 @@ class PriceDropAlertService
                 ];
                 $seenPriceKeys[(string) $fav->price_key] = true;
                 $toMarkFavorites[] = ['fav' => $fav, 'price' => $currentPrice];
+                if (count($drops) >= self::DIGEST_LIMIT) {
+                    break;
+                }
             }
 
             // 2. Подписки на скидки категорий (до 3 новых выгодных предложений на категорию, макс. 8 всего в дайджесте)
-            if ($hasCategoryAlertsTable && count($drops) < 8) {
+            if ($hasCategoryAlertsTable && count($drops) < self::DIGEST_LIMIT) {
                 $catAlerts = UserCategoryAlert::query()
                     ->where('user_id', $user->id)
+                    ->orderBy('last_notified_at')
+                    ->orderBy('id')
                     ->get();
 
                 foreach ($catAlerts as $catAlert) {
-                    if (count($drops) >= 8) {
+                    if (count($drops) >= self::DIGEST_LIMIT) {
                         break;
                     }
 
@@ -180,7 +192,7 @@ class PriceDropAlertService
                         true
                     );
 
-                    $matches = $this->findCategoryDeals($catAlert, $seenPriceKeys, $alreadySent, min(3, 8 - count($drops)));
+                    $matches = $this->findCategoryDeals($catAlert, $seenPriceKeys, $alreadySent, min(self::CATEGORY_LIMIT, self::DIGEST_LIMIT - count($drops)));
                     if ($matches === []) {
                         continue;
                     }
@@ -222,11 +234,12 @@ class PriceDropAlertService
 
             if ($dryRun) {
                 $stats['users_notified']++;
+
                 continue;
             }
 
             $favoritesUrl = $this->localizedPathUrl('/favorites', $locale);
-            $unsubscribeUrl = $this->localizedPathUrl('/alerts/unsubscribe/' . $pref->unsubscribe_token, $locale);
+            $unsubscribeUrl = $this->localizedPathUrl('/alerts/unsubscribe/'.$pref->unsubscribe_token, $locale);
 
             if ($canEmail) {
                 try {
@@ -236,6 +249,7 @@ class PriceDropAlertService
                         unsubscribeUrl: $unsubscribeUrl,
                         favoritesUrl: $favoritesUrl,
                         alertLocale: $locale,
+                        includesCategory: $toMarkCategories !== [],
                     ));
                     $stats['emails_sent']++;
                     $deliveredAny = true;
@@ -327,8 +341,9 @@ class PriceDropAlertService
         $candidates = $q
             ->orderByDesc('discount_percent')
             ->orderBy('price')
+            ->orderBy('id')
             ->limit(15)
-            ->get();
+            ->get(['id', 'offer_group_key', 'feed', 'sku', 'price', 'old_price', 'discount_percent', 'name', 'brand', 'image_url']);
 
         $picked = [];
         foreach ($candidates as $offer) {
@@ -336,6 +351,7 @@ class PriceDropAlertService
             if (isset($seenPriceKeys[$pKey]) || isset($alreadySentKeys[$pKey])) {
                 continue;
             }
+            $seenPriceKeys[$pKey] = true;
             $picked[] = $offer;
             if (count($picked) >= $limit) {
                 break;
@@ -354,12 +370,12 @@ class PriceDropAlertService
             return $this->categoryDescendantCache[$slug];
         }
 
-        if (!Schema::hasTable('categories')) {
+        if (! Schema::hasTable('categories')) {
             return $this->categoryDescendantCache[$slug] = [];
         }
 
         $root = Category::query()->where('slug', $slug)->first(['id']);
-        if (!$root) {
+        if (! $root) {
             return $this->categoryDescendantCache[$slug] = [];
         }
 
@@ -407,12 +423,12 @@ class PriceDropAlertService
             : __('📉 <b>Снижения цен по вашим фильтрам</b>', [], $locale);
 
         $lines = [$header, ''];
-        foreach (array_slice($drops, 0, 8) as $item) {
+        foreach (array_slice($drops, 0, self::DIGEST_LIMIT) as $item) {
             $title = htmlspecialchars($item['title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $store = htmlspecialchars($item['store_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $url = htmlspecialchars($item['url'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            $sizeSuffix = !empty($item['selected_size'])
-                ? ' (' . htmlspecialchars((string) $item['selected_size'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ')'
+            $sizeSuffix = ! empty($item['selected_size'])
+                ? ' ('.htmlspecialchars((string) $item['selected_size'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').')'
                 : '';
 
             $lines[] = sprintf('• <a href="%s">%s</a>%s', $url, $title, $sizeSuffix);
@@ -464,7 +480,7 @@ class PriceDropAlertService
      */
     private function sendWebPush(array $subscriptions, array $drops, string $favoritesUrl, string $locale): int
     {
-        if (!class_exists(\Minishlink\WebPush\WebPush::class)) {
+        if (! class_exists(WebPush::class)) {
             return 0;
         }
 
@@ -473,7 +489,7 @@ class PriceDropAlertService
 
         if ($count === 1) {
             $title = __('Цена снизилась -:pct% · €:price', ['pct' => (int) $first['drop_percent'], 'price' => number_format((float) $first['new_price'], 2, '.', '')], $locale);
-            $body = $first['title'] . (!empty($first['selected_size']) ? ' (' . $first['selected_size'] . ')' : '');
+            $body = $first['title'].(! empty($first['selected_size']) ? ' ('.$first['selected_size'].')' : '');
             $targetUrl = $first['url'];
         } else {
             $title = __('Снизились цены на :count товаров', ['count' => $count], $locale);
@@ -485,12 +501,12 @@ class PriceDropAlertService
             'title' => $title,
             'body' => $body,
             'url' => $targetUrl,
-            'icon' => rtrim((string) config('app.url', 'https://exereto.com'), '/') . '/favicon.svg',
+            'icon' => rtrim((string) config('app.url', 'https://exereto.com'), '/').'/favicon.svg',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         $sent = 0;
         try {
-            $webPush = new \Minishlink\WebPush\WebPush([
+            $webPush = new WebPush([
                 'VAPID' => [
                     'subject' => (string) config('services.webpush.subject', 'mailto:support@exereto.com'),
                     'publicKey' => (string) config('services.webpush.public_key'),
@@ -502,7 +518,7 @@ class PriceDropAlertService
             foreach ($subscriptions as $sub) {
                 $subByEndpoint[$sub->endpoint] = $sub;
                 $webPush->queueNotification(
-                    \Minishlink\WebPush\Subscription::create([
+                    Subscription::create([
                         'endpoint' => $sub->endpoint,
                         'publicKey' => $sub->public_key,
                         'authToken' => $sub->auth_token,
@@ -529,14 +545,14 @@ class PriceDropAlertService
 
     private function localizedProductUrl(FeedProduct $offer, string $locale): string
     {
-        return $this->localizedPathUrl('/product/' . $offer->feed . '/' . $offer->sku, $locale);
+        return $this->localizedPathUrl('/product/'.$offer->feed.'/'.$offer->sku, $locale);
     }
 
     private function localizedPathUrl(string $path, string $locale): string
     {
         $base = rtrim((string) config('app.url', 'https://exereto.com'), '/');
-        $prefix = in_array($locale, ['ru', 'ka'], true) ? '/' . $locale : '';
+        $prefix = in_array($locale, ['ru', 'ka'], true) ? '/'.$locale : '';
 
-        return $base . $prefix . '/' . ltrim($path, '/');
+        return $base.$prefix.'/'.ltrim($path, '/');
     }
 }

@@ -4,7 +4,7 @@
     $first = $drops[0] ?? null;
 
     $t = [
-        'heading' => __($single ? 'Снизилась цена на ваш товар' : 'Снизились цены в вашем избранном', [], $loc),
+        'heading' => __($includesCategory ? 'Актуальные скидки' : ($single ? 'Снизилась цена на ваш товар' : 'Снизились цены в вашем избранном'), [], $loc),
         'intro' => __($single
             ? 'Мы зафиксировали снижение цены в греческих магазинах на товар, за которым вы следите:'
             : 'Снизились цены сразу на несколько товаров, за которыми вы следите:', [], $loc),
@@ -21,9 +21,11 @@
         {{ $t['heading'] }}
     </h2>
 
+    @unless($includesCategory)
     <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.55; color: #424245;">
         {{ $t['intro'] }}
     </p>
+    @endunless
 
     @foreach($drops as $item)
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0"

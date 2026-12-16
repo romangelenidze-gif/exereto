@@ -14,7 +14,7 @@ class PriceDropDigestMail extends Mailable
     use Queueable, SerializesModels;
 
     /**
-     * @param array<int, array<string, mixed>> $drops
+     * @param  array<int, array<string, mixed>>  $drops
      */
     public function __construct(
         public readonly User $user,
@@ -22,10 +22,15 @@ class PriceDropDigestMail extends Mailable
         public readonly string $unsubscribeUrl,
         public readonly string $favoritesUrl,
         public readonly string $alertLocale = 'ru',
+        public readonly bool $includesCategory = false,
     ) {}
 
     public function envelope(): Envelope
     {
+        if ($this->includesCategory) {
+            return new Envelope(subject: __('Актуальные скидки', [], $this->alertLocale).' — Exereto');
+        }
+
         $count = count($this->drops);
         $first = $this->drops[0] ?? null;
 

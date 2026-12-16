@@ -33,20 +33,20 @@ class UserAlertPreference extends Model
         ];
     }
 
-    public static function forUser(User $user): self
+    public static function forUser(User $user, bool $persist = true): self
     {
-        return self::firstOrCreate(
-            ['user_id' => $user->id],
-            [
-                'email_enabled' => true,
-                'telegram_enabled' => false,
-                'push_enabled' => false,
-                'unsubscribe_token' => Str::random(48),
-                'preferred_locale' => in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)
-                    ? app()->getLocale()
-                    : 'ru',
-            ]
-        );
+        $attributes = ['user_id' => $user->id];
+        $defaults = [
+            'email_enabled' => true,
+            'telegram_enabled' => false,
+            'push_enabled' => false,
+            'unsubscribe_token' => Str::random(48),
+            'preferred_locale' => in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)
+                ? app()->getLocale()
+                : 'ru',
+        ];
+
+        return $persist ? self::firstOrCreate($attributes, $defaults) : self::firstOrNew($attributes, $defaults);
     }
 
     public function user(): BelongsTo
