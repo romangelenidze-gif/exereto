@@ -94,6 +94,28 @@ class AffiliateLinksTest extends TestCase
         $this->assertSame(self::LINKWISE, $links['notos']);
     }
 
+    public function test_mixed_case_sizes_keep_the_cheapest_matching_partner_link(): void
+    {
+        $cheap = $this->importProduct('notos', self::LINKWISE);
+        $other = $this->importProduct('adidas', self::AWIN);
+        $cheap->update([
+            'offer_group_key' => 'sizes', 'price' => 60,
+            'sizes' => ['xl', ['size' => 'M', 'stock' => 0]],
+        ]);
+        $other->update([
+            'offer_group_key' => 'sizes', 'price' => 80,
+            'sizes' => ['xl', 'XL', 'M'], 'cascade_hidden' => true,
+        ]);
+
+        $page = $this->get($cheap->detailUrl())->assertOk();
+        $offers = $page->viewData('storeOffers');
+        $this->assertSame(['M', 'XL'], $page->viewData('offerAllSizes'));
+        $this->assertSame(['XL'], $offers[0]['sizes']);
+        $this->assertSame(self::LINKWISE, $offers[0]['outbound_url']);
+        $this->assertSame(['XL', 'M'], $offers[1]['sizes']);
+        $this->assertSame(self::LOCALIZED, $offers[1]['outbound_url']);
+    }
+
     public function test_linkwise_parameters_cannot_switch_the_network_on_the_buy_button(): void
     {
         $url = self::LINKWISE.'&m=123&a=456';

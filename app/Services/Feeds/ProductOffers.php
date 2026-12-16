@@ -44,9 +44,11 @@ final class ProductOffers
         $offers = [];
 
         foreach ($uniqueByFeed as $item) {
-            $sizes = $item->extractInStockSizeLabels();
-            foreach ($sizes as $size) {
-                $allSizesMap[mb_strtolower($size)] = $size;
+            $sizeKeys = [];
+            foreach ($item->extractInStockSizeLabels() as $size) {
+                $key = mb_strtolower((string) $size);
+                $allSizesMap[$key] = (string) $size;
+                $sizeKeys[$key] = true;
             }
 
             $priceEur = (float) $item->price;
@@ -62,7 +64,7 @@ final class ProductOffers
                 'old_price_formatted' => $oldEur !== null ? $this->currency->format($oldEur) : null,
                 'discount_percent' => (int) ($item->discount_percent ?? 0),
                 'in_stock' => (bool) $item->in_stock,
-                'sizes' => $sizes,
+                'sizes' => array_keys($sizeKeys),
                 'outbound_url' => $item->outboundUrl(),
                 'detail_url' => $item->detailUrl(),
                 'is_current' => (int) $item->id === (int) $product->id,
@@ -75,6 +77,7 @@ final class ProductOffers
         // Помечаем магазины, у которых не передана сетка размеров, когда у других в группе она есть
         $hasGroupSizes = $allSizes !== [];
         foreach ($offers as &$offer) {
+            $offer['sizes'] = array_map(static fn (string|int $key): string => $allSizesMap[$key], $offer['sizes']);
             $offer['sizes_unknown'] = $hasGroupSizes && $offer['in_stock'] && $offer['sizes'] === [];
         }
         unset($offer);
