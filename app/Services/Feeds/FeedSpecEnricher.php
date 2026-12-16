@@ -13,6 +13,8 @@ final class FeedSpecEnricher
 
     private const WRITE_BATCH = 400;
 
+    public function __construct(private readonly FeedAuditSnapshot $audit) {}
+
     /** @return array{ean_groups:int, conflicts:int, specs_enriched:int, variants_enriched:int, by_feed:array<string,int>, scan_ms:int} */
     public function run(bool $dryRun = false): array
     {
@@ -57,13 +59,8 @@ final class FeedSpecEnricher
      */
     private function candidates(): array
     {
-        $query = DB::table('feed_products')->where('is_active', true)
-            ->select(['id', 'ean', 'feed', 'variant_label']);
-        if ($query->getConnection() instanceof MySqlConnection) {
-            $query->forceIndex('PRIMARY');
-        }
         $first = $groups = $singles = [];
-        foreach ($query->lazyById(5000) as $row) {
+        foreach ($this->activeProducts() as $row) {
             $id = (int) $row->id;
             $ean = (string) $row->ean;
             if ($ean !== '' && FeedRowNormalizer::extractEan($ean) !== null) {
@@ -82,6 +79,21 @@ final class FeedSpecEnricher
         }
 
         return [$groups, array_keys($singles)];
+    }
+
+    private function activeProducts(): iterable
+    {
+        if ($this->audit->enabled()) {
+            return $this->audit->activeProducts();
+        }
+
+        $query = DB::table('feed_products')->where('is_active', true)
+            ->select(['id', 'ean', 'feed', 'variant_label']);
+        if ($query->getConnection() instanceof MySqlConnection) {
+            $query->forceIndex('PRIMARY');
+        }
+
+        return $query->lazyById(5000);
     }
 
     /** @return Generator<int, array{feed:string, specs?:string, variant_label?:string}> */

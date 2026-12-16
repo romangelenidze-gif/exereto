@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\FeedAuditQuery;
+use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -16,7 +17,7 @@ class AuditFeedsCommand extends Command
 
     protected $description = 'Проверка целостности БД, синхронизации с Meilisearch, свежести фидов и качества фильтрации';
 
-    public function handle(FeedAuditQuery $audit): int
+    public function handle(FeedAuditQuery $audit, FeedAuditSnapshot $snapshot): int
     {
         if ($this->option('explain')) {
             foreach ($audit->plans() as $label => $plan) {
@@ -30,7 +31,9 @@ class AuditFeedsCommand extends Command
         $critical = [];
 
         $started = hrtime(true);
-        $rows = $audit->summary()->get();
+        $rows = $snapshot->verifiedRows();
+        $mode = $rows === null ? 'full' : 'verified';
+        $rows ??= $audit->summary()->get();
         $sqlMs = (int) round((hrtime(true) - $started) / 1e6);
         $meiliMs = null;
 
@@ -85,7 +88,8 @@ class AuditFeedsCommand extends Command
         }
 
         $this->line('Audit timing: SQL='.$sqlMs.' ms | Meilisearch='.($meiliMs === null ? 'off' : $meiliMs.' ms'));
-        Log::info('Feed audit timings', ['sql_ms' => $sqlMs, 'meilisearch_ms' => $meiliMs]);
+        $this->line("Audit mode: {$mode}");
+        Log::info('Feed audit timings', ['mode' => $mode, 'sql_ms' => $sqlMs, 'meilisearch_ms' => $meiliMs]);
 
         $junkCount = (int) $rows->sum('forbidden_count');
 

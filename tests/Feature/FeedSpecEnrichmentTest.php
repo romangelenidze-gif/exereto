@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedSpecEnricher;
 use App\Services\Feeds\FeedVariantGrouper;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -205,7 +206,14 @@ class FeedSpecEnrichmentTest extends TestCase
 
         $service = app(FeedSpecEnricher::class);
         $this->assertSame(401, $service->run(true)['variants_enriched']);
-        $this->assertSame(401, $service->run()['variants_enriched']);
+        $snapshot = app(FeedAuditSnapshot::class);
+        $changed = $snapshot->duringImport(function () use ($service, $snapshot): int {
+            $stats = $service->run();
+            $this->assertSame(5001, $snapshot->verifiedRows()->sole()->active);
+
+            return $stats['variants_enriched'];
+        });
+        $this->assertSame(401, $changed);
         $this->assertSame(402, DB::table('feed_products')->where('variant_label', '25 ml')->count());
         $this->assertSame([], $service->run(true)['by_feed']);
     }

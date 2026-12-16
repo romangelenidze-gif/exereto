@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
@@ -18,7 +19,12 @@ class SyncAllFeedsCommand extends Command
 
     protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> каскад -> Meilisearch -> автокомплит -> прогрев кэша';
 
-    public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
+    public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search, FeedAuditSnapshot $audit): int
+    {
+        return $audit->duringImport(fn (): int => $this->runCycle($categoryTiles, $search));
+    }
+
+    private function runCycle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
     {
         $started = microtime(true);
         $failed = [];

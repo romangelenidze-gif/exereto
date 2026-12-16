@@ -6,6 +6,8 @@ use App\Console\Commands\SyncNbgRates;
 use App\Filament\Pages\SystemCommandCenter;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\Feeds\FeedAuditQuery;
+use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\ServerActivity;
@@ -264,6 +266,34 @@ class ProductionMaintenanceTest extends TestCase
         $this->artisan('feeds:audit')->expectsOutputToContain('CRITICAL:')->assertFailed();
     }
 
+    public function test_import_reuses_enrichment_scan_and_falls_back_when_visibility_or_stock_changes(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->product(1, ['image_url' => '', 'ean' => '0123456789012']);
+        $this->product(2, ['feed' => 'public', 'category_top' => 'Certified Refurbished', 'cascade_hidden' => true]);
+        $this->product(3, ['feed' => 'public', 'is_active' => false, 'cascade_hidden' => true, 'image_url' => null]);
+        $this->product(4, ['in_stock' => false, 'image_url' => null]);
+        $this->product(5, ['feed' => 'inactive', 'is_active' => false, 'last_seen_at' => null]);
+        $snapshot = app(FeedAuditSnapshot::class);
+        $snapshot->duringImport(function () use ($snapshot): int {
+            $this->assertNull($snapshot->verifiedRows());
+            $this->artisan('feeds:enrich-specs')->assertSuccessful();
+            $this->assertEquals(app(FeedAuditQuery::class)->summary()->get()->keyBy('feed')->all(), $snapshot->verifiedRows()->keyBy('feed')->all());
+            DB::enableQueryLog();
+            $this->artisan('feeds:audit')->expectsOutputToContain('Audit mode: verified')
+                ->expectsOutputToContain('WARN: Найдено 1 активных товаров')->assertSuccessful();
+            $this->assertStringNotContainsString('image_url', json_encode(DB::getQueryLog()));
+            DB::table('feed_products')->where('sku', '1')->update(['cascade_hidden' => true]);
+            $this->artisan('feeds:audit')->expectsOutputToContain('Audit mode: full')->assertSuccessful();
+            DB::table('feed_products')->where('sku', '1')->update(['cascade_hidden' => false, 'in_stock' => false]);
+            $this->assertNull($snapshot->verifiedRows());
+
+            return 0;
+        });
+        $this->assertFalse($snapshot->enabled());
+        $this->artisan('feeds:audit')->expectsOutputToContain('Audit mode: full')->assertSuccessful();
+    }
+
     public function test_audit_explain_only_requests_plans_without_calling_search(): void
     {
         config(['scout.driver' => 'meilisearch']);
@@ -271,7 +301,7 @@ class ProductionMaintenanceTest extends TestCase
         DB::enableQueryLog();
         $this->artisan('feeds:audit --explain')->expectsOutputToContain('Combined audit')->assertSuccessful();
         $queries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'feed_products'));
-        $this->assertCount(3, $queries);
+        $this->assertCount(5, $queries);
         foreach ($queries as $query) {
             $this->assertStringStartsWith('EXPLAIN ', $query['query']);
         }
