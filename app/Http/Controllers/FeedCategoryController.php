@@ -34,6 +34,13 @@ class FeedCategoryController extends Controller
 
         $filters = $params->filters;
         $categoryUrl = route('feed-category.show', ['slug' => $tile['slug']]);
+        $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;
+        $indexable = ! $params->hasConstraints() && $filters['sort'] === 'relevance'
+            && $params->page <= $page->pagination['last_page'];
+        $canonical = route('feed-category.show', ['slug' => $canonicalSlug]);
+        if ($indexable && $params->page > 1) {
+            $canonical .= '?page='.$params->page;
+        }
         $activeCategoryAlert = null;
         if (auth()->check()) {
             try {
@@ -50,6 +57,8 @@ class FeedCategoryController extends Controller
 
         return view('public.catalog', [
             'isSearchMode' => false,
+            'categoryCanonical' => $canonical,
+            'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'categorySlug' => (string) $tile['slug'],
             'activeCategoryAlert' => $activeCategoryAlert,
             'searchQuery' => '',

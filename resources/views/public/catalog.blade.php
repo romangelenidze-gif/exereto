@@ -60,6 +60,8 @@
 
 <x-layouts.public
     :title="$catalogTitle"
+    :canonical="$categoryCanonical ?? null"
+    :robots="$categoryRobots ?? 'noindex, follow'"
     :description="$catalogDescription"
     :ogImage="$catalogOgImage"
     :jsonLd="$catalogJsonLd"

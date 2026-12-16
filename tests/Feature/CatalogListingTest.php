@@ -41,6 +41,27 @@ class CatalogListingTest extends TestCase
         ]);
     }
 
+    public function test_category_alternates_keep_pagination_but_exclude_filtered_and_comparison_pages(): void
+    {
+        foreach (range(1, 5) as $id) {
+            $this->product('SALE-'.$id, 20);
+        }
+        $path = '/ru/category/sales-offers';
+        $this->get($path.'?page=2&utm_source=test')->assertOk()
+            ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
+            ->assertSee('hreflang="ka" href="'.url('/ka/category/sales-offers').'?page=2"', false);
+        foreach (['stores[]=adidas', 'tags[]=sport', 'sort=price_asc', 'sub=0', 'page=99'] as $query) {
+            $this->get($path.'?'.$query)->assertOk()
+                ->assertSee('name="robots" content="noindex, follow"', false)
+                ->assertDontSee('hreflang=', false);
+        }
+        $this->get('/ka/product-search?compare=1')->assertOk()
+            ->assertSee('name="robots" content="noindex, follow"', false);
+        $this->get('/ka/category/childrens-fashion')->assertOk()
+            ->assertSee('rel="canonical" href="'.url('/ka/category/kids').'"', false)
+            ->assertSee('hreflang="ru" href="'.url('/ru/category/kids').'"', false);
+    }
+
     public function test_category_and_catalog_share_filters_but_keep_prices_in_the_selected_currency(): void
     {
         $this->product('SMALL', 15);

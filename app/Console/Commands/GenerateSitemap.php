@@ -2,101 +2,130 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
+use Generator;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\File;
+use RuntimeException;
 
 class GenerateSitemap extends Command
 {
-    protected $signature = 'sitemap:generate {--limit=10000 : Максимум товаров на локаль}';
-    protected $description = 'Generate static public/sitemap.xml for all locales';
+    protected $signature = 'sitemap:generate
+        {--limit= : Максимум товаров на локаль (по умолчанию весь каталог)}
+        {--part-size=36000 : Максимум URL в одном XML}';
+
+    protected $description = 'Generate a localized sitemap index and catalog sitemaps';
+
+    private const PREFIXES = ['', '/ru', '/ka'];
+
+    private const HEADER = '<?xml version="1.0" encoding="UTF-8"?>'."\n";
+
+    private const SCHEMA = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 
     public function handle(FeedCategoryTiles $tiles): int
     {
-        $baseUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/');
-        $locales = ['', '/ru', '/ka'];
-        $today = now()->toDateString();
+        $base = rtrim((string) config('app.url'), '/');
+        $limit = $this->option('limit');
+        $size = filter_var($this->option('part-size'), FILTER_VALIDATE_INT);
+        if ($size < 1 || $size > 50000 || ($limit !== null && filter_var($limit, FILTER_VALIDATE_INT) < 1)) {
+            $this->error('Specify a positive product limit and 1–50000 URLs per part.');
 
-        $staticPaths = [
-            ['path' => '',              'freq' => 'daily',   'prio' => '1.0'],
-            ['path' => '/help',         'freq' => 'monthly', 'prio' => '0.5'],
-            ['path' => '/terms',        'freq' => 'yearly',  'prio' => '0.3'],
-            ['path' => '/privacy',      'freq' => 'yearly',  'prio' => '0.3'],
-        ];
-
-        $tmpPath = public_path('sitemap.xml.tmp');
-        $finalPath = public_path('sitemap.xml');
-
-        $fh = fopen($tmpPath, 'wb');
-        if ($fh === false) {
-            $this->error('Cannot open temporary sitemap file for writing.');
             return self::FAILURE;
         }
 
-        fwrite($fh, '<?xml version="1.0" encoding="UTF-8"?>' . "\n");
-        fwrite($fh, '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n");
-
-        $count = 0;
-        $writeUrl = function (string $loc, string $lastmod, string $freq, string $prio) use ($fh, &$count): void {
-            fwrite(
-                $fh,
-                "  <url>\n" .
-                "    <loc>" . htmlspecialchars($loc, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>\n" .
-                "    <lastmod>{$lastmod}</lastmod>\n" .
-                "    <changefreq>{$freq}</changefreq>\n" .
-                "    <priority>{$prio}</priority>\n" .
-                "  </url>\n"
-            );
-            $count++;
-        };
-
-        // 1. Статические страницы во всех локалях
-        foreach ($locales as $prefix) {
-            foreach ($staticPaths as $item) {
-                $url = $baseUrl . $prefix . ($item['path'] === '' ? ($prefix === '' ? '/' : '') : $item['path']);
-                $writeUrl($url, $today, $item['freq'], $item['prio']);
+        $parts = [];
+        $entries = '';
+        $count = $products = $inPart = 0;
+        foreach ($this->paths($tiles, (int) $limit) as $path) {
+            if (str_starts_with($path, '/product/')) {
+                $products++;
+            }
+            foreach (self::PREFIXES as $prefix) {
+                $url = $base.(($prefix.$path) ?: '/');
+                $entry = '<url><loc>'.e($url)."</loc></url>\n";
+                if ($inPart >= $size || strlen($entries) + strlen($entry) > 48000000) {
+                    $parts[] = $this->publishPart($entries);
+                    $entries = '';
+                    $inPart = 0;
+                }
+                $entries .= $entry;
+                $inPart++;
+                $count++;
             }
         }
 
-        // 2. Категории из FeedCategoryTiles
-        foreach ($tiles->get() as $tile) {
-            $slug = (string) ($tile['slug'] ?? '');
-            if ($slug === '') {
-                continue;
-            }
-            foreach ($locales as $prefix) {
-                $writeUrl("{$baseUrl}{$prefix}/category/{$slug}", $today, 'daily', '0.8');
-            }
+        if ($products === 0) {
+            $this->error('No visible products. Previous sitemap retained.');
+
+            return self::FAILURE;
         }
 
-        // 3. Активные товары в наличии (сортировка по приоритету, потоково без нагрузки на RAM)
-        $limit = max(1, (int) $this->option('limit'));
-        $products = FeedProduct::query()
-            ->select(['feed', 'sku', 'updated_at'])
-            ->where('is_active', true)
-            ->where('in_stock', true)
-            ->orderByDesc('priority_score')
-            ->limit($limit)
-            ->cursor();
+        $parts[] = $this->publishPart($entries);
+        $index = self::HEADER.'<sitemapindex xmlns="'.self::SCHEMA.'">'."\n";
+        foreach ($parts as $part) {
+            $index .= '<sitemap><loc>'.e($base.'/'.$part)."</loc></sitemap>\n";
+        }
+        $this->publish('sitemap.xml', $index."</sitemapindex>\n");
+        $this->info("Products={$products} URLs={$count} Parts=".count($parts));
 
-        foreach ($products as $p) {
-            $lastmod = $p->updated_at ? $p->updated_at->toDateString() : $today;
-            $feed = rawurlencode((string) $p->feed);
-            $sku = rawurlencode((string) $p->sku);
-
-            foreach ($locales as $prefix) {
-                $writeUrl("{$baseUrl}{$prefix}/product/{$feed}/{$sku}", $lastmod, 'weekly', '0.6');
+        foreach (File::glob(public_path('sitemap-catalog-*.xml')) as $file) {
+            if (preg_match('/^sitemap-catalog-[a-f0-9]{64}\.xml$/D', basename($file))
+                && ! in_array(basename($file), $parts, true) && filemtime($file) < now()->subDays(3)->timestamp) {
+                File::delete($file);
             }
         }
-
-        fwrite($fh, "</urlset>\n");
-        fclose($fh);
-
-        // Атомарная подмена файла — боты никогда не увидят недописанный XML
-        rename($tmpPath, $finalPath);
-
-        $this->info("Generated {$finalPath} with {$count} URLs.");
 
         return self::SUCCESS;
+    }
+
+    /** @return Generator<int, string> */
+    private function paths(FeedCategoryTiles $tiles, int $limit): Generator
+    {
+        yield from ['', '/help', '/terms', '/privacy'];
+        $slugs = Category::query()->where('is_active', true)->pluck('slug')
+            ->concat($tiles->get()->pluck('slug'))->unique()->sort();
+        foreach ($slugs as $slug) {
+            if ($slug !== 'childrens-fashion' && preg_match('/^[a-z0-9-]+$/D', $slug)) {
+                yield '/category/'.$slug;
+            }
+        }
+
+        $query = FeedProduct::query()->visible()->where('in_stock', true)
+            ->select(['id', 'feed', 'sku'])->toBase();
+        $rows = $limit > 0
+            ? $query->orderByDesc('priority_score')->orderBy('id')->limit($limit)->cursor()
+            : $query->lazyById(2000);
+        foreach ($rows as $product) {
+            if (preg_match('/^[a-z0-9-]+$/D', $product->feed)
+                && preg_match('/^[A-Za-z0-9_.-]+$/D', $product->sku)
+                && ! in_array($product->sku, ['.', '..'], true)) {
+                yield "/product/{$product->feed}/{$product->sku}";
+            }
+        }
+    }
+
+    private function publishPart(string $entries): string
+    {
+        $xml = self::HEADER.'<urlset xmlns="'.self::SCHEMA.'">'."\n".$entries."</urlset>\n";
+        $name = 'sitemap-catalog-'.hash('sha256', $xml).'.xml';
+        $this->publish($name, $xml);
+
+        return $name;
+    }
+
+    private function publish(string $name, string $xml): void
+    {
+        $temporary = public_path('.sitemap-'.bin2hex(random_bytes(12)).'.tmp');
+        try {
+            if (file_put_contents($temporary, $xml) !== strlen($xml) || ! rename($temporary, public_path($name))) {
+                throw new RuntimeException("Cannot publish {$name}.");
+            }
+        } finally {
+            if (is_file($temporary)) {
+                File::delete($temporary);
+            }
+        }
     }
 }

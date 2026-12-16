@@ -15,23 +15,13 @@
         'favorites.*', '*.favorites.*',
     ]);
     $isSearchRoute = request()->routeIs(['product-search', '*.product-search']);
-    $isCategoryRoute = request()->routeIs(['feed-category.show', '*.feed-category.show']);
-
-    $filterKeys = ['sub', 'min_price', 'max_price', 'brands', 'genders', 'size', 'color', 'discount', 'sort'];
-    $hasCategoryFilters = $isCategoryRoute && collect($filterKeys)->contains(function (string $key) {
-        $val = request()->query($key);
-        if ($key === 'sort') {
-            return filled($val) && $val !== 'relevance';
-        }
-        return is_array($val) ? count(array_filter($val)) > 0 : filled($val);
-    });
 
     // 1. Robots
     if (isset($robots)) {
         $seoRobots = $robots;
     } elseif ($isAccountRoute) {
         $seoRobots = 'noindex, nofollow';
-    } elseif ($isSearchRoute || $hasCategoryFilters) {
+    } elseif ($isSearchRoute) {
         $seoRobots = 'noindex, follow';
     } else {
         $seoRobots = 'index, follow';
@@ -41,18 +31,11 @@
 
     // 2. Canonical
     $currentCleanUrl = $rawPath === '' ? $appUrl . '/' : $appUrl . '/' . $rawPath;
-    $pageNum = (int) request()->query('page', 1);
-
-    if (isset($canonical)) {
-        $seoCanonical = $canonical;
-    } elseif ($isCategoryRoute && !$hasCategoryFilters && $pageNum > 1) {
-        $seoCanonical = $currentCleanUrl . '?page=' . $pageNum;
-    } else {
-        $seoCanonical = $currentCleanUrl;
-    }
+    $seoCanonical = $canonical ?? $currentCleanUrl;
 
     // 3. Hreflang (только на индексируемых страницах)
-    $pageQuery = ($isCategoryRoute && !$hasCategoryFilters && $pageNum > 1) ? '?page=' . $pageNum : '';
+    $query = parse_url($seoCanonical, PHP_URL_QUERY);
+    $pageQuery = $query ? '?'.$query : '';
     $hreflangUrls = [
         'en' => ($basePath === '' ? $appUrl . '/' : $appUrl . '/' . $basePath) . $pageQuery,
         'ru' => ($basePath === '' ? $appUrl . '/ru' : $appUrl . '/ru/' . $basePath) . $pageQuery,

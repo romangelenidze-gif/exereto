@@ -23,6 +23,8 @@
 /public/storage
 /public/sitemap.xml
 /public/sitemap.xml.tmp
+/public/sitemap-catalog-*.xml
+/public/.sitemap-*.tmp
 /storage/*.key
 /storage/pail
 /vendor
