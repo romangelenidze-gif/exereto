@@ -7,7 +7,9 @@ use App\Models\User;
 use App\Models\UserAlertPreference;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class AccountService
 {
@@ -39,10 +41,25 @@ class AccountService
         });
     }
 
+    public function changePassword(User $user, string $password): void
+    {
+        DB::transaction(function () use ($user, $password): void {
+            $user->password = Hash::make($password);
+            $user->setRememberToken(Str::random(60));
+            $user->save();
+            Password::deleteToken($user);
+        });
+    }
+
     public function deleteAccount(User $user): void
     {
         DB::transaction(function () use ($user): void {
             $customer = $user->customer()->lockForUpdate()->first();
+            Password::deleteToken($user);
+            if (config('session.driver') === 'database') {
+                DB::connection(config('session.connection'))->table(config('session.table'))
+                    ->where('user_id', $user->id)->delete();
+            }
             $user->delete();
 
             if (! $customer || $customer->users()->exists()) {

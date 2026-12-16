@@ -64,7 +64,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $request) {
         $request->fulfill();
 
-        return redirect()->route('favorites.index')->with('success', 'Почта успешно подтверждена!');
+        return redirect()->route('favorites.index')->with('success', __('auth.verified'));
     })->middleware('signed')->name('verification.verify');
 
     Route::post('/email/verification-notification', function (Request $request) {

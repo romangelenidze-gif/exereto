@@ -8,14 +8,86 @@ use App\Models\UserFavorite;
 use App\Services\AccountService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StorefrontAccountTest extends TestCase
 {
     use RefreshDatabase;
+
+    public static function locales(): array
+    {
+        return [['en', ''], ['ru', '/ru'], ['ka', '/ka']];
+    }
+
+    #[DataProvider('locales')]
+    public function test_localized_registration_verification_logout_and_password_recovery(string $locale, string $prefix): void
+    {
+        Notification::fake();
+        $email = 'customer@example.org';
+        $this->post($prefix.'/register', [
+            'name' => 'Alex', 'email' => $email, 'password' => 'FirstPass123!', 'accept_privacy' => '1',
+        ])->assertRedirect($prefix.'/favorites');
+        $user = User::sole();
+        $mail = $this->accountMail($user);
+        $this->assertSame(__('auth.verify_subject', [], $locale), $mail->subject);
+        $this->assertStringStartsWith(url($prefix.'/email/verify/'), $mail->viewData['url']);
+        $this->get($mail->viewData['url'])->assertRedirect($prefix.'/favorites')
+            ->assertSessionHas('success', __('auth.verified', [], $locale));
+        $this->assertTrue($user->fresh()->hasVerifiedEmail());
+        $this->post($prefix.'/logout')->assertRedirect($prefix ?: '/');
+        $this->assertGuest();
+        $this->get($prefix.'/profile')->assertRedirect($prefix.'/login');
+
+        Notification::fake();
+        $this->from($prefix.'/forgot-password')->post($prefix.'/forgot-password', compact('email'))
+            ->assertSessionHas('status', __('passwords.sent', [], $locale));
+        $mail = $this->accountMail($user);
+        $this->assertSame(__('auth.reset_subject', [], $locale), $mail->subject);
+        $link = $mail->viewData['url'];
+        $this->assertStringStartsWith(url($prefix.'/reset-password/'), $link);
+        $this->get($link)->assertOk()->assertViewHas('email', $email);
+        $token = basename(parse_url($link, PHP_URL_PATH));
+        $this->post($prefix.'/reset-password', [
+            'email' => $email, 'token' => $token, 'password' => 'Changed123!', 'password_confirmation' => 'Changed123!',
+        ])->assertRedirect($prefix.'/login');
+        $this->assertFalse(Password::tokenExists($user, $token));
+        $this->post($prefix.'/login', ['email' => $email, 'password' => 'Changed123!'])->assertRedirect($prefix.'/profile');
+    }
+
+    private function accountMail(User $user): MailMessage
+    {
+        $notifications = Notification::sentNotifications()[User::class][$user->id];
+
+        return array_values($notifications)[0][0]['notification']->toMail($user);
+    }
+
+    public function test_password_change_keeps_current_login_and_retires_old_session_and_reset_link(): void
+    {
+        $user = User::factory()->create();
+        $token = Password::createToken($user);
+        $this->post('/ru/login', ['email' => $user->email, 'password' => 'password'])->assertRedirect('/ru/favorites');
+        $previousHash = session('password_hash_web');
+        $this->assertNotEmpty($previousHash);
+        $this->put('/ru/profile/password', [
+            'current_password' => 'incorrect', 'new_password' => 'NewPassword123!', 'new_password_confirmation' => 'NewPassword123!',
+        ])->assertSessionHasErrors('current_password')
+            ->assertSessionMissing('_old_input.new_password')
+            ->assertSessionMissing('_old_input.new_password_confirmation');
+        $this->assertTrue(Password::tokenExists($user, $token));
+        $this->put('/ru/profile/password', [
+            'current_password' => 'password', 'new_password' => 'NewPassword123!', 'new_password_confirmation' => 'NewPassword123!',
+        ])->assertSessionHasNoErrors();
+        $this->assertFalse(Password::tokenExists($user, $token));
+        $this->get('/ru/profile')->assertOk();
+        $this->withSession(['password_hash_web' => $previousHash])->get('/ru/profile')->assertRedirect('/ru/login');
+        $this->assertGuest();
+    }
 
     public function test_storefront_customer_cannot_open_admin_pages(): void
     {
@@ -161,6 +233,7 @@ class StorefrontAccountTest extends TestCase
         $user = User::factory()->create(['customer_id' => $customer->id]);
         $this->actingAs($user)->post('/profile', [
             'first_name' => 'Alex',
+            'email' => 'changed@example.org',
             'last_name' => 'Doe',
             'phone' => '123',
             'city' => 'City',
@@ -169,6 +242,8 @@ class StorefrontAccountTest extends TestCase
         ])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertSame('Alex Doe', $user->fresh()->name);
+        $this->assertSame($user->email, $user->fresh()->email);
+        $this->assertSame($customer->email, $customer->fresh()->email);
         $this->assertDatabaseHas('customers', [
             'id' => $customer->id, 'phone' => '123',
             'city' => null, 'address' => null, 'camex_personal_number' => null,

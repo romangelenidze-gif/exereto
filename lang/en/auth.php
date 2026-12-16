@@ -1,14 +1,15 @@
 <?php
 
 return [
-    'failed'   => 'These credentials do not match our records.',
+    'failed' => 'These credentials do not match our records.',
     'password' => 'The provided password is incorrect.',
     'throttle' => 'Too many login attempts. Please try again in :seconds seconds.',
-    
+
     // Email Verification
     'verify_subject' => 'Verify Email Address | Exereto',
     'verify_greeting' => 'Hello, :name!',
-    'verify_body' => 'Thank you for registering on the Exereto platform! To activate your account and access order management, please verify your email address.',
+    'verify_body' => 'Thank you for joining Exereto! Please verify your email address.',
+    'verified' => 'Your email address has been verified.',
     'verify_button' => 'Verify Email',
     'verify_footer' => 'If you did not create an account on our website, you can safely ignore this email.',
 

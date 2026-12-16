@@ -6,7 +6,6 @@ use App\Services\AccountService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
@@ -36,16 +35,15 @@ class ProfileController extends Controller
         return redirect()->back()->with('success', __('Профиль успешно обновлён.'));
     }
 
-    public function updatePassword(Request $request): RedirectResponse
+    public function updatePassword(Request $request, AccountService $accounts): RedirectResponse
     {
         $validated = $request->validate([
             'current_password' => ['required', 'current_password'],
             'new_password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
-        $user = $request->user();
-        $user->password = Hash::make($validated['new_password']);
-        $user->save();
+        $accounts->changePassword($request->user(), $validated['new_password']);
+        $request->session()->regenerate(true);
 
         return redirect()->back()->with('success', __('Пароль успешно обновлён.'));
     }

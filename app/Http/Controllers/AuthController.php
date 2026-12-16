@@ -65,7 +65,7 @@ class AuthController extends Controller
         }
 
         return back()->withErrors([
-            'email' => 'Неверный email или пароль.',
+            'email' => __('auth.failed'),
         ])->onlyInput('email');
     }
 

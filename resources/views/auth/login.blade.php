@@ -6,8 +6,15 @@
                 <p class="app-text-sub">{{ __('Сохраняйте избранное на всех устройствах и следите за снижением цен') }}</p>
             </div>
 
+            @if (session('status'))
+                <p role="status" class="text-sm text-emerald-700">{{ session('status') }}</p>
+            @endif
+
             <form action="{{ route('login') }}" method="POST" class="space-y-4">
                 @csrf
+                @error('email')
+                    <p role="alert" class="text-sm text-red-700">{{ $message }}</p>
+                @enderror
 
                 <div>
                     <label for="email" class="block app-text-sub font-semibold mb-1.5">{{ __('Email адрес') }}</label>
