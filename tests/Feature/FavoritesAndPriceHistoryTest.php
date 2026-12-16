@@ -4,10 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\FeedProduct;
 use App\Models\User;
+use App\Models\UserAlertPreference;
 use App\Models\UserFavorite;
+use App\Services\FavoriteService;
+use App\Services\PriceDropAlertService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class FavoritesAndPriceHistoryTest extends TestCase
@@ -91,6 +95,72 @@ class FavoritesAndPriceHistoryTest extends TestCase
             ->assertJsonPath('items.0.size_pricing.44.discount_percent', 20)
             ->assertJsonPath('items.0.size_pricing.44.offers_count', 1)
             ->assertJsonPath('items.0.price_dropped', true);
+    }
+
+    public function test_missing_size_keeps_selection_without_showing_another_sizes_discount(): void
+    {
+        $product = $this->seedMultiStoreProduct();
+        $items = [['k' => $product->priceKey(), 'sz' => '44', 'p' => 80]];
+        $product->update(['sizes' => ['42']]);
+        $other = FeedProduct::where('feed', 'epapoutsia')->firstOrFail();
+        $other->update(['in_stock' => false]);
+
+        $this->postJson(route('api.favorites.resolve'), compact('items'))->assertOk()
+            ->assertJsonPath('items.0.selected_size', '44')
+            ->assertJsonPath('items.0.in_stock', false)
+            ->assertJsonPath('items.0.current_price_eur', null)
+            ->assertJsonPath('items.0.price_dropped', false);
+
+        $product->update(['sizes' => []]);
+        $other->update(['in_stock' => true, 'sizes' => ['44']]);
+        $this->postJson(route('api.favorites.resolve'), compact('items'))->assertOk()
+            ->assertJsonPath('items.0.selected_size', '44')
+            ->assertJsonPath('items.0.current_price_eur', 64);
+    }
+
+    public function test_guest_sync_ignores_client_price_for_missing_size_at_a_single_store(): void
+    {
+        $product = $this->seedMultiStoreProduct();
+        $product->update(['offer_group_key' => null, 'offers_count' => 1]);
+        $this->actingAs(User::factory()->create())->postJson(route('api.favorites.sync'), [
+            'items' => [['k' => $product->priceKey(), 'f' => $product->feed, 's' => $product->sku, 'sz' => '44', 'p' => 100]],
+            'include_items' => true,
+        ])->assertOk()
+            ->assertJsonPath('items.0.selected_size', '44')
+            ->assertJsonPath('items.0.saved_price_eur', null)
+            ->assertJsonPath('items.0.current_price_eur', null);
+        $this->assertNull(UserFavorite::firstOrFail()->saved_price);
+    }
+
+    public function test_switching_to_unavailable_size_waits_for_restock_before_tracking_drops(): void
+    {
+        Mail::fake();
+        $product = $this->seedMultiStoreProduct();
+        $user = User::factory()->create();
+        UserAlertPreference::forUser($user)->update(['email_enabled' => true]);
+        $service = app(FavoriteService::class);
+        $key = $product->priceKey();
+        $service->toggle($user->id, $key, $product->feed, $product->sku, '42', 100, 'alert');
+        $favorite = UserFavorite::firstOrFail();
+        $favorite->update(['last_notified_price' => 100, 'last_notified_at' => now()]);
+        $service->updateSize($user->id, $key, '46');
+        $this->assertNull($favorite->refresh()->saved_price);
+        $this->assertNull($favorite->last_notified_price);
+        $this->assertNull($favorite->last_notified_at);
+
+        foreach (['46', null] as $size) {
+            $service->toggle($user->id, $key, $product->feed, $product->sku, $size, 100, 'alert');
+            $this->assertNull($favorite->refresh()->saved_price);
+        }
+        $alerts = app(PriceDropAlertService::class);
+        $alerts->dispatch();
+        $this->assertNull($favorite->refresh()->saved_price);
+        $product->update(['sizes' => ['46']]);
+        $alerts->dispatch();
+        $this->assertEquals(50, $favorite->refresh()->saved_price);
+        Mail::assertNothingSent();
+        $product->update(['price' => 40]);
+        $this->assertSame(1, $alerts->dispatch()['emails_sent']);
     }
 
     public function test_sync_with_include_items_and_size_update_work_for_authenticated_user(): void

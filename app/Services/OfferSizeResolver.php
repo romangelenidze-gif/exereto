@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\SpecNormalizer;
 
 class OfferSizeResolver
 {
@@ -20,15 +21,15 @@ class OfferSizeResolver
     }
 
     /**
-     * @param array<int, mixed> $labels
+     * @param  array<int, mixed>  $labels
      * @return string[]
      */
     public static function cleanSizeLabels(array $labels): array
     {
         $out = [];
         foreach ($labels as $raw) {
-            $norm = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $raw);
-            if ($norm !== null && !self::isVolumeOrWeight($norm)) {
+            $norm = SpecNormalizer::normalizeClothingSize((string) $raw);
+            if ($norm !== null && ! self::isVolumeOrWeight($norm)) {
                 $out[$norm] = $norm;
             }
         }
@@ -37,7 +38,7 @@ class OfferSizeResolver
     }
 
     /**
-     * @param string[] $sizes
+     * @param  string[]  $sizes
      * @return string[]
      */
     public static function sortSizeLabels(array $sizes): array
@@ -63,7 +64,7 @@ class OfferSizeResolver
 
     public static function normalizeSize(mixed $raw): ?string
     {
-        if (!is_string($raw) && !is_numeric($raw)) {
+        if (! is_string($raw) && ! is_numeric($raw)) {
             return null;
         }
         $s = trim((string) $raw);
@@ -162,26 +163,14 @@ class OfferSizeResolver
 
     public function resolveBestPriceForSize(?FeedProduct $product, ?string $size): ?float
     {
-        if (!$product) {
+        if (! $product) {
             return null;
         }
 
-        if ($size !== null && !empty($product->offer_group_key)) {
-            $groupModels = FeedProduct::query()
-                ->where('offer_group_key', $product->offer_group_key)
-                ->where('is_active', true)
-                ->where('in_stock', true)
-                ->orderBy('price')
-                ->get(['id', 'feed', 'price', 'in_stock', 'sizes', 'group_sizes']);
+        if ($size !== null) {
+            $offer = $this->resolveBestInStockOffer($product->priceKey(), $product->feed, $product->sku, $size);
 
-            $sizeLower = mb_strtolower($size);
-            foreach ($groupModels as $m) {
-                foreach (self::cleanSizeLabels($m->extractInStockSizeLabels()) as $lbl) {
-                    if (mb_strtolower($lbl) === $sizeLower) {
-                        return round((float) $m->price, 2);
-                    }
-                }
-            }
+            return $offer && $offer->price > 0 ? round((float) $offer->price, 2) : null;
         }
 
         $base = (float) ($product->offer_min_price ?: $product->price);

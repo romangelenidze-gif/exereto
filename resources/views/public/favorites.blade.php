@@ -59,8 +59,13 @@
          },
 
          activeOffer(item) {
-             if (item.selected_size && item.size_pricing && item.size_pricing[item.selected_size]) {
-                 return item.size_pricing[item.selected_size];
+             if (item.selected_size) {
+                 return item.size_pricing?.[item.selected_size] || {
+                     price_eur: null,
+                     price_formatted: item.current_price_formatted,
+                     offers_count: 0,
+                     discount_percent: 0,
+                 };
              }
              return item.any_pricing || {
                  price_eur: item.current_price_eur || 0,

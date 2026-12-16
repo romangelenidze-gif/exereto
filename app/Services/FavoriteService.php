@@ -29,14 +29,14 @@ class FavoriteService
     }
 
     /**
-     * @param array<int, array<string, mixed>> $items
+     * @param  array<int, array<string, mixed>>  $items
      * @return array<int, array<string, mixed>>
      */
     public function hydrateGuestItems(array $items): array
     {
         $pseudoRows = [];
         foreach ($items as $entry) {
-            $obj = new \stdClass();
+            $obj = new \stdClass;
             $obj->price_key = trim((string) $entry['k']);
             $obj->feed = trim((string) ($entry['f'] ?? ''));
             $obj->sku = trim((string) ($entry['s'] ?? ''));
@@ -71,7 +71,7 @@ class FavoriteService
         $sku = $product ? (string) $product->sku : mb_substr(trim($rawSku), 0, 120);
 
         $bestPrice = $this->sizeResolver->resolveBestPriceForSize($product, $size);
-        if ($bestPrice === null && $fallbackPrice !== null && $fallbackPrice > 0) {
+        if ($size === null && $bestPrice === null && $fallbackPrice !== null && $fallbackPrice > 0) {
             $bestPrice = round($fallbackPrice, 2);
         }
 
@@ -82,14 +82,9 @@ class FavoriteService
 
         if ($mode === 'alert') {
             if ($existing) {
-                $existing->notify_price_drop = !$existing->notify_price_drop;
-                if ($size !== null) {
-                    $existing->selected_size = $size;
-                    if ($bestPrice !== null) {
-                        $existing->saved_price = $bestPrice;
-                    }
-                } elseif ($bestPrice !== null && $existing->saved_price === null) {
-                    $existing->saved_price = $bestPrice;
+                $existing->notify_price_drop = ! $existing->notify_price_drop;
+                if ($size !== null || $existing->selected_size === null) {
+                    $this->applySize($existing, $size, $bestPrice);
                 }
                 $existing->save();
                 $favorited = true;
@@ -147,16 +142,13 @@ class FavoriteService
             ->where('price_key', trim($priceKey))
             ->first();
 
-        if (!$fav) {
+        if (! $fav) {
             return null;
         }
 
-        $fav->selected_size = $size;
         $product = $this->sizeResolver->resolveProduct((string) $fav->price_key, (string) $fav->feed, (string) $fav->sku);
         $bestForSize = $this->sizeResolver->resolveBestPriceForSize($product, $size);
-        if ($bestForSize !== null) {
-            $fav->saved_price = $bestForSize;
-        }
+        $this->applySize($fav, $size, $bestForSize);
         $fav->save();
 
         return [
@@ -167,13 +159,13 @@ class FavoriteService
     }
 
     /**
-     * @param array<int, array<string, mixed>> $incoming
-     * @param array<string, mixed>|null $pendingAlert
+     * @param  array<int, array<string, mixed>>  $incoming
+     * @param  array<string, mixed>|null  $pendingAlert
      * @return array<string, mixed>
      */
     public function sync(int $userId, array $incoming, ?array $pendingAlert, bool $includeItems = false): array
     {
-        if (is_array($pendingAlert) && !empty($pendingAlert['k'])) {
+        if (is_array($pendingAlert) && ! empty($pendingAlert['k'])) {
             $incoming[] = [
                 'k' => (string) $pendingAlert['k'],
                 'f' => (string) ($pendingAlert['f'] ?? ''),
@@ -198,7 +190,7 @@ class FavoriteService
             $resolvedFeed = $product ? (string) $product->feed : mb_substr($feed ?: 'unknown', 0, 32);
             $resolvedSku = $product ? (string) $product->sku : mb_substr($sku ?: 'unknown', 0, 120);
             $price = $this->sizeResolver->resolveBestPriceForSize($product, $size);
-            if ($price === null && isset($entry['p']) && is_numeric($entry['p'])) {
+            if ($size === null && $price === null && isset($entry['p']) && is_numeric($entry['p'])) {
                 $price = round((float) $entry['p'], 2);
             }
 
@@ -209,15 +201,12 @@ class FavoriteService
 
             if ($existing) {
                 $dirty = false;
-                if (!empty($entry['alert']) && !$existing->notify_price_drop) {
+                if (! empty($entry['alert']) && ! $existing->notify_price_drop) {
                     $existing->notify_price_drop = true;
                     $dirty = true;
                 }
                 if ($size !== null && $existing->selected_size === null) {
-                    $existing->selected_size = $size;
-                    if ($price !== null) {
-                        $existing->saved_price = $price;
-                    }
+                    $this->applySize($existing, $size, $price);
                     $dirty = true;
                 }
                 if ($dirty) {
@@ -231,7 +220,7 @@ class FavoriteService
                     'sku' => $resolvedSku,
                     'selected_size' => $size,
                     'saved_price' => $price,
-                    'notify_price_drop' => !empty($entry['alert']),
+                    'notify_price_drop' => ! empty($entry['alert']),
                 ]);
             }
         }
@@ -273,7 +262,7 @@ class FavoriteService
     }
 
     /**
-     * @param array<int, object> $rows
+     * @param  array<int, object>  $rows
      * @return array<int, array<string, mixed>>
      */
     private function hydrateFavoriteRows(array $rows): array
@@ -324,7 +313,7 @@ class FavoriteService
                     continue;
                 }
                 $groupOffersMap[$gk][] = $m;
-                if (!isset($byGroupLeader[$gk]) || (!$m->cascade_hidden && $byGroupLeader[$gk]->cascade_hidden)) {
+                if (! isset($byGroupLeader[$gk]) || (! $m->cascade_hidden && $byGroupLeader[$gk]->cascade_hidden)) {
                     $byGroupLeader[$gk] = $m;
                 }
             }
@@ -338,7 +327,7 @@ class FavoriteService
                 ->get();
 
             foreach ($models as $m) {
-                $byFeedSku[$m->feed . '|' . $m->sku] = $m;
+                $byFeedSku[$m->feed.'|'.$m->sku] = $m;
             }
         }
 
@@ -356,7 +345,7 @@ class FavoriteService
                 $product = $byGroupLeader[$groupKeyLower] ?? null;
             }
 
-            if (!$product) {
+            if (! $product) {
                 $f = (string) ($row->feed ?? '');
                 $s = (string) ($row->sku ?? '');
                 if (($f === '' || $s === '') && str_starts_with($pk, 'p:')) {
@@ -365,24 +354,24 @@ class FavoriteService
                     $s = $parts[1] ?? '';
                 }
                 if ($f !== '' && $s !== '') {
-                    $product = $byFeedSku[$f . '|' . $s] ?? null;
-                    if ($product && !empty($product->offer_group_key)) {
+                    $product = $byFeedSku[$f.'|'.$s] ?? null;
+                    if ($product && ! empty($product->offer_group_key)) {
                         $groupKeyLower = mb_strtolower(trim((string) $product->offer_group_key));
                     }
                 }
             }
 
-            if (!$product) {
+            if (! $product) {
                 continue;
             }
 
-            $rawOffers = ($groupKeyLower !== null && !empty($groupOffersMap[$groupKeyLower]))
+            $rawOffers = ($groupKeyLower !== null && ! empty($groupOffersMap[$groupKeyLower]))
                 ? $groupOffersMap[$groupKeyLower]
                 : [$product];
 
             $uniqueByFeed = [];
             foreach ($rawOffers as $om) {
-                if (!isset($uniqueByFeed[$om->feed])) {
+                if (! isset($uniqueByFeed[$om->feed])) {
                     $uniqueByFeed[$om->feed] = $om;
                 }
             }
@@ -415,7 +404,8 @@ class FavoriteService
             $availableSizes = OfferSizeResolver::sortSizeLabels(array_values($allSizesMap));
             $sizePricing = [];
 
-            if (count($availableSizes) >= 2) {
+            $selectedSize = OfferSizeResolver::normalizeSize($row->selected_size ?? null);
+            if (count($availableSizes) >= 2 || $selectedSize !== null) {
                 foreach ($availableSizes as $sz) {
                     $szLower = mb_strtolower($sz);
                     $matching = [];
@@ -435,24 +425,14 @@ class FavoriteService
                 $availableSizes = [];
             }
 
-            $selectedSize = OfferSizeResolver::normalizeSize($row->selected_size ?? null);
-            if ($selectedSize !== null && !isset($sizePricing[$selectedSize])) {
-                $matchedKey = null;
-                foreach (array_keys($sizePricing) as $k) {
-                    if (mb_strtolower($k) === mb_strtolower($selectedSize)) {
-                        $matchedKey = $k;
-                        break;
-                    }
-                }
-                $selectedSize = $matchedKey;
+            if ($selectedSize !== null) {
+                $selectedSize = $allSizesMap[mb_strtolower($selectedSize)] ?? $selectedSize;
             }
 
-            $activePricing = ($selectedSize !== null && isset($sizePricing[$selectedSize]))
-                ? $sizePricing[$selectedSize]
-                : $anyPricing;
+            $activePricing = $selectedSize === null ? $anyPricing : ($sizePricing[$selectedSize] ?? null);
 
             $savedPrice = $row->saved_price !== null ? round((float) $row->saved_price, 2) : null;
-            $dropped = $savedPrice !== null && $activePricing['price_eur'] > 0 && ($savedPrice - $activePricing['price_eur']) >= 0.50;
+            $dropped = $savedPrice !== null && ($activePricing['price_eur'] ?? 0) > 0 && ($savedPrice - $activePricing['price_eur']) >= 0.50;
 
             $idx = count($rawCards);
             $rawCards[] = $product->toCard();
@@ -462,15 +442,15 @@ class FavoriteService
                 'feed' => (string) $product->feed,
                 'sku' => (string) $product->sku,
                 'notify_price_drop' => (bool) ($row->notify_price_drop ?? false),
-                'in_stock' => (bool) $bestOffer->in_stock,
+                'in_stock' => $activePricing !== null && $bestOffer->in_stock,
                 'selected_size' => $selectedSize,
                 'available_sizes' => $availableSizes,
                 'any_pricing' => $anyPricing,
                 'size_pricing' => $sizePricing,
-                'current_price_eur' => $activePricing['price_eur'],
-                'current_price_formatted' => $activePricing['price_formatted'],
-                'old_price_formatted' => $activePricing['old_price_formatted'],
-                'discount_percent' => $activePricing['discount_percent'],
+                'current_price_eur' => $activePricing['price_eur'] ?? null,
+                'current_price_formatted' => $activePricing['price_formatted'] ?? __('Нет в наличии'),
+                'old_price_formatted' => $activePricing['old_price_formatted'] ?? null,
+                'discount_percent' => $activePricing['discount_percent'] ?? 0,
                 'saved_price_eur' => $savedPrice,
                 'saved_price_formatted' => $savedPrice !== null ? $this->currency->format($savedPrice) : null,
                 'price_dropped' => $dropped,
@@ -489,6 +469,18 @@ class FavoriteService
         }
 
         return $out;
+    }
+
+    private function applySize(UserFavorite $favorite, ?string $size, ?float $price): void
+    {
+        if (mb_strtolower((string) $favorite->selected_size) !== mb_strtolower((string) $size)) {
+            $favorite->selected_size = $size;
+            $favorite->saved_price = $price;
+            $favorite->last_notified_price = null;
+            $favorite->last_notified_at = null;
+        } elseif ($favorite->saved_price === null) {
+            $favorite->saved_price = $price;
+        }
     }
 
     /**
