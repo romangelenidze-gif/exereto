@@ -12,6 +12,31 @@ class PriceHistorySnapshotTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_one_cent_drop_and_recovery_are_recorded_once_each(): void
+    {
+        $id = DB::table('feed_products')->insertGetId([
+            'feed' => 'notos', 'sku' => 'CENT', 'name' => 'Sample', 'price' => '10.00',
+            'currency' => 'EUR', 'deep_link' => 'https://example.test/item', 'search_text' => 'sample',
+            'is_active' => true, 'in_stock' => true, 'cascade_hidden' => false,
+        ]);
+        $service = app(PriceHistoryService::class);
+        $service->snapshot('2026-12-01');
+
+        DB::table('feed_products')->where('id', $id)->update(['price' => '9.99']);
+        $this->assertSame(1, $service->snapshot('2026-12-02')['drops']);
+        $this->assertSame(0, $service->snapshot('2026-12-02')['recorded']);
+        $this->assertDatabaseHas('feed_product_price_history', [
+            'recorded_date' => '2026-12-02', 'price' => '9.99', 'previous_price' => '10.00',
+        ]);
+
+        DB::table('feed_products')->where('id', $id)->update(['price' => '10.00']);
+        $this->assertSame(1, $service->snapshot('2026-12-03')['increases']);
+        $this->assertDatabaseHas('feed_product_price_history', [
+            'recorded_date' => '2026-12-03', 'price' => '10.00', 'previous_price' => '9.99',
+        ]);
+        $this->assertDatabaseCount('feed_product_price_history', 3);
+    }
+
     public function test_snapshots_only_price_changes_and_tracks_drops(): void
     {
         $p1 = DB::table('feed_products')->insertGetId([

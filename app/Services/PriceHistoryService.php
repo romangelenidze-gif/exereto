@@ -47,21 +47,18 @@ class PriceHistoryService
                 $lastId = (int) $row->id;
                 $scanned++;
 
-                $bestPrice = (float) ($row->offer_min_price ?: $row->price);
-                if ($bestPrice <= 0) {
+                $priceCents = self::toCents($row->offer_min_price ?: $row->price);
+                if ($priceCents <= 0) {
                     continue;
                 }
 
                 $priceKey = FeedProduct::makePriceKey($row->offer_group_key, (string) $row->feed, (string) $row->sku);
-                $roundedPrice = round($bestPrice, 2);
-
-                if (isset($chunkItems[$priceKey]) && $chunkItems[$priceKey]['price'] <= $roundedPrice) {
+                if (isset($chunkItems[$priceKey]) && $chunkItems[$priceKey]['price_cents'] <= $priceCents) {
                     continue;
                 }
 
                 $chunkItems[$priceKey] = [
-                    'price_key' => $priceKey,
-                    'price' => $roundedPrice,
+                    'price_cents' => $priceCents,
                     'min_feed' => mb_substr((string) $row->feed, 0, 32),
                     'offers_count' => max(1, (int) ($row->offers_count ?? 1)),
                 ];
@@ -72,33 +69,29 @@ class PriceHistoryService
             }
 
             $keys = array_keys($chunkItems);
-            $latestByKey = $this->fetchLatestPrices($keys);
+            $latestByKey = $this->fetchLatestPricesInCents($keys);
 
             $toUpsert = [];
             foreach ($chunkItems as $key => $item) {
-                $prev = $latestByKey[$key] ?? null;
+                $previousCents = $latestByKey[$key] ?? null;
 
-                if ($prev !== null && abs($item['price'] - $prev['price']) < 0.01) {
+                if ($item['price_cents'] === $previousCents) {
                     continue;
                 }
 
-                $previousPrice = null;
-                if ($prev === null) {
+                if ($previousCents === null) {
                     $initial++;
+                } elseif ($item['price_cents'] < $previousCents) {
+                    $drops++;
                 } else {
-                    $previousPrice = $prev['price'];
-                    if ($item['price'] < $prev['price']) {
-                        $drops++;
-                    } else {
-                        $increases++;
-                    }
+                    $increases++;
                 }
 
                 $toUpsert[] = [
                     'price_key' => $key,
                     'recorded_date' => $today,
-                    'price' => $item['price'],
-                    'previous_price' => $previousPrice,
+                    'price' => $item['price_cents'] / 100,
+                    'previous_price' => $previousCents === null ? null : $previousCents / 100,
                     'min_feed' => $item['min_feed'],
                     'offers_count' => $item['offers_count'],
                 ];
@@ -150,11 +143,16 @@ class PriceHistoryService
             ->all();
     }
 
+    private static function toCents(string|int|float $price): int
+    {
+        return (int) round((float) $price * 100);
+    }
+
     /**
-     * @param array<int, string> $keys
-     * @return array<string, array{date: string, price: float}>
+     * @param  array<int, string>  $keys
+     * @return array<string, int>
      */
-    private function fetchLatestPrices(array $keys): array
+    private function fetchLatestPricesInCents(array $keys): array
     {
         $latestDates = DB::table('feed_product_price_history')
             ->selectRaw('price_key, MAX(recorded_date) as max_date')
@@ -166,15 +164,12 @@ class PriceHistoryService
                 $join->on('latest.price_key', '=', 'h.price_key')
                     ->on('latest.max_date', '=', 'h.recorded_date');
             })
-            ->select(['h.price_key', 'h.recorded_date', 'h.price'])
+            ->select(['h.price_key', 'h.price'])
             ->get();
 
         $out = [];
         foreach ($rows as $row) {
-            $out[(string) $row->price_key] = [
-                'date' => (string) $row->recorded_date,
-                'price' => round((float) $row->price, 2),
-            ];
+            $out[(string) $row->price_key] = self::toCents($row->price);
         }
 
         return $out;
