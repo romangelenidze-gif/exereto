@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -161,6 +162,48 @@ class ProductPageTest extends TestCase
         $this->assertSame([], DB::getQueryLog());
         $this->assertSame('SECOND', $selected['colorways']->sole()->sku);
         $this->assertSame([true, false], array_column($selected['variantOptions'], 'is_active'));
+    }
+
+    public function test_modivo_models_distinguish_same_colour_bags_without_changing_tracking(): void
+    {
+        config(['home_categories.feeds' => [], 'scout.driver' => 'null']);
+        foreach (['8721107422510' => 'K60K612992', '8721107062167' => 'K60K612787'] as $id => $model) {
+            $sku = '13607-'.$id;
+            $destination = 'https://modivo.gr/p/calvin-klein-tsanta-'.strtolower($model).'-kaphe-'.$id;
+            $link = 'https://go.linkwi.se/click?ref=abc%2B1&lnkurl='.rawurlencode($destination);
+            $this->product($sku, [
+                'feed' => 'modivo', 'brand' => 'CALVIN KLEIN', 'name' => 'Bag Calvin Klein',
+                'colour' => 'Brown', 'deep_link' => $link,
+            ]);
+
+            foreach (['', '/ru', '/ka'] as $prefix) {
+                $page = $this->get($prefix.'/product/modivo/'.$sku)->assertOk()
+                    ->assertViewHas('outboundUrl', $link)
+                    ->assertSee('<h1 class="apple-pdp-title">Bag Calvin Klein '.$model.'</h1>', false);
+                $name = 'Bag Calvin Klein '.$model.' — Brown';
+                $this->assertSame($name, $page->viewData('productJsonLd')['name']);
+                $this->assertSame($name.' | Exereto', $page->viewData('metaTitle'));
+                $this->assertStringContainsString($name, $page->viewData('metaDescription'));
+            }
+        }
+
+        $this->get('/brand/calvin-klein')->assertOk()
+            ->assertSee('aria-label="Bag Calvin Klein K60K612992"', false)
+            ->assertSee('aria-label="Bag Calvin Klein K60K612787"', false);
+    }
+
+    public function test_modivo_title_stays_intact_for_unverified_or_already_present_codes(): void
+    {
+        $url = 'https://modivo.gr/p/calvin-klein-tsanta-lv04f3268g-mauro-8721187253967';
+        foreach ([
+            ['13607-8721187253967', $url, 'Bag LV04F3268G'],
+            ['13607-8721187253968', $url, 'Bag'],
+            ['13607-8721187253967', str_replace('modivo.gr', 'example.org', $url), 'Bag'],
+            ['13607-8721187253967', str_replace('lv04f3268g', 'shoulder', $url), 'Bag'],
+            ['13607-8721187253967', 'https://go.linkwi.se/click?lnkurl[]=invalid', 'Bag'],
+        ] as [$sku, $destination, $title]) {
+            $this->assertSame($title, ModivoProductTitle::withModel($title, $sku, $destination));
+        }
     }
 
     public function test_identically_named_variants_have_distinct_metadata_without_repeating_the_brand_or_capacity(): void

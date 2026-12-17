@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductBreadcrumbs;
 use App\Services\Feeds\ProductOffers;
 use App\Services\Feeds\ProductSeo;
@@ -79,6 +80,11 @@ class FeedProductController extends Controller
             fn () => $localizer->localizeProduct($product, $locale)
         );
 
+        $outboundUrl = $product->outboundUrl();
+        if ($product->feed === 'modivo') {
+            $localized['title'] = ModivoProductTitle::withModel($localized['title'], $product->sku, $outboundUrl);
+        }
+
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);
 
         [$storeOffers, $offerAllSizes, $leader] = $offers->forProduct($product);
@@ -98,7 +104,7 @@ class FeedProductController extends Controller
             'specs' => $localized['specs'],
             'categories' => $localized['categories'],
             'relatedProducts' => $relatedProducts,
-            'outboundUrl' => $product->outboundUrl(),
+            'outboundUrl' => $outboundUrl,
             'storeName' => $storeName,
             'storeOffers' => $storeOffers,
             'offerAllSizes' => $offerAllSizes,
