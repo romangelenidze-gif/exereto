@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -16,17 +15,19 @@ class SitemapTest extends TestCase
     {
         parent::setUp();
         $this->app->usePublicPath(Storage::fake('sitemap')->path(''));
-        $this->mock(FeedCategoryTiles::class)->shouldReceive('get')->andReturn(collect([['slug' => 'kids']]));
     }
 
     public function test_sitemap_covers_active_subcategories_and_only_routable_visible_stock_in_each_locale(): void
     {
         $names = ['name_ru' => 'Дети', 'name_ka' => 'ბავშვები'];
-        $root = DB::table('categories')->insertGetId(['slug' => 'kids', 'name_en' => 'Kids'] + $names);
-        DB::table('categories')->insert(['slug' => 'boots', 'name_en' => 'Boots', 'parent_id' => $root] + $names);
+        $root = DB::table('categories')->insertGetId(['slug' => 'shoes', 'name_en' => 'Shoes'] + $names);
+        $boots = DB::table('categories')->insertGetId(['slug' => 'boots', 'name_en' => 'Boots', 'parent_id' => $root] + $names);
+        $empty = DB::table('categories')->insertGetId(['slug' => 'empty', 'name_en' => 'Empty'] + $names);
         foreach (['SHOWN' => [], 'HIDDEN' => ['cascade_hidden' => true], 'GONE' => ['is_active' => false],
             'EMPTY' => ['in_stock' => false], 'BAD/URL' => [], 'SECOND' => []] as $sku => $flags) {
             DB::table('feed_products')->insert($flags + [
+                'category_id' => $sku === 'SHOWN' ? $boots : ($flags ? $empty : null),
+                'gender' => 'kids', 'discount_percent' => 10,
                 'feed' => 'demo', 'sku' => $sku, 'name' => 'Sample', 'price' => 10,
                 'deep_link' => 'https://example.org/item', 'search_text' => 'sample',
             ]);
@@ -45,8 +46,32 @@ class SitemapTest extends TestCase
         $this->assertSame($urls, array_unique($urls));
         $this->assertCount(6, array_filter($urls, fn (string $url): bool => str_contains($url, '/product/')));
         foreach (['', '/ru', '/ka'] as $prefix) {
-            foreach (['/categories', '/category/boots', '/category/kids', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
+            $this->assertNotContains(url($prefix.'/category/empty'), $urls);
+            foreach (['/categories', '/category/boots', '/category/shoes', '/category/kids', '/category/sales-offers', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
                 $this->assertContains(url($prefix.$path), $urls);
+            }
+        }
+    }
+
+    public function test_category_stock_is_independent_of_product_limit_and_refreshes_after_restock(): void
+    {
+        $id = DB::table('categories')->insertGetId([
+            'slug' => 'boots', 'name_en' => 'Boots', 'name_ru' => 'Сапоги', 'name_ka' => 'ჩექმები',
+        ]);
+        $base = ['feed' => 'demo', 'name' => 'Sample', 'price' => 10,
+            'deep_link' => 'https://example.org/item', 'search_text' => 'sample'];
+        DB::table('feed_products')->insert(['sku' => 'TOP', 'priority_score' => 100] + $base);
+        DB::table('feed_products')->insert(['sku' => 'RESTOCK', 'priority_score' => 1,
+            'category_id' => $id, 'gender' => 'kids', 'discount_percent' => 10, 'in_stock' => false] + $base);
+
+        foreach ([false, true] as $available) {
+            DB::table('feed_products')->where('sku', 'RESTOCK')->update(['in_stock' => $available]);
+            $this->artisan('sitemap:generate', ['--limit' => 1])->assertSuccessful();
+            $index = simplexml_load_file(public_path('sitemap.xml'));
+            $xml = file_get_contents(public_path(basename((string) $index->sitemap[0]->loc)));
+            $this->assertStringNotContainsString('/product/demo/RESTOCK', $xml);
+            foreach (['boots', 'kids', 'sales-offers'] as $slug) {
+                $this->assertSame($available ? 3 : 0, substr_count($xml, '/category/'.$slug.'</loc>'));
             }
         }
     }

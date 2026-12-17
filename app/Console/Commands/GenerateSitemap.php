@@ -101,14 +101,41 @@ class GenerateSitemap extends Command
         }
     }
 
+    /** @return list<string> */
+    private function categorySlugs(FeedCategoryTiles $tiles): array
+    {
+        $stock = $tiles->baseActiveQuery()->where('cascade_hidden', false)
+            ->whereColumn('feed_products.category_id', 'categories.id')->selectRaw('1');
+        $ids = Category::query()->where('is_active', true)->whereExists($stock)->pluck('id');
+        $ancestors = Category::ancestorSlugsMap(fresh: true);
+        $slugs = [];
+        foreach ($ids as $id) {
+            foreach ($ancestors[$id] ?? [] as $slug) {
+                $slugs[$slug] = true;
+            }
+        }
+
+        unset($slugs['childrens-fashion']);
+        foreach (['kids', 'sales-offers'] as $slug) {
+            $tile = $tiles->tile($slug);
+            if ($tile && $tiles->productsQuery($tile)->where('cascade_hidden', false)->exists()) {
+                $slugs[$slug] = true;
+            } else {
+                unset($slugs[$slug]);
+            }
+        }
+
+        ksort($slugs, SORT_STRING);
+
+        return array_keys($slugs);
+    }
+
     /** @return Generator<int, string> */
     private function paths(FeedCategoryTiles $tiles, int $limit): Generator
     {
         yield from ['', '/help', '/terms', '/privacy'];
-        $slugs = Category::query()->where('is_active', true)->pluck('slug')
-            ->concat($tiles->get()->pluck('slug'))->unique()->sort();
-        foreach ($slugs as $slug) {
-            if ($slug !== 'childrens-fashion' && preg_match('/^[a-z0-9-]+$/D', $slug)) {
+        foreach ($this->categorySlugs($tiles) as $slug) {
+            if (preg_match('/^[a-z0-9-]+$/D', $slug)) {
                 yield '/category/'.$slug;
             }
         }
