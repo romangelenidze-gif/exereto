@@ -377,32 +377,7 @@ class FeedProduct extends Model
 
         // Быстрый путь для веб-запросов: плоский словарь строк для одной локали в Redis (без 21k+ Eloquent-моделей)
         if ($locale !== null) {
-            $loadForLocale = static function () use ($locale): array {
-                $dict = [
-                    'title_prefix' => [],
-                    'category_segment' => [],
-                    'color' => [],
-                    'spec' => [],
-                ];
-
-                $columns = ['entity_type', 'source_hash', 'source_text', 'text_en'];
-                if ($locale === 'ru') {
-                    $columns[] = 'text_ru';
-                } elseif ($locale === 'ka') {
-                    $columns[] = 'text_ka';
-                }
-
-                $rows = DB::table('entity_translations')
-                    ->select($columns)
-                    ->whereIn('entity_type', ['title_prefix', 'category_segment', 'color', 'spec'])
-                    ->get();
-
-                foreach ($rows as $row) {
-                    $dict[$row->entity_type][$row->source_hash] = EntityTranslation::resolveForLocale($row, $locale);
-                }
-
-                return $dict;
-            };
+            $loadForLocale = static fn (): array => self::loadTranslationDictionary($locale);
 
             $dict = app()->runningUnitTests()
                 ? $loadForLocale()
@@ -442,6 +417,35 @@ class FeedProduct extends Model
 
         if (! app()->runningUnitTests()) {
             self::$translationCache[$cacheKey] = $dict;
+        }
+
+        return $dict;
+    }
+
+    /** @return array<string, array<string, string>> */
+    public static function loadTranslationDictionary(string $locale, bool $stream = false): array
+    {
+        $dict = [
+            'title_prefix' => [],
+            'category_segment' => [],
+            'color' => [],
+            'spec' => [],
+        ];
+
+        $columns = ['entity_type', 'source_hash', 'source_text', 'text_en'];
+        if ($locale === 'ru') {
+            $columns[] = 'text_ru';
+        } elseif ($locale === 'ka') {
+            $columns[] = 'text_ka';
+        }
+
+        $query = DB::table('entity_translations')->whereIn('entity_type', array_keys($dict));
+        $rows = $stream
+            ? $query->select([...$columns, 'id'])->lazyById(2000)
+            : $query->get($columns);
+
+        foreach ($rows as $row) {
+            $dict[$row->entity_type][$row->source_hash] = EntityTranslation::resolveForLocale($row, $locale);
         }
 
         return $dict;

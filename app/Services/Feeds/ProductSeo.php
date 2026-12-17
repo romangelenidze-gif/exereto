@@ -23,7 +23,7 @@ final class ProductSeo
         ?string $colour
     ): array {
         $colour = trim((string) $colour);
-        $title = $this->productName($title, trim((string) $product->brand), $colour, trim((string) $product->variant_label));
+        $title = $this->productName($product, $title, $colour);
         $schema = [
             '@context' => 'https://schema.org',
             '@type' => 'Product',
@@ -90,8 +90,11 @@ final class ProductSeo
         ];
     }
 
-    private function productName(string $title, string $brand, string $colour, string $variant): string
+    public function productName(FeedProduct $product, string $title, ?string $colour): string
     {
+        $brand = trim((string) $product->brand);
+        $variant = trim((string) $product->variant_label);
+        $colour = trim((string) $colour);
         $title = trim($title);
         if ($brand !== '' && ! $this->containsLabel($title, $brand)) {
             $title = trim($brand.' '.$title);

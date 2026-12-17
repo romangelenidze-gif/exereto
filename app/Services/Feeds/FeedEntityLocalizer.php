@@ -607,9 +607,10 @@ class FeedEntityLocalizer
      * Локализация полного товара для детальной страницы.
      * Использует только готовый словарь и кэш БД (LLM на лету не вызывается).
      *
+     * @param  array<string, array<string, string>>|null  $dictionary
      * @return array{title: string, colour: ?string, specs: string[], categories: string[]}
      */
-    public function localizeProduct(FeedProduct $product, string $locale): array
+    public function localizeProduct(FeedProduct $product, string $locale, ?array $dictionary = null): array
     {
         $rawCategories = array_values(array_filter(array_map('trim', explode(',', (string) $product->category_path))));
         $rawSpecs = array_values(array_filter(array_map('trim', (array) ($product->specs ?? []))));
@@ -625,7 +626,7 @@ class FeedEntityLocalizer
             ];
         }
 
-        $dict = $this->buildProductDictionary($rawTitle, $rawColour, $rawSpecs, $rawCategories, $locale);
+        $dict = $this->buildProductDictionary($rawTitle, $rawColour, $rawSpecs, $rawCategories, $locale, $dictionary);
 
         $title = self::translateTextWithDictionary($rawTitle, $locale, $dict);
 
@@ -654,9 +655,10 @@ class FeedEntityLocalizer
     /**
      * @param  string[]  $rawSpecs
      * @param  string[]  $rawCategories
+     * @param  array<string, array<string, string>>|null  $dictionary
      * @return array<string, array<string, string>>
      */
-    private function buildProductDictionary(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale): array
+    private function buildProductDictionary(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale, ?array $dictionary): array
     {
         $allHashes = [];
 
@@ -688,6 +690,20 @@ class FeedEntityLocalizer
         }
 
         $uniqueHashes = array_values(array_unique($allHashes));
+
+        if ($dictionary !== null) {
+            $subset = [];
+            foreach ($dictionary as $type => $translations) {
+                $subset[$type] = [];
+                foreach ($uniqueHashes as $hash) {
+                    if (($translations[$hash] ?? '') !== '') {
+                        $subset[$type][$hash] = $translations[$hash];
+                    }
+                }
+            }
+
+            return $subset;
+        }
 
         return [
             'title_prefix' => $this->getMap('title_prefix', $uniqueHashes, $locale),
