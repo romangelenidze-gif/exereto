@@ -85,7 +85,9 @@ class CatalogListingTest extends TestCase
             ->assertSee('Страница 2 — 5 товаров')
             ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
             ->assertSee('hreflang="ka" href="'.url('/ka/category/sales-offers').'?page=2"', false);
-        foreach (['stores[]=adidas', 'tags[]=sport', 'sort=price_asc', 'sub=0', 'page=99'] as $query) {
+        $this->get($path.'?page=99')->assertNotFound();
+        $this->getJson($path.'?page=99')->assertOk()->assertJsonPath('html', '');
+        foreach (['stores[]=adidas', 'tags[]=sport', 'sort=price_asc', 'sub=0'] as $query) {
             $this->get($path.'?'.$query)->assertOk()
                 ->assertSee('name="robots" content="noindex, follow"', false)
                 ->assertDontSee('hreflang=', false);
@@ -96,6 +98,21 @@ class CatalogListingTest extends TestCase
             ->assertSee('"url":"'.url('/ka/category/kids').'"', false)
             ->assertSee('rel="canonical" href="'.url('/ka/category/kids').'"', false)
             ->assertSee('hreflang="ru" href="'.url('/ru/category/kids').'"', false);
+    }
+
+    public function test_category_next_links_use_clean_localized_paths_and_keep_active_filters(): void
+    {
+        foreach (range(1, 5) as $id) {
+            $this->product('KIDS-'.$id, 20, ['gender' => 'kids']);
+        }
+        foreach (['', '/ru', '/ka'] as $prefix) {
+            $path = $prefix.'/category/childrens-fashion';
+            $next = url($prefix.'/category/kids');
+            $this->get($path.'?utm_source=demo')->assertOk()
+                ->assertSee('href="'.$next.'?page=2"', false);
+            $this->get($path.'?sort=price_asc')->assertOk()
+                ->assertSee('href="'.$next.'?sort=price_asc&amp;page=2"', false);
+        }
     }
 
     public function test_category_and_catalog_share_filters_but_keep_prices_in_the_selected_currency(): void

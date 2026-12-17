@@ -9,6 +9,7 @@ use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
@@ -37,12 +38,13 @@ class FeedCategoryController extends Controller
             return $page->json();
         }
 
+        abort_if($params->page > $page->pagination['last_page'] && $page->products === [], 404);
+
         $filters = $params->filters;
-        $categoryUrl = route('feed-category.show', ['slug' => $tile['slug']]);
         $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;
-        $indexable = ! $params->hasConstraints() && $filters['sort'] === 'relevance'
-            && $params->page <= $page->pagination['last_page'];
-        $canonical = route('feed-category.show', ['slug' => $canonicalSlug]);
+        $categoryUrl = route('feed-category.show', ['slug' => $canonicalSlug]);
+        $indexable = ! $params->hasConstraints() && $filters['sort'] === 'relevance';
+        $canonical = $categoryUrl;
         if ($indexable && $params->page > 1) {
             $canonical .= '?page='.$params->page;
         }
@@ -63,6 +65,10 @@ class FeedCategoryController extends Controller
         return view('public.catalog', [
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
+            'nextPageUrl' => $categoryUrl.'?'.Arr::query([
+                ...Arr::only($request->query(), array_keys($filters)),
+                'page' => $params->page + 1,
+            ]),
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'categorySlug' => (string) $tile['slug'],
             'activeCategoryAlert' => $activeCategoryAlert,

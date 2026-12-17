@@ -572,8 +572,8 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
                     <!-- Кнопка «Показать ещё» (реальная ссылка ?page=N для Googlebot + AJAX для пользователей) -->
                     @if($pagination['current_page'] < $pagination['last_page'])
                         <div x-ref="loadMoreTrigger" x-show="currentPage < lastPage" class="flex flex-col items-center justify-center pt-6 space-y-2">
-                            <a href="{{ request()->fullUrlWithQuery(['page' => $pagination['current_page'] + 1]) }}"
-                               :href="(() => { const p = new URLSearchParams(window.location.search); p.set('page', String(currentPage + 1)); return `${window.location.pathname}?${p.toString()}`; })()"
+                            <a href="{{ $nextPageUrl ?? request()->fullUrlWithQuery(['page' => $pagination['current_page'] + 1]) }}"
+                               :href="(() => { const url = new URL($el.href); url.searchParams.set('page', String(currentPage + 1)); return url.href; })()"
                                @click.prevent="loadMore(false)"
                                :class="{ 'opacity-70 pointer-events-none': loadingMore }"
                                rel="next"
