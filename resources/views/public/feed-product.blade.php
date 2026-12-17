@@ -12,7 +12,7 @@
     :description="$metaDescription"
     :canonical="$canonicalUrl"
     ogType="product"
-    :ogImage="$product->image_url"
+    :ogImage="$gallerySources[0] ?? null"
     :jsonLd="$productJsonLd ?? null"
 >
 
@@ -46,25 +46,13 @@
 
         <!-- Галерея в стиле Skroutz: до 5 миниатюр слева (+N на 5-й), нативный PhotoSwipe на весь экран -->
         @php
-            $images = is_array($product->image_urls)
-                ? $product->image_urls
-                : (is_string($product->image_urls) ? (json_decode($product->image_urls, true) ?: []) : []);
-
-            $images = array_values(array_filter(array_unique($images)));
-
-            if (empty($images) && $product->image_url) {
-                $images = [$product->image_url];
-            }
-
-            $totalImages = count($images);
+            $totalImages = count($gallerySources);
             $maxVisibleThumbs = 5;
             $hasOverflow = $totalImages > $maxVisibleThumbs;
-            $visibleThumbs = array_slice($images, 0, $maxVisibleThumbs);
+            $visibleThumbs = array_slice($gallerySources, 0, $maxVisibleThumbs);
             $overflowCount = $totalImages - ($maxVisibleThumbs - 1);
-            $images = array_values(array_map(static fn ($u) => \App\Services\ImageProxyService::url((string) $u, 'pdp'), $images));
-            if (isset($visibleThumbs) && is_array($visibleThumbs)) {
-                $visibleThumbs = array_values(array_map(static fn ($u) => \App\Services\ImageProxyService::url((string) $u, 'card'), $visibleThumbs));
-            }
+            $images = array_map(static fn (string $url): string => \App\Services\ImageProxyService::url($url, 'pdp'), $gallerySources);
+            $visibleThumbs = array_map(static fn (string $url): string => \App\Services\ImageProxyService::url($url, 'card'), $visibleThumbs);
             $galleryJson = json_encode($images, JSON_UNESCAPED_SLASHES);
         @endphp
 
@@ -123,7 +111,7 @@
                                 <button type="button"
                                         data-pswp-gallery="{{ $galleryJson }}"
                                         data-pswp-index="{{ $index }}"
-                                        data-pswp-alt="{{ $title }}"
+                                        data-pswp-alt="{{ $imageAlt }}"
                                         :class="activeIndex >= {{ $index }} ? 'border-zinc-900 shadow-sm' : 'border-black/10 hover:border-black/30'"
                                         class="relative w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-xl bg-white border overflow-hidden cursor-pointer transition-all shrink-0"
                                         aria-label="{{ __('Показать все фото') }} (+{{ $overflowCount }})">
@@ -188,13 +176,13 @@
                         <button type="button"
                                 data-pswp-gallery="{{ $galleryJson }}"
                                 :data-pswp-index="activeIndex"
-                                data-pswp-alt="{{ $title }}"
+                                data-pswp-alt="{{ $imageAlt }}"
                                 class="w-full h-full flex items-center justify-center px-8 sm:px-10 py-2 cursor-zoom-in focus:outline-none"
                                 aria-label="{{ __('Увеличить фото') }}">
                             <img data-pdp-main
                                  :src="images[activeIndex]"
                                  src="{{ $images[0] }}"
-                                 alt="{{ $title }}"
+                                 alt="{{ $imageAlt }}"
                                  fetchpriority="high"
                                  referrerpolicy="no-referrer"
                                  class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">

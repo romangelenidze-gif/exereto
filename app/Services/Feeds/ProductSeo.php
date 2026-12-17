@@ -11,7 +11,7 @@ final class ProductSeo
 
     /**
      * @param  list<array<string, mixed>>  $offers
-     * @return array{productJsonLd: array<string, mixed>, metaTitle: string, metaDescription: string}
+     * @return array{productJsonLd: array<string, mixed>, metaTitle: string, metaDescription: string, gallerySources: list<string>, imageAlt: string}
      */
     public function forProduct(
         FeedProduct $product,
@@ -59,8 +59,14 @@ final class ProductSeo
                 : $this->currency->format((float) $product->price).' ('.$storeName.'). '.__('Официальная цена магазина в Греции на Exereto.');
         }
 
-        $images = array_values(array_filter(is_array($product->image_urls) && $product->image_urls !== []
-            ? $product->image_urls : [$product->image_url]));
+        $gallery = $product->image_urls;
+        if (is_string($gallery)) {
+            $gallery = json_decode($gallery, true);
+        }
+        $images = FeedRowNormalizer::cleanImageUrls(array_filter(is_array($gallery) ? $gallery : [], 'is_string'));
+        if ($images === [] && $product->image_url) {
+            $images = FeedRowNormalizer::cleanImageUrls([$product->image_url]);
+        }
         if ($images !== []) {
             $schema['image'] = $images;
         }
@@ -75,7 +81,13 @@ final class ProductSeo
             $schema['gtin'.strlen($gtin)] = $gtin;
         }
 
-        return ['productJsonLd' => $schema, 'metaTitle' => $title.' | Exereto', 'metaDescription' => $title.' — '.$details];
+        return [
+            'productJsonLd' => $schema,
+            'metaTitle' => $title.' | Exereto',
+            'metaDescription' => $title.' — '.$details,
+            'gallerySources' => $images,
+            'imageAlt' => $title,
+        ];
     }
 
     private function productName(string $title, string $brand, string $colour, string $variant): string

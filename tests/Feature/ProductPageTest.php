@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Services\CurrencyService;
 use App\Services\Feeds\ProductVariants;
+use App\Services\ImageProxyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -41,6 +42,35 @@ class ProductPageTest extends TestCase
             'image_url' => 'https://store.example/item.jpg', 'search_text' => 'sample',
             'deep_link' => 'https://tracking.example/go?id='.$sku.'&ref=abc%2B1',
         ]);
+    }
+
+    public function test_gallery_metadata_and_main_image_use_the_same_source_across_locales(): void
+    {
+        $zoom = 'https://img.modivo.cloud/zoom(item)/dress.jpg';
+        $this->product('PHOTO', [
+            'image_urls' => [null, '', $zoom, $zoom, 'https://store.example/side.jpg'],
+            'colour' => 'Blue', 'variant_label' => '250 ml',
+        ]);
+        foreach (['', '/ru', '/ka'] as $prefix) {
+            $page = $this->get($prefix.'/product/notos/PHOTO')->assertOk();
+            $schema = $page->viewData('productJsonLd');
+            $this->assertSame([$zoom, 'https://store.example/side.jpg'], $schema['image']);
+            $this->assertStringContainsString('250 ml', $schema['name']);
+            $page->assertSee('property="og:image" content="'.$zoom.'"', false)
+                ->assertSee('src="'.e(ImageProxyService::url($zoom, 'pdp')).'"', false)
+                ->assertSee('alt="'.e($schema['name']).'"', false);
+        }
+    }
+
+    public function test_invalid_gallery_falls_back_to_primary_image_or_omits_missing_photo(): void
+    {
+        $gallery = ['image_urls' => [null, [], ' ', 'invalid']];
+        $this->product('FALLBACK', $gallery);
+        $this->product('EMPTY', $gallery + ['image_url' => null]);
+        $page = $this->get('/product/notos/FALLBACK')->assertOk();
+        $this->assertSame(['https://store.example/item.jpg'], $page->viewData('productJsonLd')['image']);
+        $page = $this->get('/product/notos/EMPTY')->assertOk()->assertDontSee('data-pdp-main');
+        $this->assertArrayNotHasKey('image', $page->viewData('productJsonLd'));
     }
 
     public function test_variant_matrix_keeps_current_sku_color_and_configuration_across_locales(): void
