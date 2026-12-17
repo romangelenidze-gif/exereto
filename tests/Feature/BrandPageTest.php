@@ -62,19 +62,24 @@ class BrandPageTest extends TestCase
         $this->getJson($path)->assertOk()->assertJsonPath('pagination.total', 1)->assertSee('ONE')->assertDontSee('OTHER');
     }
 
-    public function test_showcase_uses_distinct_product_images_and_collapses_when_filtered(): void
+    public function test_brand_overview_uses_localized_vertical_tiles_and_keeps_products_in_grid(): void
     {
         $this->product('Nike', 'ONE');
         $this->product('Nike', 'TWO');
         DB::table('feed_products')->update(['image_url' => '/images/brands/nike.webp']);
-        $this->get('/ka/brand/nike')->assertOk()
-            ->assertViewHas('brandHighlights', fn ($cards) => $cards->count() === 1)
-            ->assertSee('.brand-stage__photos img', false)
-            ->assertSee('class="brand-stage__photos"', false)
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['getForBrand'])->getMock();
+        $tiles->method('getForBrand')->willReturn(collect([[
+            'slug' => 'shoes', 'label' => 'ფეხსაცმელი', 'image' => '/images/brands/nike.webp', 'url' => '/category/shoes',
+        ]]));
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $response = $this->get('/ka/brand/nike')->assertOk()
+            ->assertSee('id="brand-showcase-slot" data-department=""', false)
+            ->assertSee('href="'.url('/ka/brand/nike').'?category=shoes"', false)
+            ->assertSee('height="114"', false)
             ->assertSee('href="'.url('/ka/brand/nike').'?discount=1"', false)
             ->assertSee('/ka/product/demo/ONE');
-        $this->get('/ka/brand/nike?max_price=40')->assertOk()
-            ->assertDontSee('class="brand-stage__photos"', false);
+        $header = explode('id="catalog-results"', explode('id="brand-showcase-slot"', $response->getContent())[1])[0];
+        $this->assertStringNotContainsString('/product/demo/', $header);
     }
 
     public function test_department_keeps_brand_locked_in_html_json_and_next_links(): void
@@ -89,6 +94,8 @@ class BrandPageTest extends TestCase
         $path = '/ru/brand/guess?category=shoes';
         $this->get($path, ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'])->assertOk()->assertViewHas('categoryRobots', 'noindex, follow')
             ->assertViewHas('categoryCanonical', url('/ru/brand/guess'))
+            ->assertSee('id="brand-showcase-slot" data-department="shoes"', false)
+            ->assertSee('href="'.url('/ru/brand/guess').'"', false)
             ->assertViewHas('nextPageUrl', url('/ru/brand/guess').'?category=shoes&page=2')
             ->assertSee('name="category" value="shoes"', false)->assertSee('Обувь')
             ->assertDontSee('/product/demo/OTHER')->assertDontSee('/product/demo/BAG');

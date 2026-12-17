@@ -46,11 +46,12 @@ class BrandController extends Controller
             'isSearchMode' => false,
             'brandSlug' => $slug,
             'brandCategory' => $tile,
-            'brandTiles' => $tiles->getForBrand($names[0], exactNames: $names),
-            'brandHighlights' => $indexable && $params->page === 1
-                ? collect($page->products)->filter(fn (array $card): bool => ! empty($card['image_url']) && ! empty($card['feed']) && ! empty($card['sku']))
-                    ->unique('image_url')->take(3)->values()
-                : collect(),
+            'brandTiles' => $tiles->getForBrand($names[0], exactNames: $names)
+                ->map(fn (array $department): array => [
+                    ...$department,
+                    'url' => url()->query($url, ['category' => $department['slug']]),
+                    'active' => $department['slug'] === $category,
+                ])->all(),
             'categoryCanonical' => $indexable && $params->page > 1 ? $url.'?page='.$params->page : $url,
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'discountToggleUrl' => url()->query($url, [...$query, 'discount' => $params->filters['discount'] ? null : 1]),

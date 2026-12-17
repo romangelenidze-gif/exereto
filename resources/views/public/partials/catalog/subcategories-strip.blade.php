@@ -90,6 +90,7 @@
                                 @endphp
                                 @if(!empty($sub['url']))
                                     <a href="{{ $sub['url'] }}"
+                                       @if(!empty($sub['active'])) aria-current="page" @endif
                                        draggable="false"
                                        style="width: 100px; flex: 0 0 100px; display: flex; flex-direction: column; align-items: center; text-align: center;"
                                        class="group focus-visible:outline-none">

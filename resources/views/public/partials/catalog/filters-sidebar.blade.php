@@ -1,5 +1,5 @@
             <!-- САЙДБАР ФИЛЬТРОВ (на десктопе — левая колонка, на мобильном — выдвижная шторка) -->
-            <div class="hidden lg:block"
+            <div class="catalog-filters hidden lg:block"
                  :class="{
                     'hidden': !mobileFiltersOpen,
                     'fixed inset-0 z-[9990] flex bg-white/60 backdrop-blur-md lg:static lg:bg-transparent lg:backdrop-blur-none': mobileFiltersOpen

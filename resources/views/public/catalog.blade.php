@@ -209,9 +209,8 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         };
 
         requestAnimationFrame(() => {
-            swapIfFound('brand-showcase-slot', null);
+            swapIfFound('brand-showcase-slot', 'data-department');
             swapIfFound('catalog-count-slot', null);
-            swapIfFound('brand-selection-slot', null);
             swapIfFound('catalog-subcategories-slot', 'data-sub-sig');
             swapIfFound('catalog-toolbar-slot', null);
             swapIfFound('catalog-sidebar-reset-slot', null);
@@ -534,38 +533,36 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
             <!-- ПРАВАЯ ЧАСТЬ: ЗАГОЛОВОК, ПОДКАТЕГОРИИ, ПАНЕЛЬ БЫСТРЫХ ФИЛЬТРОВ И СЕТКА ТОВАРОВ -->
             <div class="space-y-5 sm:space-y-6 min-w-0">
 
-                <!-- Заголовок + счётчик моделей в единой типографике -->
-                <div class="flex flex-wrap items-baseline gap-3">
-                    @isset($brandSlug)
-                        <h2 id="brand-selection-slot" class="apple-section-title">{{ $brandCategory['label'] ?? __('Все товары') }}</h2>
-                    @else
-                    <h1 class="apple-section-title">
-                        {{ $pageTitle }}
-                    </h1>
-                    @endisset
-                    <span id="catalog-count-slot" class="app-text-sub text-[#6e6e73]">
-                        @if($pagination['total'] > 0)
-                            {{ number_format($pagination['total']) }} {{ __('товаров') }}
+                @unless(isset($brandSlug))
+                    <!-- Заголовок + счётчик моделей в единой типографике -->
+                    <div class="flex flex-wrap items-baseline gap-3">
+                        <h1 class="apple-section-title">
+                            {{ $pageTitle }}
+                        </h1>
+                        <span id="catalog-count-slot" class="app-text-sub text-[#6e6e73]">
+                            @if($pagination['total'] > 0)
+                                {{ number_format($pagination['total']) }} {{ __('товаров') }}
+                            @endif
+                        </span>
+                        @if(!$isSearchMode && !empty($categorySlug))
+                            <x-public-ui.category-alert-modal
+                                :category-slug="$categorySlug"
+                                :category-title="$pageTitle"
+                                :active-alert="$activeCategoryAlert ?? null"
+                            />
                         @endif
-                    </span>
-                    @if(!$isSearchMode && !empty($categorySlug))
-                        <x-public-ui.category-alert-modal
-                            :category-slug="$categorySlug"
-                            :category-title="$pageTitle"
-                            :active-alert="$activeCategoryAlert ?? null"
-                        />
-                    @endif
-                </div>
+                    </div>
 
-                @php
-                    $subSlotSig = md5(json_encode([
-                        $activeSubIndex ?? null,
-                        array_map(static fn ($s) => ($s['url'] ?? '') . ':' . ($s['index'] ?? ''), $subcategories ?? []),
-                    ]));
-                @endphp
-                <div id="catalog-subcategories-slot" data-sub-sig="{{ $subSlotSig }}">
-                    @include('public.partials.catalog.subcategories-strip')
-                </div>
+                    @php
+                        $subSlotSig = md5(json_encode([
+                            $activeSubIndex ?? null,
+                            array_map(static fn ($s) => ($s['url'] ?? '') . ':' . ($s['index'] ?? ''), $subcategories ?? []),
+                        ]));
+                    @endphp
+                    <div id="catalog-subcategories-slot" data-sub-sig="{{ $subSlotSig }}">
+                        @include('public.partials.catalog.subcategories-strip')
+                    </div>
+                @endunless
 
                 <div id="catalog-toolbar-slot">
                     @include('public.partials.catalog.toolbar')
