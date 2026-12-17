@@ -5,7 +5,6 @@ namespace App\Console\Commands;
 use App\Models\FeedProduct;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
-use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductSeo;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -61,6 +60,9 @@ class AuditProductTitles extends Command
         if ($feed === 'modivo') {
             $columns[] = 'deep_link';
         }
+        if (in_array($feed, ['modivo', 'adidas'], true)) {
+            $columns[] = 'merchant_url';
+        }
         $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
             ->select($columns)->lazyById(1000);
         $raw = $titles = $first = $second = $models = $eans = [];
@@ -76,10 +78,7 @@ class AuditProductTitles extends Command
             $name = $this->normalize((string) $product->name);
             $raw[$name] = ($raw[$name] ?? 0) + 1;
             $localized = $localizer->localizeProduct($product, $locale, $dictionary);
-            $title = $localized['title'];
-            if ($feed === 'modivo') {
-                $title = ModivoProductTitle::withModel($title, $product->sku, (string) $product->deep_link);
-            }
+            $title = ProductSeo::displayTitle($product, $localized['title']);
             $key = $this->normalize($seo->productName($product, $title, $localized['colour']));
             $titles[$key] = ($titles[$key] ?? 0) + 1;
             if ($titles[$key] === 1) {

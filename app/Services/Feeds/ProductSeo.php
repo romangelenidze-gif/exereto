@@ -9,6 +9,32 @@ final class ProductSeo
 {
     public function __construct(private readonly CurrencyService $currency) {}
 
+    public static function displayTitle(FeedProduct $product, string $title): string
+    {
+        if ($title === '') {
+            return $title;
+        }
+        if ($product->feed === 'modivo') {
+            return ModivoProductTitle::withModel(
+                $title, (string) $product->sku, (string) ($product->merchant_url ?: $product->deep_link), (string) $product->model_code
+            );
+        }
+        if ($product->feed !== 'adidas') {
+            return $title;
+        }
+
+        $sku = (string) $product->sku;
+        $url = (string) $product->merchant_url;
+        if (preg_match('/^[A-Z]{2}\d{4}$/D', $sku)
+            && in_array(parse_url($url, PHP_URL_HOST), ['adidas.gr', 'www.adidas.gr'], true)
+            && str_ends_with((string) parse_url($url, PHP_URL_PATH), '/'.$sku.'.html')
+            && stripos($title, $sku) === false) {
+            return rtrim($title).' '.$sku;
+        }
+
+        return $title;
+    }
+
     /**
      * @param  list<array<string, mixed>>  $offers
      * @return array{productJsonLd: array<string, mixed>, metaTitle: string, metaDescription: string, gallerySources: list<string>, imageAlt: string}

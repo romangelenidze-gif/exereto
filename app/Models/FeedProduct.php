@@ -8,6 +8,7 @@ use App\Services\Feeds\ColorNormalizer;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedText;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\ProductSeo;
 use App\Services\Feeds\SpecNormalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -514,7 +515,7 @@ class FeedProduct extends Model
             'feed' => (string) ($this->feed ?? ''),
             'sku' => (string) ($this->sku ?? ''),
             'price_key' => $this->priceKey(),
-            'title' => $title,
+            'title' => ProductSeo::displayTitle($this, $title),
             'brand' => $this->brand,
             'colour' => $colour,
             'variant_label' => $this->variant_label,

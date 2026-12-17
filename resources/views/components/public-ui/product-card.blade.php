@@ -6,9 +6,6 @@
         : (array) $product;
 
     $name = $card['title'] ?? $card['name'] ?? '';
-    if (($card['feed'] ?? '') === 'modivo') {
-        $name = \App\Services\Feeds\ModivoProductTitle::withModel($name, (string) ($card['sku'] ?? ''), (string) ($card['product_url'] ?? ''));
-    }
     $imgUrl = \App\Services\ImageProxyService::url($card['image_url'] ?? $card['image'] ?? '', 'card');
     $isCachedImg = str_starts_with($imgUrl, '/img-cache/');
 

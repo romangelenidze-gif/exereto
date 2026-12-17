@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\EntityTranslation;
+use App\Models\FeedProduct;
+use App\Services\Feeds\ProductSeo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -66,6 +68,53 @@ class ProductTitleAuditTest extends TestCase
             ->expectsOutputToContain('TOTAL | products=2 skipped=0 raw_groups=1 raw_rows=2 seo_groups=0 seo_rows=0')
             ->assertSuccessful();
         $this->assertSame($before, DB::table('feed_products')->orderBy('id')->pluck('deep_link')->all());
+    }
+
+    public function test_merchant_confirmed_articles_distinguish_titles_in_audit_cards_and_product_pages(): void
+    {
+        $samples = [
+            ['modivo', '13607-0000306252653', 'W6BI27 K6048', '/p/guess-t-shirt-w6bi27-k6048-mauro-regular-fit-0000306252653'],
+            ['modivo', '13607-0000304590641', 'V4BP07 K8RT2', '/p/guess-mplouzaki-v4bp07-k8rt2-mauro-rib-fit-0000304590641'],
+            ['modivo', '13607-0000306264144', 'HWHEGL P6465', '/p/guess-tsanta-hwhegl-p6465-mauro-0000306264144'],
+            ['modivo', '13607-0190231961741', 'Victtoria HWEVG9 51428', '/p/guess-tsanta-victtoria-hwevg9-51428-mauro-0190231961741'],
+            ['adidas', 'FY9848', 'LFZ58', '/ny-90-shoes/FY9848.html'],
+            ['adidas', 'FY9846', 'LFZ57', '/ny-90-shoes/FY9846.html'],
+        ];
+        foreach ($samples as [$feed, $sku, $model, $path]) {
+            $this->product($sku, [
+                'feed' => $feed, 'model_code' => $model, 'merchant_url' => "https://www.{$feed}.gr".$path,
+            ]);
+            $product = FeedProduct::query()->where('sku', $sku)->firstOrFail();
+            $expected = 'Leather bag '.($feed === 'adidas' ? $sku : $model);
+            $this->assertSame($expected, $product->toCard()['title']);
+            $this->get("/ru/product/{$feed}/{$sku}")->assertOk()
+                ->assertViewHas('title', $expected)
+                ->assertViewHas('metaTitle', 'Example '.$expected.' | Exereto')
+                ->assertViewHas('outboundUrl', 'https://tracking.example/go?ref=secret');
+        }
+        $this->artisan('seo:audit-titles', ['--locale' => 'ru'])
+            ->expectsOutputToContain('TOTAL | products=6 skipped=0 raw_groups=2 raw_rows=6 seo_groups=0 seo_rows=0')
+            ->assertSuccessful();
+    }
+
+    public function test_unverified_or_already_present_articles_are_not_appended(): void
+    {
+        $product = new FeedProduct([
+            'feed' => 'modivo', 'sku' => '13607-0000306264144',
+            'merchant_url' => 'https://modivo.gr/p/guess-tsanta-hwhegl-p6465-mauro-0000306264144',
+        ]);
+        foreach (['P6465', '0000306264144', 'HWHEGL P646', 'HWHEGL P6466', 'vg-123456'] as $model) {
+            $product->model_code = $model;
+            $this->assertSame('Bag', ProductSeo::displayTitle($product, 'Bag'));
+        }
+        $product->model_code = 'HWHEGL P6465';
+        $this->assertSame('Bag HWHEGL-P6465', ProductSeo::displayTitle($product, 'Bag HWHEGL-P6465'));
+        $product->feed = 'adidas';
+        $product->sku = 'FY9846';
+        foreach (['https://example.org/FY9846.html', 'https://www.adidas.gr/FY9848.html'] as $url) {
+            $product->merchant_url = $url;
+            $this->assertSame('Shoes', ProductSeo::displayTitle($product, 'Shoes'));
+        }
     }
 
     public function test_invalid_options_and_unknown_feed_are_rejected(): void
