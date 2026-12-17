@@ -3,27 +3,24 @@
     $totalProductsCount = (int) ($pagination['total'] ?? 0);
     $pageSuffix = $currentPageNum > 1 ? ' — ' . __('Страница') . ' ' . $currentPageNum : '';
 
+    $listingTitle = $pageTitle . $pageSuffix;
     $catalogTitle = $isSearchMode
-        ? $pageTitle . $pageSuffix . ' | Exereto'
-        : $pageTitle . $pageSuffix . ' — ' . __('Официальные цены и скидки в интернет-магазинах Греции') . ' | Exereto';
+        ? $listingTitle . ' | Exereto'
+        : $listingTitle . ' — ' . __('Официальные цены и скидки в интернет-магазинах Греции') . ' | Exereto';
 
     $catalogDescription = $totalProductsCount > 0
         ? __(':title — :count товаров по официальным ценам и скидкам в интернет-магазинах Греции на Exereto.', [
-            'title' => $pageTitle,
+            'title' => $isSearchMode ? $pageTitle : $listingTitle,
             'count' => number_format($totalProductsCount, 0, '.', ' '),
         ])
         : __(':title — официальные цены и скидки в интернет-магазинах Греции на Exereto.', [
-            'title' => $pageTitle,
+            'title' => $isSearchMode ? $pageTitle : $listingTitle,
         ]);
 
     $catalogOgImage = !empty($products[0]['image']) ? $products[0]['image'] : null;
 
     $catalogJsonLd = null;
     if (!$isSearchMode) {
-        $appUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/');
-        $rawPath = trim(request()->path(), '/');
-        $currentUrl = $rawPath === '' ? $appUrl . '/' : $appUrl . '/' . $rawPath;
-
         $crumbList = [];
         $pos = 1;
         foreach (($breadcrumbs ?? []) as $crumb) {
@@ -34,7 +31,7 @@
                 '@type' => 'ListItem',
                 'position' => $pos++,
                 'name' => (string) $crumb['label'],
-                'item' => !empty($crumb['url']) ? (string) $crumb['url'] : $currentUrl,
+                'item' => !empty($crumb['url']) ? (string) $crumb['url'] : $categoryCanonical,
             ];
         }
 
@@ -42,9 +39,9 @@
             [
                 '@context' => 'https://schema.org',
                 '@type' => 'CollectionPage',
-                'name' => (string) $pageTitle,
+                'name' => $listingTitle,
                 'description' => $catalogDescription,
-                'url' => $currentUrl,
+                'url' => $categoryCanonical,
             ],
         ];
 

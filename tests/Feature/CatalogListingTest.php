@@ -78,7 +78,11 @@ class CatalogListingTest extends TestCase
             $this->product('SALE-'.$id, 20);
         }
         $path = '/ru/category/sales-offers';
+        $this->get($path)->assertOk()
+            ->assertSee('href="'.url($path).'?page=2"', false);
         $this->get($path.'?page=2&utm_source=test')->assertOk()
+            ->assertSee('"url":"'.url($path).'?page=2"', false)
+            ->assertSee('Страница 2 — 5 товаров')
             ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
             ->assertSee('hreflang="ka" href="'.url('/ka/category/sales-offers').'?page=2"', false);
         foreach (['stores[]=adidas', 'tags[]=sport', 'sort=price_asc', 'sub=0', 'page=99'] as $query) {
@@ -89,6 +93,7 @@ class CatalogListingTest extends TestCase
         $this->get('/ka/product-search?compare=1')->assertOk()
             ->assertSee('name="robots" content="noindex, follow"', false);
         $this->get('/ka/category/childrens-fashion')->assertOk()
+            ->assertSee('"url":"'.url('/ka/category/kids').'"', false)
             ->assertSee('rel="canonical" href="'.url('/ka/category/kids').'"', false)
             ->assertSee('hreflang="ru" href="'.url('/ru/category/kids').'"', false);
     }

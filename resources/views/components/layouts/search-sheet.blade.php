@@ -272,12 +272,12 @@
              aria-modal="true"
              :aria-hidden="(!searchOpen).toString()"
              aria-label="{{ __('Поиск') }}"
-             @click.self="closeSearch()"
+             @click="if (!$event.target.closest('form, a, button')) closeSearch()"
              :class="{ 'is-open': searchOpen }"
              class="search-sheet-backdrop fixed inset-0 z-[9995] flex flex-col bg-[#f5f5f7]/100 lg:backdrop-blur-xl"
         >
             <!-- Верхняя строка ввода -->
-            <div @click.self="closeSearch()" class="px-4 sm:px-6 pt-5 lg:pt-10 pb-3 shrink-0">
+            <div class="px-4 sm:px-6 pt-5 lg:pt-10 pb-3 shrink-0">
                 <div class="max-w-3xl mx-auto">
                     <div x-ref="formBox" class="w-full h-12 lg:h-14 will-change-transform">
                         <form @submit.prevent="submitSearch()"
@@ -313,23 +313,13 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                                 </svg>
                             </button>
-
-                            <button type="button"
-                                    @click="closeSearch()"
-                                    aria-label="{{ __('Закрыть поиск') }}"
-                                    class="p-2 rounded-full text-[#1d1d1f] hover:bg-[#f5f5f7] transition-colors shrink-0 cursor-pointer">
-                                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                            </button>
                         </form>
                     </div>
                 </div>
             </div>
 
             <!-- Контентная область -->
-            <div @click.self="closeSearch()"
-                 :class="searchOpen ? 'translate-y-0 opacity-100 delay-75' : 'translate-y-4 opacity-0 delay-0'"
+            <div :class="searchOpen ? 'translate-y-0 opacity-100 delay-75' : 'translate-y-4 opacity-0 delay-0'"
                  class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 transition-all duration-250 ease-out">
                 <div class="max-w-3xl mx-auto space-y-6">
 
