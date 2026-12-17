@@ -41,6 +41,14 @@ class CatalogListingTest extends TestCase
         ]);
     }
 
+    public function test_legacy_language_links_redirect_only_to_supported_homepages(): void
+    {
+        foreach (['en' => '/', 'ru' => '/ru', 'ka' => '/ka'] as $locale => $path) {
+            $this->get('/lang/'.$locale)->assertStatus(301)->assertRedirect($path);
+        }
+        $this->get('/lang/unknown')->assertNotFound();
+    }
+
     public function test_directory_exposes_all_active_levels_as_localized_html_links(): void
     {
         $parent = null;

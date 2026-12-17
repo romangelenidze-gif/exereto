@@ -19,6 +19,10 @@ Route::get('/en/{any?}', function (?string $any = null) {
     return redirect($target.($qs ? '?'.$qs : ''), 301);
 })->where('any', '.*')->name('redirect.en');
 
+Route::get('/lang/{locale}', function (string $locale) {
+    return redirect()->route($locale === 'en' ? 'home' : $locale.'.home', [], 301);
+})->whereIn('locale', ['en', 'ru', 'ka']);
+
 // EN — основной язык без префикса
 Route::middleware([SetLocale::class.':en', 'auth.session'])
     ->group(base_path('routes/localized.php'));

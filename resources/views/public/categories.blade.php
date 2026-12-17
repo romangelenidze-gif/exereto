@@ -10,7 +10,7 @@
     .category-directory section > ul { border-top: 1px solid #eeeef0; margin-top: .5rem; padding-top: .5rem; font-size: .9375rem; }
     .category-directory ul ul { padding-left: 1rem; border-left: 1px solid #e6e6e9; margin: .25rem 0 .75rem .25rem; color: #515154; font-size: .875rem; }
     .category-directory nav { font-size: .875rem; color: #515154; }
-    .category-directory a:is(:hover, :focus-visible) { color: #0066cc; text-decoration: underline; text-underline-offset: .2em; }
+    .category-directory a:is(:hover, :focus-visible) { color: #0066cc; }
 </style>
 @endpush
 
