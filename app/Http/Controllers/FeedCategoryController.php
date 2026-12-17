@@ -27,12 +27,18 @@ class FeedCategoryController extends Controller
         CurrencyService $currency,
         CatalogListing $listing,
     ): View|JsonResponse {
+        if (! $request->expectsJson() && $request->query->has('page')) {
+            $number = $request->query('page');
+            abort_unless(is_string($number) && ctype_digit($number) && (int) $number > 0, 404);
+        }
+
         $tile = $tiles->tile($slug);
         if ($tile === null) {
             abort(404);
         }
 
         $params = CatalogFilters::fromRequest($request, $currency, category: true);
+        abort_if($params->page > intdiv(PHP_INT_MAX - 1, $params->perPage), 404);
         $page = $listing->category($tile, $params);
         if ($request->expectsJson()) {
             return $page->json();
@@ -62,11 +68,17 @@ class FeedCategoryController extends Controller
             }
         }
 
+        $filterQuery = Arr::only($request->query(), array_keys($filters));
+
         return view('public.catalog', [
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
-            'nextPageUrl' => $categoryUrl.'?'.Arr::query([
-                ...Arr::only($request->query(), array_keys($filters)),
+            'discountToggleUrl' => url()->query($categoryUrl, [
+                ...$filterQuery,
+                'discount' => $filters['discount'] ? null : 1,
+            ]),
+            'nextPageUrl' => url()->query($categoryUrl, [
+                ...$filterQuery,
                 'page' => $params->page + 1,
             ]),
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',

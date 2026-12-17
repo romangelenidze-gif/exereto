@@ -15,7 +15,7 @@
                         </button>
 
                         <!-- Кнопка скидок -->
-                        <a href="{{ request()->fullUrlWithQuery(['discount' => empty($filters['discount']) ? 1 : null, 'page' => null]) }}"
+                        <a href="{{ $discountToggleUrl ?? request()->fullUrlWithQuery(['discount' => empty($filters['discount']) ? 1 : null, 'page' => null]) }}"
                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full app-text-xs font-medium border transition-colors shrink-0 {{ !empty($filters['discount']) ? 'bg-red-600 text-white border-red-600' : 'bg-white text-[#1d1d1f] border-black/15 hover:border-[#0066cc]' }}">
                             <span>&#9889; {{ __('Скидки') }}</span>
                         </a>

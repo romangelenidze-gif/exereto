@@ -100,6 +100,16 @@ class CatalogListingTest extends TestCase
             ->assertSee('hreflang="ru" href="'.url('/ru/category/kids').'"', false);
     }
 
+    public function test_malformed_category_pages_do_not_return_indexable_listings(): void
+    {
+        foreach (['0', '-1', 'abc', '1.5', '2abc', '', '999999999999999999999999'] as $page) {
+            $this->get('/ru/category/sales-offers?page='.$page)->assertNotFound();
+        }
+        $this->get('/ka/category/sales-offers?page[]=1')->assertNotFound();
+        $this->get('/category/sales-offers?page=1')->assertOk()
+            ->assertSee('rel="canonical" href="'.url('/category/sales-offers').'"', false);
+    }
+
     public function test_category_next_links_use_clean_localized_paths_and_keep_active_filters(): void
     {
         foreach (range(1, 5) as $id) {
@@ -109,7 +119,10 @@ class CatalogListingTest extends TestCase
             $path = $prefix.'/category/childrens-fashion';
             $next = url($prefix.'/category/kids');
             $this->get($path.'?utm_source=demo')->assertOk()
+                ->assertSee('href="'.$next.'?discount=1"', false)
                 ->assertSee('href="'.$next.'?page=2"', false);
+            $this->get($path.'?discount=1&sort=price_asc&page=2&utm_source=demo')->assertOk()
+                ->assertSee('href="'.$next.'?sort=price_asc"', false);
             $this->get($path.'?sort=price_asc')->assertOk()
                 ->assertSee('href="'.$next.'?sort=price_asc&amp;page=2"', false);
         }
