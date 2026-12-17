@@ -11,7 +11,7 @@ final class ProductSeo
 
     /**
      * @param  list<array<string, mixed>>  $offers
-     * @return array{productJsonLd: array<string, mixed>, metaDescription: string}
+     * @return array{productJsonLd: array<string, mixed>, metaTitle: string, metaDescription: string}
      */
     public function forProduct(
         FeedProduct $product,
@@ -19,8 +19,11 @@ final class ProductSeo
         string $canonicalUrl,
         string $storeName,
         array $offers,
-        bool $unavailable
+        bool $unavailable,
+        ?string $colour
     ): array {
+        $colour = trim((string) $colour);
+        $title = $this->productName($title, trim((string) $product->brand), $colour, trim((string) $product->variant_label));
         $schema = [
             '@context' => 'https://schema.org',
             '@type' => 'Product',
@@ -30,8 +33,8 @@ final class ProductSeo
         ];
 
         if (count($offers) > 1) {
-            $prices = array_column(array_filter($offers, static fn (array $offer): bool => $offer['in_stock'] && $offer['price_eur'] > 0
-            ), 'price_eur') ?: array_column($offers, 'price_eur');
+            $available = array_values(array_filter($offers, static fn (array $offer): bool => $offer['in_stock'] && $offer['price_eur'] > 0));
+            $prices = array_column($available ?: $offers, 'price_eur');
             $lowest = (float) min($prices);
             $schema['offers'] = [
                 '@type' => 'AggregateOffer',
@@ -43,16 +46,17 @@ final class ProductSeo
                     $offer['detail_url'], $offer['price_eur'], $offer['in_stock']
                 ) + ['seller' => ['@type' => 'Organization', 'name' => $offer['store_name']]], $offers),
             ];
-            $description = sprintf('%s — %s (%d). %s', $title,
-                __('от :price', ['price' => $this->currency->format($lowest)]),
-                count($offers), __('Официальная цена магазина в Греции на Exereto.'));
+            $details = match (count($available)) {
+                0 => __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.'),
+                1 => $this->currency->format($lowest).' ('.$available[0]['store_name'].').',
+                default => __('от :price', ['price' => $this->currency->format($lowest)]).' '.__('в :count магазинах', ['count' => count($available)]).'.',
+            };
         } else {
-            $schema['offers'] = $this->offer($canonicalUrl, (float) $product->price, ! $unavailable);
-            $description = sprintf('%s — %s (%s). %s', $title,
-                $this->currency->format((float) $product->price), $storeName,
-                $unavailable
-                    ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
-                    : __('Официальная цена магазина в Греции на Exereto.'));
+            $schema['offers'] = $this->offer($canonicalUrl, (float) $product->price, ! $unavailable)
+                + ['seller' => ['@type' => 'Organization', 'name' => $storeName]];
+            $details = $unavailable
+                ? __('Нет в наличии — смотрите похожие предложения в каталоге Exereto.')
+                : $this->currency->format((float) $product->price).' ('.$storeName.'). '.__('Официальная цена магазина в Греции на Exereto.');
         }
 
         $images = array_values(array_filter(is_array($product->image_urls) && $product->image_urls !== []
@@ -63,11 +67,37 @@ final class ProductSeo
         if (! empty($product->brand)) {
             $schema['brand'] = ['@type' => 'Brand', 'name' => (string) $product->brand];
         }
-        if (preg_match('/^\d{13}$/', (string) $product->ean)) {
-            $schema['gtin13'] = (string) $product->ean;
+        if ($colour !== '') {
+            $schema['color'] = $colour;
+        }
+        $gtin = FeedRowNormalizer::extractEan($product->ean);
+        if ($gtin !== null) {
+            $schema['gtin'.strlen($gtin)] = $gtin;
         }
 
-        return ['productJsonLd' => $schema, 'metaDescription' => trim($description)];
+        return ['productJsonLd' => $schema, 'metaTitle' => $title.' | Exereto', 'metaDescription' => $title.' — '.$details];
+    }
+
+    private function productName(string $title, string $brand, string $colour, string $variant): string
+    {
+        $title = trim($title);
+        if ($brand !== '' && ! $this->containsLabel($title, $brand)) {
+            $title = trim($brand.' '.$title);
+        }
+        foreach ([$colour, $variant] as $label) {
+            if ($label !== '' && ! $this->containsLabel($title, $label)) {
+                $title .= ' — '.$label;
+            }
+        }
+
+        return $title;
+    }
+
+    private function containsLabel(string $title, string $label): bool
+    {
+        $pattern = preg_replace('/(?<=\d)\s*(?=\p{L})/u', '\\s*', preg_quote($label, '~'));
+
+        return preg_match('~(?<![\p{L}\p{N}])'.$pattern.'(?![\p{L}\p{N}])~iu', $title) === 1;
     }
 
     private function offer(string $url, float $price, bool $inStock): array

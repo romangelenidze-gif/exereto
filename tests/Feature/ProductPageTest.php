@@ -91,12 +91,36 @@ class ProductPageTest extends TestCase
         $this->assertSame([true, false], array_column($selected['variantOptions'], 'is_active'));
     }
 
+    public function test_identically_named_variants_have_distinct_metadata_without_repeating_the_brand_or_capacity(): void
+    {
+        $fields = ['name' => 'Example Phone 128GB', 'model_code' => 'phones', 'variant_label' => '128 GB'];
+        $this->product('BLUE', $fields + ['colour' => 'Blue', 'ean' => '05702017424736']);
+        $this->product('RED', $fields + ['colour' => 'Red', 'ean' => '1234567890123']);
+        foreach (['Blue', 'Red'] as $colour) {
+            $sku = strtoupper($colour);
+            $page = $this->get('/product/notos/'.$sku)->assertOk();
+            $name = 'Example Phone 128GB — '.$colour;
+            $page->assertSee('<title>'.$name.' | Exereto</title>', false)
+                ->assertSee('rel="canonical" href="'.url('/product/notos/'.$sku).'"', false);
+            $this->assertStringContainsString($name, $page->viewData('metaDescription'));
+            $schema = $page->viewData('productJsonLd');
+            $this->assertSame($name, $schema['name']);
+            $this->assertSame($colour, $schema['color']);
+            $this->assertSame($page->viewData('storeName'), $schema['offers']['seller']['name']);
+            if ($sku === 'BLUE') {
+                $this->assertSame('05702017424736', $schema['gtin14']);
+            } else {
+                $this->assertArrayNotHasKey('gtin13', $schema);
+            }
+        }
+    }
+
     public function test_localized_breadcrumbs_and_schema_follow_the_category_tree(): void
     {
         $parent = Category::create(['slug' => 'page-root', 'name_en' => 'Footwear', 'name_ru' => 'Обувь', 'name_ka' => '']);
         $child = Category::create(['slug' => 'page-child', 'name_en' => 'Boots', 'name_ru' => 'Ботинки', 'name_ka' => '', 'parent_id' => $parent->id]);
         Category::flushTreeCache();
-        $this->product('BOOTS', ['category_id' => $child->id, 'ean' => '1234567890123', 'in_stock' => false]);
+        $this->product('BOOTS', ['category_id' => $child->id, 'ean' => '5702017424736', 'in_stock' => false]);
 
         foreach (['/ru' => ['Обувь', 'Ботинки'], '/ka' => ['Footwear', 'Boots']] as $prefix => $names) {
             $page = $this->get($prefix.'/product/notos/BOOTS')->assertOk();
@@ -107,7 +131,7 @@ class ProductPageTest extends TestCase
             $this->assertSame([1, 2, 3, 4], array_column($items, 'position'));
             $this->assertSame($page->viewData('canonicalUrl'), $items[3]['item']);
             $schema = $page->viewData('productJsonLd');
-            $this->assertSame('1234567890123', $schema['gtin13']);
+            $this->assertSame('5702017424736', $schema['gtin13']);
             $this->assertSame('Offer', $schema['offers']['@type']);
             $this->assertSame('https://schema.org/OutOfStock', $schema['offers']['availability']);
             $this->assertSame($prefix === '/ru' ? '80.00' : '240.00', $schema['offers']['price']);
@@ -157,6 +181,9 @@ class ProductPageTest extends TestCase
         $this->assertSame('GEL', $schema['priceCurrency']);
         $this->assertSame('180.00', $schema['lowPrice']);
         $this->assertSame('240.00', $schema['highPrice']);
+        $this->assertStringContainsString(__('Нет в наличии'), $page->viewData('metaDescription'));
+        $this->assertStringNotContainsString('180.00', $page->viewData('metaDescription'));
+        $this->assertSame(['https://schema.org/OutOfStock'], array_unique(array_column($schema['offers'], 'availability')));
         $this->assertSame([false, false], array_column($page->viewData('storeOffers'), 'is_best_price'));
     }
 

@@ -91,7 +91,7 @@ class FeedProductController extends Controller
 
         return view('public.feed-product', [
             ...$breadcrumbs->forProduct($product, $localized['title'], $canonicalUrl),
-            ...$seo->forProduct($product, $localized['title'], $canonicalUrl, $storeName, $storeOffers, $isUnavailable),
+            ...$seo->forProduct($product, $localized['title'], $canonicalUrl, $storeName, $storeOffers, $isUnavailable, $localized['colour']),
             ...$selectors,
             'product' => $product,
             'priceKey' => $priceKey,

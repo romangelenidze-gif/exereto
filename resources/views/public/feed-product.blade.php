@@ -1,10 +1,5 @@
 @php
     $currency = app(\App\Services\CurrencyService::class);
-    $pdpTitle = !empty($product->brand)
-        ? "{$title} | {$product->brand} | Exereto"
-        : "{$title} | Exereto";
-    $pdpDescription = $metaDescription
-        ?? __('Официальная цена магазина в Греции на Exereto.');
     $isUnavailable = $isUnavailable ?? (!$product->is_active || !$product->in_stock);
     $hasMultiStore = !empty($storeOffers) && count($storeOffers) > 1;
     $recentPriceEur = $hasMultiStore
@@ -13,8 +8,8 @@
 @endphp
 
 <x-layouts.public
-    :title="$pdpTitle"
-    :description="$pdpDescription"
+    :title="$metaTitle"
+    :description="$metaDescription"
     :canonical="$canonicalUrl"
     ogType="product"
     :ogImage="$product->image_url"
