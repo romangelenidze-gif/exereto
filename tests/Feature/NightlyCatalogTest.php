@@ -313,6 +313,57 @@ class NightlyCatalogTest extends TestCase
         $this->assertSame(['--no-rank' => true], $showcaseOptions);
     }
 
+    public static function recoveryCases(): array
+    {
+        return [
+            'recovered' => ['showcase:rebuild', 0, null, ['feeds:audit', 'showcase:rebuild']],
+            'yesterday' => ['showcase:rebuild', 1, null, []],
+            'earlier failure' => ['tiles:warm', 0, null, []],
+            'audit failed' => ['showcase:rebuild', 0, 'feeds:audit', ['feeds:audit']],
+            'still failing' => ['showcase:rebuild', 0, 'showcase:rebuild', ['feeds:audit', 'showcase:rebuild']],
+        ];
+    }
+
+    #[DataProvider('recoveryCases')]
+    public function test_resume_only_finishes_a_failed_showcase(string $last, int $days, ?string $failure, array $expected): void
+    {
+        config(['scout.driver' => 'meilisearch']);
+        Http::fake();
+        DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'status' => 'failed', 'started_at' => now()->subDays($days),
+            'meta' => json_encode(['stages' => [['stage' => 'feeds:audit'], ['stage' => $last]]]),
+        ]);
+        $key = 'catalog:post-import:'.now('UTC')->toDateString();
+        Cache::put($key.':prices:notify-drops', true);
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $calls = [];
+        $sync->method('call')->willReturnCallback(function (string $command, array $args) use (&$calls, $failure): int {
+            $calls[] = $command;
+            $this->assertSame([], $args);
+            if ($command === $failure) {
+                SystemMonitorService::recordCommandFailure('feeds:sync-all', 'Meilisearch task 14868: timeout');
+
+                return 1;
+            }
+
+            return 0;
+        });
+        $input = new ArrayInput(['--resume-showcase' => true]);
+        $output = new BufferedOutput;
+        event(new CommandStarting('feeds:sync-all', $input, $output));
+        $exit = $sync->run($input, $output);
+        event(new CommandFinished('feeds:sync-all', $input, $output, $exit));
+        $this->assertSame($expected, $calls);
+        $success = $expected !== [] && $failure === null;
+        $this->assertSame($success ? 0 : 1, $exit);
+        $this->assertSame($success, Cache::has($key));
+        $this->assertTrue(Cache::has($key.':prices:notify-drops'));
+        if ($failure !== null) {
+            $this->assertStringContainsString('task 14868', DB::table('system_task_runs')->latest('id')->value('error_summary'));
+        }
+    }
+
     public static function stages(): array
     {
         return [

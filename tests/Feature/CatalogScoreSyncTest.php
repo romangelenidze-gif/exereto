@@ -18,6 +18,7 @@ use Meilisearch\Contracts\DocumentsResults;
 use Meilisearch\Contracts\TasksResults;
 use Meilisearch\Endpoints\Indexes;
 use Meilisearch\Exceptions\CommunicationException;
+use Meilisearch\Exceptions\TimeOutException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -66,6 +67,19 @@ class CatalogScoreSyncTest extends TestCase
             ->expectsOutputToContain('Meilisearch: checked=1 would_update=1 read_ms=')
             ->assertSuccessful();
         $this->assertSame(100000, DB::table('feed_products')->value('catalog_score'));
+    }
+
+    public function test_slow_ranking_waits_for_the_same_task_and_reports_a_safe_timeout(): void
+    {
+        $this->product();
+        $this->mock(HomeShowcaseService::class)->shouldNotReceive('rebuild');
+        $this->index->method('getDocuments')->willReturn($this->page([['id' => 42, 'group_key' => 'demo:test']]));
+        $this->index->expects($this->once())->method('updateDocuments')->willReturn(['taskUid' => 14868]);
+        $this->client->expects($this->once())->method('waitForTask')->with(14868, 600000, 500)
+            ->willThrowException(new TimeOutException('sensitive request'));
+        $this->artisan('showcase:rebuild')->expectsOutputToContain('task 14868: timeout after 600s')
+            ->doesntExpectOutputToContain('sensitive request')->assertFailed();
+        $this->assertTrue(CatalogRankerService::rankingDue());
     }
 
     public function test_retry_repairs_failed_index_write_even_after_sql_commit(): void

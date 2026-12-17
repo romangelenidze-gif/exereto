@@ -76,7 +76,7 @@ final class CatalogScoreSync
         }
 
         foreach ($uids as $uid) {
-            $this->index->waitForSuccess($uid);
+            $this->index->waitForSuccess($uid, timeoutSeconds: 600);
         }
     }
 }

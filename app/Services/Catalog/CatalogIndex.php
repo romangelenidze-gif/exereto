@@ -8,6 +8,7 @@ use Meilisearch\Client;
 use Meilisearch\Contracts\DocumentsQuery;
 use Meilisearch\Contracts\TasksQuery;
 use Meilisearch\Endpoints\Indexes;
+use Meilisearch\Exceptions\TimeOutException;
 
 final class CatalogIndex
 {
@@ -85,9 +86,13 @@ final class CatalogIndex
         return $uid;
     }
 
-    public function waitForSuccess(int $uid): void
+    public function waitForSuccess(int $uid, int $timeoutSeconds = 180): void
     {
-        $result = $this->client->waitForTask($uid, 180000, 500);
+        try {
+            $result = $this->client->waitForTask($uid, $timeoutSeconds * 1000, 500);
+        } catch (TimeOutException) {
+            throw new CatalogIndexSyncFailed("Meilisearch task {$uid}: timeout after {$timeoutSeconds}s, status unknown.");
+        }
         if (($result['status'] ?? null) !== 'succeeded') {
             throw new CatalogIndexSyncFailed("Meilisearch task {$uid} did not succeed.");
         }

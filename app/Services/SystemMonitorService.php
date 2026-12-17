@@ -542,8 +542,28 @@ class SystemMonitorService
     public static function recordCommandFailure(string $command, string $reason): void
     {
         if (isset(self::$activeCommands[$command])) {
-            self::$activeCommands[$command]['error'] = DiagnosticPrivacy::message($reason);
+            $detail = self::$activeCommands[$command]['error'] ?? null;
+            self::$activeCommands[$command]['error'] = DiagnosticPrivacy::message($reason).($detail ? ' '.$detail : '');
         }
+    }
+
+    public static function canResumeShowcase(): bool
+    {
+        $id = self::$activeCommands['feeds:sync-all']['id'] ?? null;
+        if (! $id) {
+            return false;
+        }
+
+        $previous = DB::table('system_task_runs')->where('command', 'feeds:sync-all')
+            ->where('id', '<', $id)->latest('id')->first();
+        if (! $previous || $previous->status !== 'failed'
+            || ! str_starts_with($previous->started_at, now('UTC')->toDateString())) {
+            return false;
+        }
+
+        $stages = array_column(json_decode($previous->meta ?? '{}', true)['stages'] ?? [], 'stage');
+
+        return end($stages) === 'showcase:rebuild' && in_array('feeds:audit', $stages, true);
     }
 
     /** @param array<string, int> $timings */

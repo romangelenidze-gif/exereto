@@ -6,6 +6,7 @@ use App\Http\Controllers\HomeController;
 use App\Services\Catalog\CatalogIndexSyncFailed;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\HomeShowcaseService;
+use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -30,6 +31,7 @@ class RebuildHomeShowcaseCommand extends Command
         try {
             return $this->rebuild($showcase, $ranker);
         } catch (CatalogIndexSyncFailed $e) {
+            SystemMonitorService::recordCommandFailure('feeds:sync-all', $e->getMessage());
             $this->error($e->getMessage());
             Log::error('Catalog score sync failed', ['reason' => $e->getMessage()]);
 

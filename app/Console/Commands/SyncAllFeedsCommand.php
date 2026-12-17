@@ -15,13 +15,46 @@ use Illuminate\Support\Facades\Schema;
 
 class SyncAllFeedsCommand extends Command
 {
-    protected $signature = 'feeds:sync-all {--skip-import : Выполнить обработку и сверку индекса по текущим данным без загрузки фидов}';
+    protected $signature = 'feeds:sync-all
+        {--skip-import : Выполнить обработку и сверку индекса по текущим данным без загрузки фидов}
+        {--resume-showcase : После сегодняшнего сбоя витрины повторить аудит и сборку, разрешить плановые sitemap и уведомления}';
 
     protected $description = 'Единый ночной цикл: импорт фидов -> группировка вариантов -> каскад -> Meilisearch -> автокомплит -> прогрев кэша';
 
     public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search, FeedAuditSnapshot $audit): int
     {
-        return $audit->duringImport(fn (): int => $this->runCycle($categoryTiles, $search));
+        $result = Cache::lock('catalog:sync-all:running', 14400)->get(function () use ($audit, $categoryTiles, $search): int {
+            if ($this->option('resume-showcase')) {
+                return $this->resumeShowcase();
+            }
+
+            return $audit->duringImport(fn (): int => $this->runCycle($categoryTiles, $search));
+        });
+
+        return $result === false ? $this->reportFailure('Импорт уже выполняется.') : $result;
+    }
+
+    private function resumeShowcase(): int
+    {
+        $day = now('UTC')->startOfDay();
+        $key = 'catalog:post-import:'.$day->toDateString();
+        if ($this->option('skip-import') || config('scout.driver') !== 'meilisearch'
+            || Cache::has($key) || ! SystemMonitorService::canResumeShowcase()) {
+            return $this->reportFailure('Возобновление невозможно. Нужен сегодняшний сбой на этапе showcase:rebuild.');
+        }
+
+        $failed = [];
+        if (! $this->runStage('feeds:audit', $failed) || ! $this->finishShowcase(true, $failed)) {
+            return $this->stopCycle($failed);
+        }
+
+        $expires = $day->copy()->addDay();
+        if (now('UTC')->gte($expires) || ! Cache::put($key, true, $expires)) {
+            return $this->reportFailure('Витрина собрана, разрешение на последующие задачи не сохранено.');
+        }
+        $this->info('Витрина восстановлена. Плановые задачи разрешены.');
+
+        return self::SUCCESS;
     }
 
     private function runCycle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search): int
@@ -91,16 +124,26 @@ class SyncAllFeedsCommand extends Command
             return $this->stopCycle(['tiles:warm']);
         }
 
-        if (! $this->runStage('showcase:rebuild', $failed, $rank ? [] : ['--no-rank' => true])) {
+        if (! $this->finishShowcase($rank, $failed)) {
             return $this->stopCycle($failed);
         }
-        Cache::forget('home.brand_showcases.v1');
-        Cache::forget('home.thematic_blocks.raw.v2');
 
         $elapsed = round(microtime(true) - $started, 1);
         $this->info("Ночной цикл завершён за {$elapsed} сек. Импортировано фидов: ".count($imported).' | Ошибок: 0');
 
         return self::SUCCESS;
+    }
+
+    /** @param list<string> $failed */
+    private function finishShowcase(bool $rank, array &$failed): bool
+    {
+        if (! $this->runStage('showcase:rebuild', $failed, $rank ? [] : ['--no-rank' => true])) {
+            return false;
+        }
+        Cache::forget('home.brand_showcases.v1');
+        Cache::forget('home.thematic_blocks.raw.v2');
+
+        return true;
     }
 
     private function feedEnabled(string $feed): bool
