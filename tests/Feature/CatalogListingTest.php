@@ -41,6 +41,29 @@ class CatalogListingTest extends TestCase
         ]);
     }
 
+    public function test_directory_exposes_all_active_levels_as_localized_html_links(): void
+    {
+        $parent = null;
+        foreach (['test-clothing', 'test-dresses', 'test-evening', 'retired'] as $slug) {
+            $parent = DB::table('categories')->insertGetId([
+                'slug' => $slug, 'parent_id' => $parent, 'is_active' => $slug !== 'retired',
+                'name_en' => 'EN '.$slug, 'name_ru' => 'RU '.$slug, 'name_ka' => 'KA '.$slug,
+            ]);
+        }
+        foreach (['' => 'EN', '/ru' => 'RU', '/ka' => 'KA'] as $prefix => $label) {
+            $directory = url($prefix.'/categories');
+            $this->get($prefix.'/help')->assertOk()->assertSee('href="'.$directory.'"', false);
+            $page = $this->get($prefix.'/categories')->assertOk()
+                ->assertSee('rel="canonical" href="'.$directory.'"', false)
+                ->assertSee('hreflang="ka" href="'.url('/ka/categories').'"', false)
+                ->assertDontSee('/category/retired', false);
+            foreach (['test-clothing', 'test-dresses', 'test-evening'] as $slug) {
+                $page->assertSee('href="'.url($prefix.'/category/'.$slug).'"', false)
+                    ->assertSee($label.' '.$slug);
+            }
+        }
+    }
+
     public function test_category_alternates_keep_pagination_but_exclude_filtered_and_comparison_pages(): void
     {
         foreach (range(1, 5) as $id) {

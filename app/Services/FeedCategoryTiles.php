@@ -2,32 +2,25 @@
 
 namespace App\Services;
 
-use App\Models\FeedProduct;
-use App\Services\Feeds\FeedEntityLocalizer;
-use App\Services\Feeds\ScriptTransliterator;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
-use Meilisearch\Client;
 use App\Services\Catalog\Concerns\BuildsCatalogFacets;
 use App\Services\Catalog\Concerns\BuildsCatalogQueries;
 use App\Services\Catalog\Concerns\BuildsCategoryTree;
 use App\Services\Catalog\Concerns\PaginatesCatalog;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use WeakMap;
 
 class FeedCategoryTiles
 {
-    use BuildsCategoryTree;
-    use BuildsCatalogQueries;
     use BuildsCatalogFacets;
+    use BuildsCatalogQueries;
+    use BuildsCategoryTree;
     use PaginatesCatalog;
 
     private const CACHE_HOURS = 30;
 
     /** Картинки департаментов L1 / хабов (если лежат в public/images/categories/) */
-private const CATEGORY_IMAGES = [
+    private const CATEGORY_IMAGES = [
         'clothing' => 'womens-jackets.webp',
         'shoes' => 'womens-sneakers.webp',
         'accessories' => 'bags-backpacks.webp',
@@ -95,7 +88,7 @@ private const CATEGORY_IMAGES = [
 
     public function __construct()
     {
-        $this->meiliContexts = new WeakMap();
+        $this->meiliContexts = new WeakMap;
     }
 
     /**
@@ -104,5 +97,37 @@ private const CATEGORY_IMAGES = [
     public function catalogVersion(): int
     {
         return (int) Cache::get('catalog:version', 1);
+    }
+
+    /** @return list<array{slug: string, label: string, children: array}> */
+    public function directory(): array
+    {
+        $locale = app()->getLocale();
+        $rows = array_filter($this->loadCategoriesMap()['by_id'], static fn (array $row): bool => $row['slug'] !== 'childrens-fashion' && preg_match('/^[a-z0-9-]+$/D', $row['slug'])
+        );
+        $children = [];
+        foreach ($rows as $id => $row) {
+            $parent = isset($rows[$row['parent_id']]) ? $row['parent_id'] : 0;
+            $children[$parent][] = $id;
+        }
+
+        $branch = function (int $id) use (&$branch, $children, $rows, $locale): array {
+            return [
+                'slug' => $rows[$id]['slug'],
+                'label' => $this->pickLocalizedLabel($rows[$id], $locale),
+                'children' => array_map($branch, $children[$id] ?? []),
+            ];
+        };
+        $sections = array_map($branch, $children[0] ?? []);
+        $slugs = array_column($rows, 'slug');
+        foreach ($this->get() as $tile) {
+            $slug = $tile['slug'];
+            if ($slug !== 'childrens-fashion' && ! in_array($slug, $slugs, true) && preg_match('/^[a-z0-9-]+$/D', $slug)) {
+                $sections[] = ['slug' => $slug, 'label' => $tile['label'], 'children' => []];
+                $slugs[] = $slug;
+            }
+        }
+
+        return $sections;
     }
 }

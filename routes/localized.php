@@ -29,6 +29,8 @@ Route::get('/product/{feed}/{sku}', [FeedProductController::class, 'show'])
     ->where('sku', '[A-Za-z0-9\-_.]+')
     ->name('feed-product.show');
 
+Route::get('/categories', [FeedCategoryController::class, 'index'])->name('categories.index');
+
 Route::get('/category/{slug}', [FeedCategoryController::class, 'show'])
     ->where('slug', '[a-z0-9\-]+')
     ->name('feed-category.show');

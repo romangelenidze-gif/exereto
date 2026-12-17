@@ -14,6 +14,11 @@ use Illuminate\View\View;
 
 class FeedCategoryController extends Controller
 {
+    public function index(FeedCategoryTiles $tiles): View
+    {
+        return view('public.categories', ['sections' => $tiles->directory()]);
+    }
+
     public function show(
         Request $request,
         string $slug,

@@ -104,6 +104,8 @@ class GenerateSitemap extends Command
                 yield "/product/{$product->feed}/{$product->sku}";
             }
         }
+
+        yield '/categories';
     }
 
     private function publishPart(string $entries): string

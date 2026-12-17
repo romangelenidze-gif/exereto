@@ -1,5 +1,6 @@
 @php
     $links = [];
+    $links[] = ['route' => 'categories.index', 'label' => __('Все категории')];
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
     $links[] = ['route' => 'terms',   'label' => __('Условия обслуживания')];
     $links[] = ['route' => 'privacy', 'label' => __('Политика конфиденциальности')];

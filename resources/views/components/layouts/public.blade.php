@@ -100,6 +100,7 @@
     @stack('structured-data')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @stack('styles')
 </head>
 <body class="flex flex-col min-h-full text-[#1d1d1f] antialiased font-sans bg-[#f5f5f7]"
       x-data="{ mobileNavOpen: false, searchOpen: false, categoriesDrawerOpen: false, localeSheetOpen: false }"

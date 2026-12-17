@@ -45,7 +45,7 @@ class SitemapTest extends TestCase
         $this->assertSame($urls, array_unique($urls));
         $this->assertCount(6, array_filter($urls, fn (string $url): bool => str_contains($url, '/product/')));
         foreach (['', '/ru', '/ka'] as $prefix) {
-            foreach (['/category/boots', '/category/kids', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
+            foreach (['/categories', '/category/boots', '/category/kids', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
                 $this->assertContains(url($prefix.$path), $urls);
             }
         }

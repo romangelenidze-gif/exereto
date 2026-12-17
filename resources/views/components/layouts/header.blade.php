@@ -195,7 +195,7 @@
             </div>
 
             <!-- Единый порядок: Избранное → Помощь → Аккаунт/Войти → Валюта и Язык (без белых плашек) -->
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center gap-2.5 shrink-0">
                 <a href="{{ route('favorites.index') }}"
                    x-data
                    aria-label="{{ __('Избранное') }}"
@@ -210,7 +210,7 @@
                           class="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none"></span>
                 </a>
 
-                <nav class="flex items-center gap-0.5 shrink-0">
+                <nav class="flex items-center gap-1.5 shrink-0">
                     <a href="{{ route('help') }}" class="apple-nav-link {{ request()->routeIs(['help', '*.help']) ? 'active' : '' }}">
                         {{ __('Помощь') }}
                     </a>
@@ -254,7 +254,7 @@
                     </a>
                 @endauth
 
-                <div class="flex items-center gap-1 shrink-0 ml-1">
+                <div class="flex items-center gap-2 shrink-0 ml-1">
                     <x-currency-switcher theme="light" />
                     <x-language-switcher theme="light" />
                 </div>
