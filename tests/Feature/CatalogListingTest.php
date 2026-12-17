@@ -133,17 +133,21 @@ class CatalogListingTest extends TestCase
 
     public function test_category_alternates_keep_pagination_but_exclude_filtered_and_comparison_pages(): void
     {
-        foreach (range(1, 5) as $id) {
+        foreach (range(1, 7) as $id) {
             $this->product('SALE-'.$id, 20);
         }
         $path = '/ru/category/sales-offers';
         $this->get($path)->assertOk()
+            ->assertDontSee('rel="prev"', false)
             ->assertSee('href="'.url($path).'?page=2"', false);
         $this->get($path.'?page=2&utm_source=test')->assertOk()
+            ->assertSee('rel="prev" href="'.url($path).'"', false)
             ->assertSee('"url":"'.url($path).'?page=2"', false)
             ->assertSee('Страница 2. Сравните цены')
             ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
             ->assertSee('hreflang="ka" href="'.url('/ka/category/sales-offers').'?page=2"', false);
+        $this->get($path.'?page=3')->assertOk()
+            ->assertSee('rel="prev" href="'.url($path).'?page=2"', false);
         $this->get($path.'?page=99')->assertNotFound();
         $this->getJson($path.'?page=99')->assertOk()->assertJsonPath('html', '');
         foreach (['stores[]=adidas', 'tags[]=sport', 'sort=price_asc', 'sub=0'] as $query) {
@@ -182,6 +186,7 @@ class CatalogListingTest extends TestCase
                 ->assertSee('href="'.$next.'?discount=1"', false)
                 ->assertSee('href="'.$next.'?page=2"', false);
             $this->get($path.'?discount=1&sort=price_asc&page=2&utm_source=demo')->assertOk()
+                ->assertSee('rel="prev" href="'.$next.'?discount=1&amp;sort=price_asc"', false)
                 ->assertSee('href="'.$next.'?sort=price_asc"', false);
             $this->get($path.'?sort=price_asc')->assertOk()
                 ->assertSee('href="'.$next.'?sort=price_asc&amp;page=2"', false);

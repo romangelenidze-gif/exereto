@@ -79,10 +79,7 @@ class FeedCategoryController extends Controller
                 ...$filterQuery,
                 'discount' => $filters['discount'] ? null : 1,
             ]),
-            'nextPageUrl' => url()->query($categoryUrl, [
-                ...$filterQuery,
-                'page' => $params->page + 1,
-            ]),
+            ...$page->paginationLinks($categoryUrl, $filterQuery),
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'categorySlug' => (string) $tile['slug'],
             'activeCategoryAlert' => $activeCategoryAlert,

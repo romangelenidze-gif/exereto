@@ -576,6 +576,14 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
                      data-shown-count="{{ count($products) }}"
                      :style="filtering ? 'opacity:0.55;pointer-events:none;transition:opacity 120ms ease;' : 'opacity:1;transition:opacity 140ms ease;'">
                 @if(!empty($products))
+                    @if(!empty($previousPageUrl))
+                        <div class="flex justify-center pb-5">
+                            <a rel="prev" href="{{ $previousPageUrl }}" data-no-swap
+                               class="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-medium hover:text-[#0066cc]">
+                                <span aria-hidden="true">←</span> {{ __('Предыдущая страница') }}
+                            </a>
+                        </div>
+                    @endif
                     <div class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 sm:gap-5" id="apple-product-grid">
                         @foreach($products as $product)
                             <x-public-ui.product-card :product="$product" :is-first="$loop->index < 2" />

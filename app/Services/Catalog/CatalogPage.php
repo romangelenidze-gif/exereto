@@ -18,6 +18,22 @@ final readonly class CatalogPage
         ];
     }
 
+    /**
+     * @param  array<string, mixed>  $query
+     * @return array{previousPageUrl: ?string, nextPageUrl: string}
+     */
+    public function paginationLinks(string $url, array $query): array
+    {
+        $page = $this->pagination['current_page'];
+
+        return [
+            'previousPageUrl' => $page > 1
+                ? url()->query($url, [...$query, 'page' => $page > 2 ? $page - 1 : null])
+                : null,
+            'nextPageUrl' => url()->query($url, [...$query, 'page' => $page + 1]),
+        ];
+    }
+
     public function json(): JsonResponse
     {
         $html = '';

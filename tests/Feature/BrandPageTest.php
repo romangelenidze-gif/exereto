@@ -44,6 +44,7 @@ class BrandPageTest extends TestCase
                 ->assertSee('BreadcrumbList')
                 ->assertSee('data-total-items="3"', false);
             $this->get($path.'?page=2')->assertOk()
+                ->assertSee('rel="prev" href="'.url($path).'"', false)
                 ->assertViewHas('categoryCanonical', url($path).'?page=2')
                 ->assertSee('hreflang="ka" href="'.url('/ka/brand/ray-ban').'?page=2"', false);
         }
@@ -122,6 +123,8 @@ class BrandPageTest extends TestCase
             ->assertViewHas('nextPageUrl', url('/ru/brand/guess').'?category=shoes&page=2')
             ->assertSee('name="category" value="shoes"', false)->assertSee('Обувь')
             ->assertDontSee('/product/demo/OTHER')->assertDontSee('/product/demo/BAG');
+        $this->get($path.'&page=2')->assertOk()
+            ->assertSee('rel="prev" href="'.url($path).'"', false);
         $this->getJson($path.'&page=2')->assertOk()->assertJsonCount(2)->assertJsonPath('pagination.current_page', 2)
             ->assertDontSee('OTHER')->assertDontSee('BAG');
         $this->get('/brand/guess?category=bad')->assertNotFound();

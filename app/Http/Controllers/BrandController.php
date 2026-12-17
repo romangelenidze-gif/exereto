@@ -55,7 +55,7 @@ class BrandController extends Controller
             'categoryCanonical' => $indexable && $params->page > 1 ? $url.'?page='.$params->page : $url,
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'discountToggleUrl' => url()->query($url, [...$query, 'discount' => $params->filters['discount'] ? null : 1]),
-            'nextPageUrl' => url()->query($url, [...$query, 'page' => $params->page + 1]),
+            ...$page->paginationLinks($url, $query),
             'formAction' => $url,
             'resetUrl' => $url,
             'pageTitle' => $names[0],
