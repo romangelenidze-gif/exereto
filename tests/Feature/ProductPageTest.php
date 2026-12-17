@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Category;
 use App\Models\FeedProduct;
+use App\Models\User;
 use App\Services\CurrencyService;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
@@ -43,6 +44,22 @@ class ProductPageTest extends TestCase
             'image_url' => 'https://store.example/item.jpg', 'search_text' => 'sample',
             'deep_link' => 'https://tracking.example/go?id='.$sku.'&ref=abc%2B1',
         ]);
+    }
+
+    public function test_authenticated_product_page_cannot_fill_guest_cache_without_login_marker(): void
+    {
+        $path = $this->product('PRIVATE')->detailUrl();
+        $this->get($path)->assertOk()->assertHeaderMissing('X-Accel-Expires');
+        $this->actingAs(User::factory()->create())->get($path)
+            ->assertOk()->assertHeader('X-Accel-Expires', '0');
+    }
+
+    public function test_session_and_authorization_requests_cannot_populate_shared_product_cache(): void
+    {
+        $path = $this->product('SESSION')->detailUrl();
+        $this->get($path, ['Authorization' => 'Bearer test'])->assertOk()->assertHeader('X-Accel-Expires', '0');
+        $this->withCookie(config('session.cookie'), str_repeat('a', 40))->get($path)
+            ->assertOk()->assertHeader('X-Accel-Expires', '0');
     }
 
     public function test_gallery_metadata_and_main_image_use_the_same_source_across_locales(): void

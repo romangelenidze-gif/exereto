@@ -12,6 +12,35 @@ class ImageProxyTest extends TestCase
     /** @var array<int, string> */
     private array $proxyUrlsToClean = [];
 
+    public function test_rejects_oversized_images_before_resizing_even_when_compressed_to_a_small_file(): void
+    {
+        ob_start();
+        imagepng(imagecreatetruecolor(8193, 16));
+        $png = ob_get_clean();
+        $proxy = app(ImageProxyService::class);
+        $this->assertNull($proxy->processBinary($png, 'pdp'));
+        $this->assertNull($proxy->processBinary($png, 'card'));
+    }
+
+    public function test_warming_uses_the_original_modivo_image_when_larger_sources_are_unusable(): void
+    {
+        $proxy = app(ImageProxyService::class);
+        $url = 'https://img.modivo.cloud/productcard(test.jpg)';
+        $candidates = $proxy->candidateDownloadUrls($url);
+        $this->trackProxyUrl(ImageProxyService::url($url));
+        $path = $proxy->buildCachePath('card', $url);
+        ob_start();
+        imagepng(imagecreatetruecolor(32, 32));
+        $png = ob_get_clean();
+        Http::fake([
+            $candidates[1] => Http::response('not an image'),
+            $url => Http::response($png),
+        ]);
+        $this->assertTrue($proxy->cacheDownloadedImage('invalid', $candidates, 'card', $path));
+        $this->assertSame(IMAGETYPE_WEBP, getimagesize($path)[2]);
+        Http::assertSentCount(2);
+    }
+
     public function test_studio_fill_preserves_product_edges_and_detail_aspect_ratio(): void
     {
         $src = imagecreatetruecolor(1000, 950);

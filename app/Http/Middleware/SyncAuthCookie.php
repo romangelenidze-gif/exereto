@@ -19,7 +19,13 @@ class SyncAuthCookie
         $isAuth = Auth::check();
         $hasCookie = $request->cookies->get(self::COOKIE_NAME) === '1';
 
-        if ($isAuth && !$hasCookie) {
+        if ($isAuth || $hasCookie || $request->headers->has('Authorization')
+            || $request->cookies->has(config('session.cookie'))
+            || $request->cookies->has(Auth::guard('web')->getRecallerName())) {
+            $response->headers->set('X-Accel-Expires', '0');
+        }
+
+        if ($isAuth && ! $hasCookie) {
             $response->headers->setCookie(
                 Cookie::make(
                     self::COOKIE_NAME,
@@ -33,7 +39,7 @@ class SyncAuthCookie
                     'lax'
                 )
             );
-        } elseif (!$isAuth && $request->cookies->has(self::COOKIE_NAME)) {
+        } elseif (! $isAuth && $request->cookies->has(self::COOKIE_NAME)) {
             $response->headers->setCookie(
                 Cookie::forget(self::COOKIE_NAME, '/')
             );

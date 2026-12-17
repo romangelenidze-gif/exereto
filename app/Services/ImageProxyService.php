@@ -21,6 +21,10 @@ class ImageProxyService
 
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
+    private const MAX_SOURCE_SIDE = 8192;
+
+    private const MAX_SOURCE_PIXELS = 16777216;
+
     /** @var array<string, array{bg: ?string, dark: bool}> */
     private static array $backdropMemo = [];
 
@@ -286,7 +290,7 @@ class ImageProxyService
                 return null;
             }
 
-            $binary = $this->downloadImage($sourceUrl);
+            $binary = $this->downloadImage($this->candidateDownloadUrls($sourceUrl));
             if ($binary === null) {
                 Cache::put($failKey, 1, 1800);
 
@@ -344,10 +348,6 @@ class ImageProxyService
 
     public function cacheFromBinary(string $binary, string $preset, string $destPath): bool
     {
-        if ($binary === '' || strlen($binary) > self::MAX_DOWNLOAD_BYTES) {
-            return false;
-        }
-
         $result = $this->processBinaryWithMeta($binary, $preset);
         if ($result === null) {
             return false;
@@ -385,6 +385,10 @@ class ImageProxyService
             return null;
         }
 
+        if (! $this->canDecode($binary)) {
+            return null;
+        }
+
         $src = @imagecreatefromstring($binary);
         if ($src === false) {
             return null;
@@ -392,7 +396,7 @@ class ImageProxyService
 
         $srcW = imagesx($src);
         $srcH = imagesy($src);
-        if ($srcW < 4 || $srcH < 4) {
+        if (! $this->supportsDimensions($srcW, $srcH)) {
             imagedestroy($src);
 
             return null;
@@ -440,6 +444,24 @@ class ImageProxyService
         }
 
         return ['webp' => $webp, 'bg' => $bgHex];
+    }
+
+    private function canDecode(string $binary): bool
+    {
+        if ($binary === '' || strlen($binary) > self::MAX_DOWNLOAD_BYTES) {
+            return false;
+        }
+
+        $dimensions = @getimagesizefromstring($binary);
+
+        return $dimensions !== false && $this->supportsDimensions($dimensions[0], $dimensions[1]);
+    }
+
+    private function supportsDimensions(int $width, int $height): bool
+    {
+        return min($width, $height) >= 4
+            && max($width, $height) <= self::MAX_SOURCE_SIDE
+            && $width * $height <= self::MAX_SOURCE_PIXELS;
     }
 
     /**
@@ -1097,20 +1119,19 @@ class ImageProxyService
         return true;
     }
 
-    private function downloadImage(string $url): ?string
+    /** @param list<string> $candidates */
+    public function cacheDownloadedImage(?string $body, array $candidates, string $preset, string $destPath): bool
     {
-        $candidates = [];
-        if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
-            $candidates[] = $m[1].'BIG/'.$m[2];
-        } elseif (preg_match('#^(https?://img\.modivo\.cloud/)productcard(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1].'zoom'.$m[2];
-            $candidates[] = $m[1].'product'.$m[2];
-        }
-        $candidates[] = $url;
-        if (preg_match('#^(https?://img\.modivo\.cloud/)zoom(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1].'product'.$m[2];
+        if ($body === null || ! $this->canDecode($body)) {
+            $body = $this->downloadImage(array_slice($candidates, 1));
         }
 
+        return $body !== null && $this->cacheFromBinary($body, $preset, $destPath);
+    }
+
+    /** @param list<string> $candidates */
+    private function downloadImage(array $candidates): ?string
+    {
         foreach ($candidates as $candidateUrl) {
             try {
                 $resp = Http::timeout(4)
@@ -1126,7 +1147,7 @@ class ImageProxyService
                 }
 
                 $body = $resp->body();
-                if ($body === '' || strlen($body) > self::MAX_DOWNLOAD_BYTES) {
+                if (! $this->canDecode($body)) {
                     continue;
                 }
 
