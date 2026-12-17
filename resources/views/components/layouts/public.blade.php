@@ -61,7 +61,9 @@
 
     <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}">
     <meta name="robots" content="{{ $seoRobots }}">
-    <link rel="canonical" href="{{ $seoCanonical }}">
+    @empty($errorPage)
+        <link rel="canonical" href="{{ $seoCanonical }}">
+    @endempty
 
     @if($seoDescription)
         <meta name="description" content="{{ $seoDescription }}">
@@ -82,7 +84,9 @@
     @if($seoDescription)
         <meta property="og:description" content="{{ $seoDescription }}">
     @endif
-    <meta property="og:url" content="{{ $seoCanonical }}">
+    @empty($errorPage)
+        <meta property="og:url" content="{{ $seoCanonical }}">
+    @endempty
     @if($seoOgImage)
         <meta property="og:image" content="{{ $seoOgImage }}">
     @endif

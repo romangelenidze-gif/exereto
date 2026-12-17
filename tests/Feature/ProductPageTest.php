@@ -318,6 +318,33 @@ class ProductPageTest extends TestCase
         $this->get('/product/notos/UNKNOWN')->assertNotFound();
     }
 
+    public function test_missing_and_gone_products_show_localized_navigation_without_indexable_metadata(): void
+    {
+        $this->freezeSecond();
+        $this->product('OLD', ['is_active' => false, 'last_seen_at' => now()->subDays(60)->subSecond()]);
+        $this->product('LIMIT', ['is_active' => false, 'last_seen_at' => now()->subDays(60)]);
+
+        foreach (['en' => 'This product is no longer available', 'ru' => 'Товар больше не доступен', 'ka' => 'ეს პროდუქტი აღარ არის ხელმისაწვდომი'] as $locale => $title) {
+            $prefix = $locale === 'en' ? '' : '/'.$locale;
+            foreach (['MISSING' => 404, 'OLD' => 410] as $sku => $status) {
+                $response = $this->get($prefix.'/product/notos/'.$sku)->assertStatus($status)
+                    ->assertSee('lang="'.$locale.'"', false)
+                    ->assertSee('href="'.url($prefix.'/categories').'" class="apple-btn-primary', false)
+                    ->assertSee('name="robots" content="noindex, follow"', false)
+                    ->assertDontSee('rel="canonical"', false)
+                    ->assertDontSee('hreflang=', false)
+                    ->assertDontSee('property="og:url"', false);
+                if ($status === 410) {
+                    $response->assertSee($title);
+                }
+            }
+            $this->get($prefix.'/product/notos/LIMIT')->assertOk()
+                ->assertViewHas('isUnavailable', true)
+                ->assertSee('rel="canonical"', false)
+                ->assertSee('https://schema.org/OutOfStock', false);
+        }
+    }
+
     public function test_inactive_hidden_offer_cannot_redirect_by_barcode_alone(): void
     {
         $this->product('SMALL', [
