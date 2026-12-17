@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Services\CurrencyService;
+use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
 
 class BrandPageTest extends TestCase
@@ -58,6 +60,60 @@ class BrandPageTest extends TestCase
             ->assertSee('/product/demo/ONE')->assertDontSee('/product/demo/OTHER')->assertDontSee('/product/demo/TWO')
             ->assertDontSee('hreflang=', false);
         $this->getJson($path)->assertOk()->assertJsonPath('pagination.total', 1)->assertSee('ONE')->assertDontSee('OTHER');
+    }
+
+    public function test_showcase_uses_distinct_product_images_and_collapses_when_filtered(): void
+    {
+        $this->product('Nike', 'ONE');
+        $this->product('Nike', 'TWO');
+        DB::table('feed_products')->update(['image_url' => '/images/brands/nike.webp']);
+        $this->get('/ka/brand/nike')->assertOk()
+            ->assertViewHas('brandHighlights', fn ($cards) => $cards->count() === 1)
+            ->assertSee('.brand-stage__photos img', false)
+            ->assertSee('class="brand-stage__photos"', false)
+            ->assertSee('href="'.url('/ka/brand/nike').'?discount=1"', false)
+            ->assertSee('/ka/product/demo/ONE');
+        $this->get('/ka/brand/nike?max_price=40')->assertOk()
+            ->assertDontSee('class="brand-stage__photos"', false);
+    }
+
+    public function test_department_keeps_brand_locked_in_html_json_and_next_links(): void
+    {
+        $id = DB::table('categories')->insertGetId(['slug' => 'shoes', 'name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი']);
+        foreach (['ONE', 'TWO', 'THREE'] as $sku) {
+            $this->product('GUESS', $sku);
+        }
+        $this->product('GUESS JEANS', 'OTHER');
+        DB::table('feed_products')->update(['category_id' => $id]);
+        $this->product('GUESS', 'BAG');
+        $path = '/ru/brand/guess?category=shoes';
+        $this->get($path, ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'])->assertOk()->assertViewHas('categoryRobots', 'noindex, follow')
+            ->assertViewHas('categoryCanonical', url('/ru/brand/guess'))
+            ->assertViewHas('nextPageUrl', url('/ru/brand/guess').'?category=shoes&page=2')
+            ->assertSee('name="category" value="shoes"', false)->assertSee('Обувь')
+            ->assertDontSee('/product/demo/OTHER')->assertDontSee('/product/demo/BAG');
+        $this->getJson($path.'&page=2')->assertOk()->assertJsonCount(2)->assertJsonPath('pagination.current_page', 2)
+            ->assertDontSee('OTHER')->assertDontSee('BAG');
+        $this->get('/brand/guess?category=bad')->assertNotFound();
+    }
+
+    public function test_brand_tiles_use_exact_names_and_localize_cached_covers(): void
+    {
+        config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test']);
+        DB::table('categories')->insert(['slug' => 'shoes', 'name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი']);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('search')->with('', $this->callback(
+            static fn (array $params): bool => str_contains($params['filter'], 'brand IN ["GUESS", "Guess"]')
+        ))->willReturn(['facetDistribution' => ['category_slugs' => ['shoes' => 5]]],
+            ['hits' => [['image_url' => 'https://example.test/one.jpg', 'brand' => 'GUESS']]]);
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        foreach (['ru' => 'Обувь', 'en' => 'Shoes'] as $locale => $label) {
+            app()->setLocale($locale);
+            $tile = $tiles->getForBrand('GUESS', exactNames: ['GUESS', 'Guess'])->sole();
+            $this->assertSame($label, $tile['label']);
+            $this->assertSame('https://example.test/one.jpg', $tile['image']);
+        }
     }
 
     public function test_empty_or_sorted_brands_are_not_indexed_and_invalid_pages_are_rejected(): void

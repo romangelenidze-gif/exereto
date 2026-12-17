@@ -46,7 +46,9 @@
                             @if(!empty($compareOnly))
                                 <input type="hidden" name="compare" value="1">
                             @endif
-                            @if(!$isSearchMode)
+                            @if(!empty($brandCategory))
+                                <input type="hidden" name="category" value="{{ $brandCategory['slug'] }}">
+                            @elseif(!$isSearchMode && !isset($brandSlug))
                                 <input type="hidden" name="sub" value="{{ $activeSubIndex ?? '' }}">
                             @endif
                             <input type="hidden" name="size" value="{{ $filters['size'] ?? '' }}">

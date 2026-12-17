@@ -24,20 +24,33 @@ class BrandController extends Controller
         $input = CatalogFilters::fromRequest($request, $currency);
         abort_if($input->page > intdiv(PHP_INT_MAX - 1, $input->perPage), 404);
         $params = $input->forBrand($names);
-        $page = $listing->search('', null, false, $params);
+        $category = $request->query('category');
+        $tile = is_string($category) && $category !== '' ? $tiles->tile($category) : null;
+        abort_if($category !== null && ($tile['mode'] ?? null) !== 'category', 404);
+        $page = $tile ? $listing->category($tile, $params) : $listing->search('', null, false, $params);
         if ($request->expectsJson()) {
             return $page->json();
         }
         abort_if($params->page > 1 && $page->products === [], 404);
 
         $url = route('brand.show', ['slug' => $slug]);
-        $indexable = $page->products !== [] && ! $input->hasConstraints() && $input->filters['sort'] === 'relevance';
+        $indexable = ! $tile && $page->products !== [] && ! $input->hasConstraints() && $input->filters['sort'] === 'relevance';
         $query = Arr::only($request->query(), array_keys(Arr::except($params->display, ['brands'])));
-        $facets = $tiles->buildFacetsForSearch('', $params->filters);
+        if ($tile) {
+            $query['category'] = $category;
+        }
+        $facets = $tile ? $tiles->buildFacets($tile, $params->filters) : $tiles->buildFacetsForSearch('', $params->filters);
         unset($facets['brands']);
 
         return view('public.catalog', [
             'isSearchMode' => false,
+            'brandSlug' => $slug,
+            'brandCategory' => $tile,
+            'brandTiles' => $tiles->getForBrand($names[0], exactNames: $names),
+            'brandHighlights' => $indexable && $params->page === 1
+                ? collect($page->products)->filter(fn (array $card): bool => ! empty($card['image_url']) && ! empty($card['feed']) && ! empty($card['sku']))
+                    ->unique('image_url')->take(3)->values()
+                : collect(),
             'categoryCanonical' => $indexable && $params->page > 1 ? $url.'?page='.$params->page : $url,
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
             'discountToggleUrl' => url()->query($url, [...$query, 'discount' => $params->filters['discount'] ? null : 1]),

@@ -174,7 +174,7 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
     try {
         const resp = await fetch(targetUrl, {
             signal: ctrl.signal,
-            headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
+            headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
             credentials: 'same-origin',
         });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -209,7 +209,9 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         };
 
         requestAnimationFrame(() => {
+            swapIfFound('brand-showcase-slot', null);
             swapIfFound('catalog-count-slot', null);
+            swapIfFound('brand-selection-slot', null);
             swapIfFound('catalog-subcategories-slot', 'data-sub-sig');
             swapIfFound('catalog-toolbar-slot', null);
             swapIfFound('catalog-sidebar-reset-slot', null);
@@ -520,8 +522,12 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
             </nav>
         @endif
 
+        @isset($brandSlug)
+            @include('public.partials.catalog.brand-showcase')
+        @endisset
+
         <!-- Двухколоночная сетка на всю ширину: Слева сайдбар (десктоп), Справа подкатегории + выдача -->
-        <div class="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 xl:gap-8 items-start">
+        <div id="catalog-results" class="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 xl:gap-8 items-start">
 
             @include('public.partials.catalog.filters-sidebar')
 
@@ -530,9 +536,13 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
 
                 <!-- Заголовок + счётчик моделей в единой типографике -->
                 <div class="flex flex-wrap items-baseline gap-3">
+                    @isset($brandSlug)
+                        <h2 id="brand-selection-slot" class="apple-section-title">{{ $brandCategory['label'] ?? __('Все товары') }}</h2>
+                    @else
                     <h1 class="apple-section-title">
                         {{ $pageTitle }}
                     </h1>
+                    @endisset
                     <span id="catalog-count-slot" class="app-text-sub text-[#6e6e73]">
                         @if($pagination['total'] > 0)
                             {{ number_format($pagination['total']) }} {{ __('товаров') }}

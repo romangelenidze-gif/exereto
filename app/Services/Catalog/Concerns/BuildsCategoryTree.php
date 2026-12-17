@@ -84,9 +84,11 @@ trait BuildsCategoryTree
     }
 
     /**
-     * Категории для бренда с живыми фото товаров этого бренда и точными активными суббрендами в каждой категории.
+     * Search can include sub-brands. A brand page supplies only its registered aliases.
+     *
+     * @param  list<string>|null  $exactNames
      */
-    public function getForBrand(string $brand, array $genders = []): Collection
+    public function getForBrand(string $brand, array $genders = [], ?array $exactNames = null): Collection
     {
         $normalized = mb_strtolower(trim($brand));
         if ($normalized === '') {
@@ -96,10 +98,10 @@ trait BuildsCategoryTree
         sort($genders);
         $v = $this->catalogVersion();
         $locale = app()->getLocale();
-        $cacheKey = "brand.category_tiles.v2.{$v}.".md5($normalized.':'.implode(',', $genders));
+        $cacheKey = "brand.category_tiles.v3.{$v}.".md5(json_encode([$normalized, $genders, $exactNames]));
 
-        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($brand, $genders) {
-            $matchedBrands = $this->resolveMatchingBrands($brand);
+        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($brand, $genders, $exactNames) {
+            $matchedBrands = $exactNames ?? $this->resolveMatchingBrands($brand);
             if ($matchedBrands === [] || ! $this->isMeiliReady()) {
                 return [];
             }
