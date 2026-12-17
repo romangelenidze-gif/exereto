@@ -97,6 +97,25 @@ class ProductTitleAuditTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function test_modivo_segmented_and_named_models_require_a_matching_store_path(): void
+    {
+        foreach ([
+            ['5907964174196', 'lasocki-tsanta-ceo-lsk-m-009-08-mauro', 'CEO-LSK-M-009-08', 'Bag Lasocki', 'Bag Lasocki CEO-LSK-M-009-08'],
+            ['5907964609223', 'lasocki-tsanta-ceo-lsk-l-048-10-mauro', 'CEO-LSK-L-048-10', 'Bag Lasocki', 'Bag Lasocki CEO-LSK-L-048-10'],
+            ['5907964075806', 'mexx-tsanta-ceo-mexx-l-014-10-mauro', 'CEO-MEXX-L-014-10', 'Bag MEXX', 'Bag MEXX CEO-MEXX-L-014-10'],
+            ['5907964438885', 'mexx-tsanta-c-mexx-l-019-08-mauro', 'CEO-MEXX-L-019-08', 'Bag MEXX', 'Bag MEXX'],
+            ['0000305791511', 'only-t-shirt-kita-15291465-leuko-regular-fit', 'Kita 15291465', 'T-Shirt ONLY', 'T-Shirt ONLY Kita 15291465'],
+            ['0000305133144', 'only-t-shirt-phoebe-15351369-leuko-regular-fit', 'Phoebe 15351369', 'T-Shirt ONLY Phoebe', 'T-Shirt ONLY Phoebe 15351369'],
+        ] as [$id, $slug, $model, $title, $expected]) {
+            $product = new FeedProduct([
+                'feed' => 'modivo', 'sku' => '13607-'.$id, 'model_code' => $model,
+                'merchant_url' => "https://modivo.gr/p/{$slug}-{$id}",
+            ]);
+            $this->assertSame($expected, ProductSeo::displayTitle($product, $title));
+            $this->assertSame($expected, ProductSeo::displayTitle($product, $expected));
+        }
+    }
+
     public function test_unverified_or_already_present_articles_are_not_appended(): void
     {
         $product = new FeedProduct([
