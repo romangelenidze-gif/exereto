@@ -8,14 +8,20 @@
         ? $listingTitle . ' | Exereto'
         : $listingTitle . ' — ' . __('Официальные цены и скидки в интернет-магазинах Греции') . ' | Exereto';
 
-    $catalogDescription = $totalProductsCount > 0
-        ? __(':title — :count товаров по официальным ценам и скидкам в интернет-магазинах Греции на Exereto.', [
-            'title' => $isSearchMode ? $pageTitle : $listingTitle,
-            'count' => number_format($totalProductsCount, 0, '.', ' '),
-        ])
-        : __(':title — официальные цены и скидки в интернет-магазинах Греции на Exereto.', [
-            'title' => $isSearchMode ? $pageTitle : $listingTitle,
-        ]);
+    if (!$isSearchMode) {
+        $catalogDescription = ($categoryBrands ?? '') !== ''
+            ? __(':title. Сравните цены на товары :brands в интернет-магазинах Греции.', ['title' => $listingTitle, 'brands' => $categoryBrands])
+            : __(':title. Сравните цены и скидки в интернет-магазинах Греции и перейдите к предложению продавца.', ['title' => $listingTitle]);
+    } else {
+        $catalogDescription = $totalProductsCount > 0
+            ? __(':title — :count товаров по официальным ценам и скидкам в интернет-магазинах Греции на Exereto.', [
+                'title' => $pageTitle,
+                'count' => number_format($totalProductsCount, 0, '.', ' '),
+            ])
+            : __(':title — официальные цены и скидки в интернет-магазинах Греции на Exereto.', [
+                'title' => $pageTitle,
+            ]);
+    }
 
     $catalogOgImage = !empty($products[0]['image']) ? $products[0]['image'] : null;
 

@@ -49,7 +49,7 @@ class FeedCategoryController extends Controller
         $filters = $params->filters;
         $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;
         $categoryUrl = route('feed-category.show', ['slug' => $canonicalSlug]);
-        $indexable = ! $params->hasConstraints() && $filters['sort'] === 'relevance';
+        $indexable = $page->pagination['total'] > 0 && ! $params->hasConstraints() && $filters['sort'] === 'relevance';
         $canonical = $categoryUrl;
         if ($indexable && $params->page > 1) {
             $canonical .= '?page='.$params->page;
@@ -73,6 +73,7 @@ class FeedCategoryController extends Controller
         return view('public.catalog', [
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
+            'categoryBrands' => $this->visibleBrands($page->products),
             'discountToggleUrl' => url()->query($categoryUrl, [
                 ...$filterQuery,
                 'discount' => $filters['discount'] ? null : 1,
@@ -97,5 +98,23 @@ class FeedCategoryController extends Controller
             'pagination' => $page->pagination,
             'filters' => $params->display,
         ]);
+    }
+
+    /** @param  array<int, array<string, mixed>>  $products */
+    private function visibleBrands(array $products): string
+    {
+        $brands = [];
+        foreach ($products as $product) {
+            $brand = trim((string) ($product['brand'] ?? ''));
+            if ($brand === '' || mb_strlen($brand) > 32) {
+                continue;
+            }
+            $brands[mb_strtolower($brand)] ??= $brand;
+            if (count($brands) === 3) {
+                break;
+            }
+        }
+
+        return implode(', ', $brands);
     }
 }

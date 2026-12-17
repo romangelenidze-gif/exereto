@@ -72,6 +72,30 @@ class CatalogListingTest extends TestCase
         }
     }
 
+    public function test_empty_category_remains_accessible_without_indexing(): void
+    {
+        $this->get('/ka/category/kids')->assertOk()
+            ->assertSee('name="robots" content="noindex, follow"', false)
+            ->assertDontSee('hreflang=', false);
+    }
+
+    public function test_category_descriptions_use_visible_brands_instead_of_estimated_totals(): void
+    {
+        $this->product('HIDDEN', 20, ['brand' => 'Hidden', 'cascade_hidden' => true]);
+        $this->product('ONE', 20, ['brand' => 'A & B']);
+        $this->product('TWO', 20, ['brand' => 'a & b']);
+        $this->product('THREE', 20, ['brand' => 'Nike']);
+        foreach (['' => 'Compare prices', '/ru' => 'Сравните цены', '/ka' => 'შეადარეთ ფასები'] as $prefix => $text) {
+            $page = $this->get($prefix.'/category/sales-offers')->assertOk()
+                ->assertSee('name="robots" content="index, follow"', false);
+            $this->assertSame(1, preg_match('~<meta name="description" content="([^"]+)"~', $page->getContent(), $matches));
+            $this->assertStringContainsString($text, $matches[1]);
+            $this->assertStringContainsString('Nike', $matches[1]);
+            $this->assertSame(1, substr_count(strtolower($matches[1]), 'a &amp; b'));
+            $this->assertStringNotContainsString('Hidden', $matches[1]);
+        }
+    }
+
     public function test_category_alternates_keep_pagination_but_exclude_filtered_and_comparison_pages(): void
     {
         foreach (range(1, 5) as $id) {
@@ -82,7 +106,7 @@ class CatalogListingTest extends TestCase
             ->assertSee('href="'.url($path).'?page=2"', false);
         $this->get($path.'?page=2&utm_source=test')->assertOk()
             ->assertSee('"url":"'.url($path).'?page=2"', false)
-            ->assertSee('Страница 2 — 5 товаров')
+            ->assertSee('Страница 2. Сравните цены')
             ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
             ->assertSee('hreflang="ka" href="'.url('/ka/category/sales-offers').'?page=2"', false);
         $this->get($path.'?page=99')->assertNotFound();
@@ -94,6 +118,7 @@ class CatalogListingTest extends TestCase
         }
         $this->get('/ka/product-search?compare=1')->assertOk()
             ->assertSee('name="robots" content="noindex, follow"', false);
+        $this->product('CHILD', 20, ['gender' => 'kids']);
         $this->get('/ka/category/childrens-fashion')->assertOk()
             ->assertSee('"url":"'.url('/ka/category/kids').'"', false)
             ->assertSee('rel="canonical" href="'.url('/ka/category/kids').'"', false)
