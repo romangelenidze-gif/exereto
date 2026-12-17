@@ -47,6 +47,20 @@ class AffiliateLinksTest extends TestCase
         }
     }
 
+    public function test_warm_product_page_uses_the_updated_tracking_link(): void
+    {
+        $product = $this->importProduct('notos', self::LINKWISE);
+        $path = $product->detailUrl();
+        $this->get($path)->assertOk()->assertViewHas('outboundUrl', self::LINKWISE);
+
+        $updated = str_replace('abc%2B1', 'fresh%2B2', self::LINKWISE);
+        $product->update(['deep_link' => $updated]);
+
+        $this->get($path)->assertOk()
+            ->assertViewHas('outboundUrl', $updated)
+            ->assertSee('href="'.e($updated).'" target="_blank" rel="sponsored nofollow noopener noreferrer" class="apple-btn-primary"', false);
+    }
+
     public function test_awin_preserves_merchant_and_affiliate_ids_and_nested_destination(): void
     {
         $product = $this->importProduct('adidas', self::AWIN);

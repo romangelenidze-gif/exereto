@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FeedProduct;
+use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\ProductBreadcrumbs;
 use App\Services\Feeds\ProductOffers;
@@ -27,6 +28,7 @@ class FeedProductController extends Controller
         ProductBreadcrumbs $breadcrumbs,
         RelatedProducts $recommendations,
         PriceHistoryService $history,
+        FeedCategoryTiles $catalog,
     ): View|RedirectResponse {
         $product = FeedProduct::query()
             ->where('feed', $feed)
@@ -67,11 +69,12 @@ class FeedProductController extends Controller
         $isUnavailable = ! $product->is_active || ! $product->in_stock;
         $locale = app()->getLocale();
 
-        $selectors = $variants->forProduct($product);
-        $relatedProducts = $recommendations->forProduct($product);
+        $version = $catalog->catalogVersion();
+        $selectors = $variants->forProduct($product, $version);
+        $relatedProducts = $recommendations->forProduct($product, $version);
 
         $localized = Cache::remember(
-            "product:localized:v3:{$locale}:{$product->id}",
+            "product:localized:v4:{$version}:{$locale}:{$product->id}",
             now()->addHours(4),
             fn () => $localizer->localizeProduct($product, $locale)
         );

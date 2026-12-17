@@ -8,6 +8,7 @@ use App\Services\CurrencyService;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -94,6 +95,30 @@ class ProductPageTest extends TestCase
             $this->assertStringEndsWith($prefix.'/product/notos/SMALL', $options[0]['url']);
             $this->assertSame(__('Память и конфигурация'), $page->viewData('variantAxisLabel'));
         }
+    }
+
+    public function test_publishing_catalog_refreshes_product_text_variants_and_recommendations(): void
+    {
+        Cache::forever('catalog:version', 10);
+        $main = $this->product('MAIN', ['model_code' => 'same', 'variant_label' => 'S']);
+        $other = $this->product('OTHER', ['model_code' => 'same', 'variant_label' => 'M']);
+        $related = $this->product('RELATED', ['model_code' => 'different']);
+        $path = '/product/notos/MAIN';
+        $before = $this->get($path)->assertOk();
+        $this->assertCount(2, $before->viewData('variantOptions'));
+        $this->assertSame('RELATED', $before->viewData('relatedProducts')->sole()['sku']);
+
+        $main->update(['name' => 'New season']);
+        $other->update(['price' => 42, 'in_stock' => false]);
+        $related->update(['cascade_hidden' => true]);
+        Cache::forever('catalog:version', 11);
+
+        $after = $this->get($path)->assertOk();
+        $this->assertSame('New season', $after->viewData('title'));
+        $variant = collect($after->viewData('variantOptions'))->firstWhere('label', 'M');
+        $this->assertSame(42.0, $variant['price']);
+        $this->assertFalse($variant['in_stock']);
+        $this->assertTrue($after->viewData('relatedProducts')->isEmpty());
     }
 
     public function test_a_numeric_model_code_does_not_share_variants_with_an_unrelated_product_id(): void

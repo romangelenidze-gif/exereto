@@ -3,6 +3,7 @@
 namespace App\Services\Feeds;
 
 use App\Models\FeedProduct;
+use App\Services\FeedCategoryTiles;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -16,10 +17,11 @@ class RelatedProducts
     public function __construct(private FeedEntityLocalizer $localizer) {}
 
     /** @return Collection<int, array<string, mixed>> */
-    public function forProduct(FeedProduct $product): Collection
+    public function forProduct(FeedProduct $product, ?int $version = null): Collection
     {
+        $version ??= app(FeedCategoryTiles::class)->catalogVersion();
         $group = hash('sha256', serialize([$product->feed, $product->category_top, $product->gender]));
-        $key = "product:related_pool:v2:{$group}";
+        $key = "product:related_pool:v3:{$version}:{$group}";
         $pool = $this->loadPool($product, $key);
 
         $model = $product->model_code ? mb_strtolower(rtrim($product->model_code)) : null;
@@ -41,7 +43,7 @@ class RelatedProducts
 
         $locale = app()->getLocale();
         $fingerprint = hash('sha256', serialize($selected->all()));
-        $cards = Cache::remember("product:related_cards:v2:{$locale}:{$fingerprint}", now()->addHours(4),
+        $cards = Cache::remember("product:related_cards:v3:{$version}:{$locale}:{$fingerprint}", now()->addHours(4),
             function () use ($selected, $locale): array {
                 $products = FeedProduct::hydrate($selected->all());
 

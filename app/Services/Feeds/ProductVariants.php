@@ -4,6 +4,7 @@ namespace App\Services\Feeds;
 
 use App\Models\FeedProduct;
 use App\Services\CurrencyService;
+use App\Services\FeedCategoryTiles;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
@@ -14,9 +15,9 @@ final class ProductVariants
     public function __construct(private readonly CurrencyService $currency) {}
 
     /** @return array{colorways: Collection<int, FeedProduct>, variantOptions: list<array<string, mixed>>, variantAxisLabel: string} */
-    public function forProduct(FeedProduct $current): array
+    public function forProduct(FeedProduct $current, ?int $version = null): array
     {
-        $siblings = $this->siblings($current);
+        $siblings = $this->siblings($current, $version ?? app(FeedCategoryTiles::class)->catalogVersion());
         $currentColour = $this->normalizeColourKey($current->colour);
         $currentVariant = mb_strtolower(trim((string) $current->variant_label));
         $byColour = [];
@@ -77,15 +78,14 @@ final class ProductVariants
     }
 
     /** @return list<array<string, mixed>> */
-    private function siblings(FeedProduct $product): array
+    private function siblings(FeedProduct $product, int $version): array
     {
         if (! $product->model_code) {
             return [$product->only(self::COLUMNS)];
         }
 
-        // Old v3 entries could contain an unrelated product whose ID matched the model code.
         return Cache::remember(
-            "product:variants:v4:{$product->feed}:{$product->model_code}",
+            "product:variants:v5:{$version}:{$product->feed}:{$product->model_code}",
             now()->addHours(4),
             fn () => FeedProduct::query()
                 ->where('feed', $product->feed)
