@@ -13,12 +13,14 @@ class PruneImageCacheCommand extends Command
     public function handle(): int
     {
         $root = public_path('img-cache');
-        if (!is_dir($root)) {
+        if (! is_dir($root)) {
             $this->info('Директория public/img-cache ещё не создана.');
+
             return self::SUCCESS;
         }
 
         $cutoff = time() - (max(1, (int) $this->option('days')) * 86400);
+        $temporaryCutoff = time() - 3600;
         $maxBytes = max(128, (int) $this->option('max-mb')) * 1048576;
 
         $files = [];
@@ -31,17 +33,26 @@ class PruneImageCacheCommand extends Command
 
         foreach ($it as $file) {
             /** @var \SplFileInfo $file */
-            if (!$file->isFile()) {
+            if ($file->isLink() || ! preg_match('/^[a-f0-9]{40}\.(?:webp|bg)(\.tmp\.\d+\.\d+)?$/D', $file->getFilename(), $matches)) {
                 continue;
             }
             $path = $file->getPathname();
-            $mtime = $file->getMTime();
-            $size = $file->getSize();
+            $stat = @stat($path);
+            if ($stat === false || ! is_file($path)) {
+                continue;
+            }
+            $mtime = $stat['mtime'];
+            $size = $stat['size'];
+            $temporary = isset($matches[1]);
+            if ($temporary && $mtime >= $temporaryCutoff) {
+                continue;
+            }
 
-            if ($mtime < $cutoff || str_contains($file->getFilename(), '.tmp.')) {
+            if ($mtime < $cutoff || $temporary) {
                 if (@unlink($path)) {
                     $deletedOld++;
                 }
+
                 continue;
             }
 

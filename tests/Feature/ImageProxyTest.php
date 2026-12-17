@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\ImageProxyService;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -10,6 +11,70 @@ class ImageProxyTest extends TestCase
 {
     /** @var array<int, string> */
     private array $proxyUrlsToClean = [];
+
+    public function test_studio_fill_preserves_product_edges_and_detail_aspect_ratio(): void
+    {
+        $src = imagecreatetruecolor(1000, 950);
+        imagefill($src, 0, 0, 0xDCDCDC);
+        imagefilledrectangle($src, 0, 410, 999, 540, 0x303030);
+        imagefilledrectangle($src, 0, 410, 20, 540, 0xEE1111);
+        ob_start();
+        imagepng($src);
+        $png = ob_get_clean();
+        $proxy = app(ImageProxyService::class);
+        foreach (['card' => 480, 'chip' => 240] as $preset => $size) {
+            $out = imagecreatefromstring($proxy->processBinary($png, $preset));
+            $this->assertSame([$size, $size], [imagesx($out), imagesy($out)]);
+            $this->assertGreaterThan(180, (imagecolorat($out, 1, intdiv($size, 2)) >> 16) & 255);
+            $this->assertEqualsWithDelta(220, imagecolorat($out, 10, 1) & 255, 6);
+        }
+        $detail = imagecreatefromstring($proxy->processBinary($png, 'pdp'));
+        $this->assertSame([900, 855], [imagesx($detail), imagesy($detail)]);
+    }
+
+    public function test_empty_cache_files_and_failed_publication_are_not_hits(): void
+    {
+        $proxy = app(ImageProxyService::class);
+        $url = 'https://cdn.example.com/'.bin2hex(random_bytes(8)).'.png';
+        $path = $proxy->buildCachePath('card', $url);
+        File::ensureDirectoryExists(dirname($path));
+        touch($path);
+        try {
+            $this->assertStringContainsString('?u=', ImageProxyService::url($url));
+            ob_start();
+            imagepng(imagecreatetruecolor(32, 32));
+            $png = ob_get_clean();
+            $this->assertFalse($proxy->cacheFromBinary($png, 'card', $path.'/blocked.webp'));
+            $this->assertTrue($proxy->cacheFromBinary($png, 'card', $path));
+            $this->assertStringNotContainsString('?', ImageProxyService::url($url));
+        } finally {
+            File::delete($path, substr($path, 0, -5).'.bg');
+        }
+    }
+
+    public function test_pruning_preserves_active_writes_and_unrelated_files(): void
+    {
+        $original = public_path();
+        $root = sys_get_temp_dir().'/exereto-'.bin2hex(random_bytes(8));
+        $dir = $root.'/img-cache/card/ab/cd';
+        File::ensureDirectoryExists($dir);
+        $path = $dir.'/'.str_repeat('a', 40).'.webp';
+        try {
+            app()->usePublicPath($root);
+            touch($path.'.tmp.123.1234');
+            touch($path.'.tmp.123.5678', time() - 86400);
+            touch($path, time() - 40 * 86400);
+            touch($dir.'/.gitignore', time() - 40 * 86400);
+            $this->artisan('img-cache:prune')->assertSuccessful();
+            $this->assertFileExists($path.'.tmp.123.1234');
+            $this->assertFileExists($dir.'/.gitignore');
+            $this->assertFileDoesNotExist($path.'.tmp.123.5678');
+            $this->assertFileDoesNotExist($path);
+        } finally {
+            app()->usePublicPath($original);
+            File::deleteDirectory($root);
+        }
+    }
 
     protected function tearDown(): void
     {
@@ -27,6 +92,7 @@ class ImageProxyTest extends TestCase
 
         return $proxyUrl;
     }
+
     public function test_trims_embedded_white_pillarboxes_and_extends_studio_backdrop_edge_to_edge(): void
     {
         // Имитация квадратного JPEG от epapoutsia.gr: белые полосы по бокам (0..79 и 520..599) + серый студийный кадр внутри
@@ -153,7 +219,6 @@ class ImageProxyTest extends TestCase
         $this->get((string) $tampered)->assertForbidden();
     }
 
-
     public function test_upgrades_eshop_thumbnail_to_big_and_frames_four_white_corner_gadgets(): void
     {
         // Имитация полноразмерных круглых часов Garmin (600x600) на белом фоне:
@@ -197,7 +262,6 @@ class ImageProxyTest extends TestCase
 
         imagedestroy($out);
     }
-
 
     public function test_caches_failed_remote_image_negatively_to_protect_workers(): void
     {

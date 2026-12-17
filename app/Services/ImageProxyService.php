@@ -16,7 +16,9 @@ class ImageProxyService
     ];
 
     private const CACHE_VERSION = 'v8';
+
     private const CACHE_ROOT = 'img-cache';
+
     private const MAX_DOWNLOAD_BYTES = 10485760; // 10 MB
 
     /** @var array<string, array{bg: ?string, dark: bool}> */
@@ -24,6 +26,7 @@ class ImageProxyService
 
     /** @var array<string, array{0: string, 1: string}> */
     private static array $pendingWarm = [];
+
     private static bool $warmRegistered = false;
 
     /**
@@ -32,17 +35,17 @@ class ImageProxyService
     public static function url(?string $sourceUrl, string $preset = 'card'): string
     {
         $raw = trim((string) $sourceUrl);
-        if ($raw === '' || !isset(self::PRESETS[$preset])) {
+        if ($raw === '' || ! isset(self::PRESETS[$preset])) {
             return $raw;
         }
 
-        if (!preg_match('#^https?://#i', $raw)) {
+        if (! preg_match('#^https?://#i', $raw)) {
             return $raw;
         }
 
         $appHost = parse_url((string) config('app.url', ''), PHP_URL_HOST);
         $srcHost = parse_url($raw, PHP_URL_HOST);
-        if (!$srcHost || ($appHost && strcasecmp($srcHost, $appHost) === 0)) {
+        if (! $srcHost || ($appHost && strcasecmp($srcHost, $appHost) === 0)) {
             return $raw;
         }
 
@@ -50,12 +53,13 @@ class ImageProxyService
             return $raw;
         }
 
-        $hash = sha1(self::CACHE_VERSION . '|' . $preset . '|' . $raw);
+        $hash = sha1(self::CACHE_VERSION.'|'.$preset.'|'.$raw);
         $s1 = substr($hash, 0, 2);
         $s2 = substr($hash, 2, 2);
-        $relPath = '/' . self::CACHE_ROOT . "/{$preset}/{$s1}/{$s2}/{$hash}.webp";
+        $relPath = '/'.self::CACHE_ROOT."/{$preset}/{$s1}/{$s2}/{$hash}.webp";
 
-        if (is_file(public_path(ltrim($relPath, '/')))) {
+        $path = public_path(ltrim($relPath, '/'));
+        if (is_file($path) && @filesize($path) > 0) {
             return $relPath;
         }
 
@@ -79,7 +83,7 @@ class ImageProxyService
         }
         $denied = (array) config('image_proxy.deny_hosts', []);
         foreach ($denied as $pattern) {
-            if ($pattern !== '' && ($h === $pattern || str_ends_with($h, '.' . $pattern))) {
+            if ($pattern !== '' && ($h === $pattern || str_ends_with($h, '.'.$pattern))) {
                 return true;
             }
         }
@@ -110,14 +114,14 @@ class ImageProxyService
         }
 
         $host = parse_url($sourceUrl, PHP_URL_HOST);
-        if (!is_string($host) || self::isDeniedHost($host)) {
+        if (! is_string($host) || self::isDeniedHost($host)) {
             return;
         }
 
-        $key = $hash ?? sha1(self::CACHE_VERSION . '|' . $preset . '|' . $sourceUrl);
+        $key = $hash ?? sha1(self::CACHE_VERSION.'|'.$preset.'|'.$sourceUrl);
         self::$pendingWarm[$key] = [$preset, $sourceUrl];
 
-        if (!self::$warmRegistered) {
+        if (! self::$warmRegistered) {
             self::$warmRegistered = true;
             app()->terminating(static function (): void {
                 self::flushWarmQueue();
@@ -145,7 +149,7 @@ class ImageProxyService
             }
             $members = [];
             foreach ($batch as [$preset, $url]) {
-                $members[] = $preset . '|' . $url;
+                $members[] = $preset.'|'.$url;
             }
             if ($members !== []) {
                 $redis->sadd($queueKey, ...$members);
@@ -171,17 +175,17 @@ class ImageProxyService
             return self::$backdropMemo[$url];
         }
 
-        if (!preg_match('#^/' . self::CACHE_ROOT . '/(card)/([a-f0-9]{2})/([a-f0-9]{2})/([a-f0-9]{40})\.webp#', $url, $m)) {
+        if (! preg_match('#^/'.self::CACHE_ROOT.'/(card)/([a-f0-9]{2})/([a-f0-9]{2})/([a-f0-9]{40})\.webp#', $url, $m)) {
             return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
         }
 
-        $bgPath = public_path(self::CACHE_ROOT . "/{$m[1]}/{$m[2]}/{$m[3]}/{$m[4]}.bg");
-        if (!is_file($bgPath)) {
+        $bgPath = public_path(self::CACHE_ROOT."/{$m[1]}/{$m[2]}/{$m[3]}/{$m[4]}.bg");
+        if (! is_file($bgPath)) {
             return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
         }
 
         $hex = trim((string) @file_get_contents($bgPath));
-        if (!preg_match('/^#[a-f0-9]{6}$/i', $hex)) {
+        if (! preg_match('/^#[a-f0-9]{6}$/i', $hex)) {
             return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
         }
 
@@ -209,26 +213,26 @@ class ImageProxyService
     {
         $key = (string) config('app.key', 'exereto-img-proxy');
 
-        return substr(hash_hmac('sha256', self::CACHE_VERSION . '|' . $preset . '|' . $sourceUrl, $key), 0, 16);
+        return substr(hash_hmac('sha256', self::CACHE_VERSION.'|'.$preset.'|'.$sourceUrl, $key), 0, 16);
     }
 
     public static function verify(string $preset, string $s1, string $s2, string $hash, string $encodedUrl, string $sig): ?string
     {
-        if (!isset(self::PRESETS[$preset])) {
+        if (! isset(self::PRESETS[$preset])) {
             return null;
         }
 
         $url = self::base64UrlDecode($encodedUrl);
-        if ($url === null || !preg_match('#^https?://#i', $url) || strlen($url) > 2048) {
+        if ($url === null || ! preg_match('#^https?://#i', $url) || strlen($url) > 2048) {
             return null;
         }
 
-        $expectedHash = sha1(self::CACHE_VERSION . '|' . $preset . '|' . $url);
-        if (!hash_equals($expectedHash, $hash) || substr($expectedHash, 0, 2) !== $s1 || substr($expectedHash, 2, 2) !== $s2) {
+        $expectedHash = sha1(self::CACHE_VERSION.'|'.$preset.'|'.$url);
+        if (! hash_equals($expectedHash, $hash) || substr($expectedHash, 0, 2) !== $s1 || substr($expectedHash, 2, 2) !== $s2) {
             return null;
         }
 
-        if (!hash_equals(self::sign($preset, $url), $sig)) {
+        if (! hash_equals(self::sign($preset, $url), $sig)) {
             return null;
         }
 
@@ -237,7 +241,7 @@ class ImageProxyService
 
     public function cacheAbsolutePath(string $preset, string $s1, string $s2, string $hash): string
     {
-        return public_path(self::CACHE_ROOT . "/{$preset}/{$s1}/{$s2}/{$hash}.webp");
+        return public_path(self::CACHE_ROOT."/{$preset}/{$s1}/{$s2}/{$hash}.webp");
     }
 
     public function fetchProcessAndCache(string $sourceUrl, string $preset, string $destPath): ?string
@@ -249,18 +253,18 @@ class ImageProxyService
             }
         }
 
-        $keyHash = sha1($preset . '|' . $sourceUrl);
-        $failKey = 'img_proxy:fail:' . $keyHash;
+        $keyHash = sha1($preset.'|'.$sourceUrl);
+        $failKey = 'img_proxy:fail:'.$keyHash;
 
         if (Cache::has($failKey)) {
             return null;
         }
 
-        if (!$this->isSafeRemoteUrl($sourceUrl)) {
+        if (! $this->isSafeRemoteUrl($sourceUrl)) {
             return null;
         }
 
-        $lock = Cache::lock('img_proxy:lock:' . $keyHash, 15);
+        $lock = Cache::lock('img_proxy:lock:'.$keyHash, 15);
         $acquired = false;
 
         try {
@@ -285,22 +289,18 @@ class ImageProxyService
             $binary = $this->downloadImage($sourceUrl);
             if ($binary === null) {
                 Cache::put($failKey, 1, 1800);
+
                 return null;
             }
 
             $result = $this->processBinaryWithMeta($binary, $preset);
             if ($result === null) {
                 Cache::put($failKey, 1, 1800);
+
                 return null;
             }
 
-            $this->writeAtomic($destPath, $result['webp']);
-            if ($preset === 'card' && $result['bg'] !== null) {
-                $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
-                if (is_string($bgPath)) {
-                    $this->writeAtomic($bgPath, $result['bg']);
-                }
-            }
+            $this->publishImage($destPath, $result);
 
             return $result['webp'];
         } finally {
@@ -312,7 +312,7 @@ class ImageProxyService
 
     public function buildCachePath(string $preset, string $sourceUrl): string
     {
-        $hash = sha1(self::CACHE_VERSION . '|' . $preset . '|' . $sourceUrl);
+        $hash = sha1(self::CACHE_VERSION.'|'.$preset.'|'.$sourceUrl);
 
         return $this->cacheAbsolutePath($preset, substr($hash, 0, 2), substr($hash, 2, 2), $hash);
     }
@@ -329,14 +329,14 @@ class ImageProxyService
     {
         $candidates = [];
         if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'BIG/' . $m[2];
+            $candidates[] = $m[1].'BIG/'.$m[2];
         } elseif (preg_match('#^(https?://img\.modivo\.cloud/)productcard(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'zoom' . $m[2];
-            $candidates[] = $m[1] . 'product' . $m[2];
+            $candidates[] = $m[1].'zoom'.$m[2];
+            $candidates[] = $m[1].'product'.$m[2];
         }
         $candidates[] = $url;
         if (preg_match('#^(https?://img\.modivo\.cloud/)zoom(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'product' . $m[2];
+            $candidates[] = $m[1].'product'.$m[2];
         }
 
         return $candidates;
@@ -353,12 +353,17 @@ class ImageProxyService
             return false;
         }
 
-        $this->writeAtomic($destPath, $result['webp']);
-        if ($preset === 'card' && $result['bg'] !== null) {
-            $bgPath = preg_replace('/\.webp$/i', '.bg', $destPath);
-            if (is_string($bgPath)) {
-                $this->writeAtomic($bgPath, $result['bg']);
-            }
+        return $this->publishImage($destPath, $result);
+    }
+
+    /** @param array{webp: string, bg: ?string} $result */
+    private function publishImage(string $destPath, array $result): bool
+    {
+        if (! $this->writeAtomic($destPath, $result['webp'])) {
+            return false;
+        }
+        if ($result['bg'] !== null && str_ends_with($destPath, '.webp')) {
+            $this->writeAtomic(substr($destPath, 0, -5).'.bg', $result['bg']);
         }
 
         return true;
@@ -376,7 +381,7 @@ class ImageProxyService
      */
     private function processBinaryWithMeta(string $binary, string $preset): ?array
     {
-        if (!function_exists('imagecreatefromstring') || !function_exists('imagewebp')) {
+        if (! function_exists('imagecreatefromstring') || ! function_exists('imagewebp')) {
             return null;
         }
 
@@ -389,6 +394,7 @@ class ImageProxyService
         $srcH = imagesy($src);
         if ($srcW < 4 || $srcH < 4) {
             imagedestroy($src);
+
             return null;
         }
 
@@ -409,6 +415,7 @@ class ImageProxyService
             $canvas = imagecreatetruecolor($dstW, $dstH);
             if ($canvas === false) {
                 imagedestroy($src);
+
                 return null;
             }
 
@@ -428,7 +435,7 @@ class ImageProxyService
         $webp = ob_get_clean();
         imagedestroy($canvas);
 
-        if (!$ok || !is_string($webp) || $webp === '') {
+        if (! $ok || ! is_string($webp) || $webp === '') {
             return null;
         }
 
@@ -467,6 +474,7 @@ class ImageProxyService
         $canvas = imagecreatetruecolor($size, $size);
         if ($canvas === false) {
             imagedestroy($opaque);
+
             return false;
         }
 
@@ -516,16 +524,12 @@ class ImageProxyService
             }
 
             imagedestroy($opaque);
+
             return $canvas;
         }
 
-        // 2. Почти квадратные фото (Adidas и др.) — строго от края до края
-        $aspectDiff = abs($srcW - $srcH) / max($srcW, $srcH);
-        if ($aspectDiff <= 0.06) {
-            $cropSide = min($srcW, $srcH);
-            $sx = intdiv($srcW - $cropSide, 2);
-            $sy = intdiv($srcH - $cropSide, 2);
-            imagecopyresampled($canvas, $opaque, 0, 0, $sx, $sy, $size, $size, $cropSide, $cropSide);
+        if ($srcW === $srcH) {
+            imagecopyresampled($canvas, $opaque, 0, 0, 0, 0, $size, $size, $srcW, $srcH);
             imagedestroy($opaque);
 
             return $canvas;
@@ -554,12 +558,15 @@ class ImageProxyService
                 }
 
                 imagedestroy($opaque);
+
                 return $canvas;
             }
 
             // Неоднородное лайфстайл-фото: аккуратный cover с привязкой к верху (15%)
             $cropSide = $srcW;
-            $sy = (int) round(($srcH - $cropSide) * 0.15);
+            $sy = ($srcH - $cropSide) <= $srcH * 0.06
+                ? intdiv($srcH - $cropSide, 2)
+                : (int) round(($srcH - $cropSide) * 0.15);
             imagecopyresampled($canvas, $opaque, 0, 0, 0, $sy, $size, $size, $cropSide, $cropSide);
             imagedestroy($opaque);
 
@@ -587,6 +594,7 @@ class ImageProxyService
             }
 
             imagedestroy($opaque);
+
             return $canvas;
         }
 
@@ -621,6 +629,7 @@ class ImageProxyService
                     $nonWhite++;
                 }
             }
+
             return $nonWhite <= 1;
         };
 
@@ -634,6 +643,7 @@ class ImageProxyService
                     $nonWhite++;
                 }
             }
+
             return $nonWhite <= 1;
         };
 
@@ -673,7 +683,7 @@ class ImageProxyService
             && $left <= 1
             && ($w - 1 - $right) <= 1;
 
-        if (!$hasPillarbox && !$hasLetterbox) {
+        if (! $hasPillarbox && ! $hasLetterbox) {
             return null;
         }
 
@@ -705,6 +715,7 @@ class ImageProxyService
         $edgeBg = $this->detectUniformEdgeBackdrop($cropped, $axis);
         if ($edgeBg === null) {
             imagedestroy($cropped);
+
             return null;
         }
 
@@ -713,6 +724,7 @@ class ImageProxyService
         $bgMax = max($edgeBg[0], $edgeBg[1], $edgeBg[2]);
         if ($bgMin < 175 || $bgMax > 245 || ($bgMax - $bgMin) > 24) {
             imagedestroy($cropped);
+
             return null;
         }
 
@@ -737,6 +749,7 @@ class ImageProxyService
         }
         if ($cornerHits < 3) {
             imagedestroy($cropped);
+
             return null;
         }
 
@@ -1027,6 +1040,7 @@ class ImageProxyService
                 while ($vPos + 1 < $vCount && $validIdx[$vPos] < $i) {
                     $vPos++;
                 }
+
                 continue;
             }
 
@@ -1058,11 +1072,11 @@ class ImageProxyService
     private function isSafeRemoteUrl(string $url): bool
     {
         $parts = parse_url($url);
-        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+        if (! $parts || empty($parts['scheme']) || empty($parts['host'])) {
             return false;
         }
         $scheme = strtolower((string) $parts['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
+        if (! in_array($scheme, ['http', 'https'], true)) {
             return false;
         }
 
@@ -1076,7 +1090,7 @@ class ImageProxyService
         }
 
         $ip = filter_var($host, FILTER_VALIDATE_IP) ? $host : gethostbyname($host);
-        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
             return false;
         }
 
@@ -1087,14 +1101,14 @@ class ImageProxyService
     {
         $candidates = [];
         if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'BIG/' . $m[2];
+            $candidates[] = $m[1].'BIG/'.$m[2];
         } elseif (preg_match('#^(https?://img\.modivo\.cloud/)productcard(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'zoom' . $m[2];
-            $candidates[] = $m[1] . 'product' . $m[2];
+            $candidates[] = $m[1].'zoom'.$m[2];
+            $candidates[] = $m[1].'product'.$m[2];
         }
         $candidates[] = $url;
         if (preg_match('#^(https?://img\.modivo\.cloud/)zoom(\(.+)$#i', $url, $m)) {
-            $candidates[] = $m[1] . 'product' . $m[2];
+            $candidates[] = $m[1].'product'.$m[2];
         }
 
         foreach ($candidates as $candidateUrl) {
@@ -1107,7 +1121,7 @@ class ImageProxyService
                     ])
                     ->get($candidateUrl);
 
-                if (!$resp->successful()) {
+                if (! $resp->successful()) {
                     continue;
                 }
 
@@ -1125,19 +1139,21 @@ class ImageProxyService
         return null;
     }
 
-    private function writeAtomic(string $destPath, string $content): void
+    private function writeAtomic(string $destPath, string $content): bool
     {
         $dir = dirname($destPath);
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
 
-        $tmp = $destPath . '.tmp.' . getmypid() . '.' . mt_rand(1000, 9999);
-        if (@file_put_contents($tmp, $content, LOCK_EX) !== false) {
-            if (!@rename($tmp, $destPath)) {
-                @unlink($tmp);
-            }
+        $tmp = $destPath.'.tmp.'.getmypid().'.'.mt_rand(1000, 9999);
+        if (@file_put_contents($tmp, $content, LOCK_EX) !== strlen($content) || ! @rename($tmp, $destPath)) {
+            @unlink($tmp);
+
+            return false;
         }
+
+        return true;
     }
 
     private static function base64UrlEncode(string $value): string
