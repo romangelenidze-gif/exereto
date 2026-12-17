@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Category;
 use App\Services\Catalog\Concerns\BuildsCatalogFacets;
 use App\Services\Catalog\Concerns\BuildsCatalogQueries;
 use App\Services\Catalog\Concerns\BuildsCategoryTree;
@@ -97,6 +98,72 @@ class FeedCategoryTiles
     public function catalogVersion(): int
     {
         return (int) Cache::get('catalog:version', 1);
+    }
+
+    /** @return list<string> */
+    public function populatedCategorySlugs(): array
+    {
+        $stock = $this->baseActiveQuery()->where('cascade_hidden', false)
+            ->whereColumn('feed_products.category_id', 'categories.id')->selectRaw('1');
+        $ids = Category::query()->where('is_active', true)->whereExists($stock)->pluck('id');
+        $ancestors = Category::ancestorSlugsMap(fresh: true);
+        $slugs = [];
+        foreach ($ids as $id) {
+            foreach ($ancestors[$id] ?? [] as $slug) {
+                $slugs[$slug] = true;
+            }
+        }
+
+        unset($slugs['childrens-fashion']);
+        foreach (['kids', 'sales-offers'] as $slug) {
+            $tile = $this->tile($slug);
+            if ($tile && $this->productsQuery($tile)->where('cascade_hidden', false)->exists()) {
+                $slugs[$slug] = true;
+            } else {
+                unset($slugs[$slug]);
+            }
+        }
+
+        ksort($slugs, SORT_STRING);
+
+        return array_keys($slugs);
+    }
+
+    /** @return list<array{label: string, url: string}> */
+    public function relatedCategories(array $tile): array
+    {
+        if (empty($tile['parent_id'])) {
+            return [];
+        }
+
+        $tree = $this->loadCategoriesMap();
+        $siblings = $tree['children'][$tile['parent_id']] ?? [];
+        $position = array_search($tile['category_id'], $siblings, true);
+        if ($position === false || count($siblings) < 2) {
+            return [];
+        }
+
+        $available = Cache::remember(
+            'catalog.populated_slugs.v1.'.$this->catalogVersion(),
+            now()->addHours(self::CACHE_HOURS),
+            fn (): array => array_fill_keys($this->populatedCategorySlugs(), true)
+        );
+        $links = [];
+        foreach ($siblings as $index => $id) {
+            $row = $tree['by_id'][$id];
+            $slug = $row['slug'];
+            if ($index === $position || ! isset($available[$slug]) || ! preg_match('/^[a-z0-9-]+$/D', $slug)) {
+                continue;
+            }
+            $links[$index] = [
+                'label' => $this->pickLocalizedLabel($row, app()->getLocale()),
+                'url' => route('feed-category.show', ['slug' => $slug]),
+            ];
+        }
+
+        uksort($links, static fn (int $a, int $b): int => abs($a - $position) <=> abs($b - $position));
+
+        return array_slice($links, 0, 5);
     }
 
     /** @return list<array{slug: string, label: string, children: array}> */

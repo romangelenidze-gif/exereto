@@ -74,6 +74,7 @@ class FeedCategoryController extends Controller
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
             'categoryBrands' => $this->visibleBrands($page->products),
+            'relatedCategories' => $tiles->relatedCategories($tile),
             'discountToggleUrl' => url()->query($categoryUrl, [
                 ...$filterQuery,
                 'discount' => $filters['discount'] ? null : 1,

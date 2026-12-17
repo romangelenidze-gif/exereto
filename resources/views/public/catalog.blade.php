@@ -608,6 +608,17 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
                 @endif
                 </div>
 
+                @if(!empty($relatedCategories))
+                    <nav aria-labelledby="related-categories" class="space-y-3 pt-2">
+                        <h2 id="related-categories" class="app-text-body font-semibold">{{ __('Другие категории раздела') }}</h2>
+                        <div class="flex flex-wrap gap-2">
+                            @foreach($relatedCategories as $related)
+                                <a class="apple-filter-pill app-text-sub" href="{{ $related['url'] }}">{{ $related['label'] }}</a>
+                            @endforeach
+                        </div>
+                    </nav>
+                @endif
+
             </div>
         </div>
     </div>
