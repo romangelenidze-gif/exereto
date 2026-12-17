@@ -90,10 +90,23 @@ class CatalogSmokeTest extends TestCase
 
     public function test_home_page_renders_successfully_in_all_locales(): void
     {
-        foreach (['ru', 'ka', 'en'] as $locale) {
-            $response = $this->withSession(['app_locale' => $locale])->get(route('home'));
+        $root = rtrim(config('app.url'), '/');
+        foreach ([
+            '/' => ['Compare Prices at Greek Online Stores', 'Compare prices and discounts'],
+            '/ru' => ['Сравнение цен в интернет-магазинах Греции', 'Сравнивайте цены и скидки'],
+            '/ka' => ['ფასების შედარება საბერძნეთის ონლაინ მაღაზიებში', 'შეადარეთ ფასები და ფასდაკლებები'],
+        ] as $path => [$title, $description]) {
+            $response = $this->get($path)->assertOk()
+                ->assertSee('<title>'.$title.' | Exereto</title>', false)
+                ->assertSee('<meta name="description" content="'.$description, false)
+                ->assertSee('rel="canonical" href="'.$root.$path.'"', false);
 
-            $response->assertStatus(200);
+            preg_match_all('~<script type="application/ld\+json">(.*?)</script>~s', $response->getContent(), $matches);
+            $schemas = array_map(fn (string $json): array => json_decode($json, true, flags: JSON_THROW_ON_ERROR), $matches[1]);
+            $sites = array_values(array_filter($schemas, fn (array $schema): bool => $schema['@type'] === 'WebSite'));
+            $this->assertCount(1, $sites);
+            $this->assertSame('Exereto', $sites[0]['name']);
+            $this->assertSame($root.'/', $sites[0]['url']);
         }
     }
 
@@ -172,13 +185,13 @@ class CatalogSmokeTest extends TestCase
             'search_text' => 'adidas shoes',
         ];
 
-        $main = \App\Models\FeedProduct::create(array_merge($base, [
+        $main = FeedProduct::create(array_merge($base, [
             'sku' => 'LOC-MAIN-1',
             'model_code' => 'M-MAIN-1',
             'name' => 'Adidas Main Shoe',
         ]));
 
-        $related = \App\Models\FeedProduct::create(array_merge($base, [
+        $related = FeedProduct::create(array_merge($base, [
             'sku' => 'LOC-REL-2',
             'model_code' => 'M-REL-2',
             'name' => 'Adidas Related Shoe',
