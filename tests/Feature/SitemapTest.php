@@ -70,6 +70,29 @@ class SitemapTest extends TestCase
         }
     }
 
+    public function test_previous_parts_survive_a_week_from_replacement_even_after_a_long_gap(): void
+    {
+        DB::table('feed_products')->insert([
+            'feed' => 'demo', 'sku' => 'OLD', 'name' => 'Sample', 'price' => 10,
+            'deep_link' => 'https://example.org/item', 'search_text' => 'sample',
+        ]);
+        $this->artisan('sitemap:generate')->assertSuccessful();
+        $index = public_path('sitemap.xml');
+        $old = public_path(basename((string) simplexml_load_file($index)->sitemap[0]->loc));
+        $this->travel(10)->days();
+        DB::table('feed_products')->where('sku', 'OLD')->update(['sku' => 'NEW']);
+        $this->artisan('sitemap:generate')->assertSuccessful();
+        $current = public_path(basename((string) simplexml_load_file($index)->sitemap[0]->loc));
+        $this->assertStringContainsString('/demo/NEW', file_get_contents($current));
+        $this->travel(6)->days();
+        $this->artisan('sitemap:generate')->assertSuccessful();
+        $this->assertStringContainsString('/demo/OLD', file_get_contents($old));
+        $this->travel(2)->days();
+        $this->artisan('sitemap:generate')->assertSuccessful();
+        $this->assertFileDoesNotExist($old);
+        $this->assertFileExists($current);
+    }
+
     public function test_empty_catalog_does_not_replace_the_published_sitemap(): void
     {
         file_put_contents(public_path('sitemap.xml'), 'previous');

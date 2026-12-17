@@ -38,16 +38,9 @@ class FeedProductController extends Controller
         }
 
         if (! $product->is_active) {
-            // 1. Товар неактивен, но есть активный лидер в группе офферов или по EAN -> 301
-            if (! empty($product->offer_group_key) || ($product->cascade_hidden && ! empty($product->ean))) {
-                $winner = FeedProduct::query()
-                    ->where('is_active', true)
-                    ->where('cascade_hidden', false)
-                    ->when(
-                        ! empty($product->offer_group_key),
-                        fn ($q) => $q->where('offer_group_key', $product->offer_group_key),
-                        fn ($q) => $q->where('ean', $product->ean)
-                    )
+            if (! empty($product->offer_group_key)) {
+                $winner = FeedProduct::query()->visible()
+                    ->where('offer_group_key', $product->offer_group_key)
                     ->orderByDesc('in_stock')
                     ->orderBy('price')
                     ->first(['feed', 'sku']);
@@ -56,7 +49,7 @@ class FeedProductController extends Controller
                     return redirect()->route('feed-product.show', [
                         'feed' => $winner->feed,
                         'sku' => $winner->sku,
-                    ], 301);
+                    ], 302)->header('Cache-Control', 'private, no-store');
                 }
             }
 

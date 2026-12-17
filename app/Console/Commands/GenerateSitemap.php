@@ -24,6 +24,8 @@ class GenerateSitemap extends Command
 
     private const SCHEMA = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 
+    private const RETENTION_DAYS = 7;
+
     public function handle(FeedCategoryTiles $tiles): int
     {
         $base = rtrim((string) config('app.url'), '/');
@@ -67,17 +69,36 @@ class GenerateSitemap extends Command
         foreach ($parts as $part) {
             $index .= '<sitemap><loc>'.e($base.'/'.$part)."</loc></sitemap>\n";
         }
+        $this->retainPreviousParts($parts);
         $this->publish('sitemap.xml', $index."</sitemapindex>\n");
         $this->info("Products={$products} URLs={$count} Parts=".count($parts));
 
+        $cutoff = now()->subDays(self::RETENTION_DAYS)->timestamp;
         foreach (File::glob(public_path('sitemap-catalog-*.xml')) as $file) {
             if (preg_match('/^sitemap-catalog-[a-f0-9]{64}\.xml$/D', basename($file))
-                && ! in_array(basename($file), $parts, true) && filemtime($file) < now()->subDays(3)->timestamp) {
+                && ! in_array(basename($file), $parts, true) && filemtime($file) < $cutoff) {
                 File::delete($file);
             }
         }
 
         return self::SUCCESS;
+    }
+
+    /** @param list<string> $current */
+    private function retainPreviousParts(array $current): void
+    {
+        $index = public_path('sitemap.xml');
+        if (! is_file($index)) {
+            return;
+        }
+
+        preg_match_all('~/(sitemap-catalog-[a-f0-9]{64}\.xml)</loc>~', File::get($index), $matches);
+        foreach (array_diff($matches[1], $current) as $name) {
+            $file = public_path($name);
+            if (is_file($file) && ! touch($file, now()->timestamp)) {
+                throw new RuntimeException("Cannot retain {$name}.");
+            }
+        }
     }
 
     /** @return Generator<int, string> */

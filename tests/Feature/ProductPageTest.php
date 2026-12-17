@@ -189,13 +189,28 @@ class ProductPageTest extends TestCase
 
     public function test_retired_products_keep_redirects_and_availability_statuses(): void
     {
-        $this->product('PAST', ['is_active' => false, 'offer_group_key' => 'retired']);
+        $past = $this->product('PAST', ['is_active' => false, 'offer_group_key' => 'retired']);
         $this->product('NEW', ['offer_group_key' => 'retired']);
         $this->product('GONE', ['is_active' => false, 'last_seen_at' => now()->subDays(61)]);
         $this->product('RECENT', ['is_active' => false, 'last_seen_at' => now()->subDays(2)]);
-        $this->get('/ru/product/notos/PAST')->assertStatus(301)->assertRedirect('/ru/product/notos/NEW');
+        $redirect = $this->get('/ru/product/notos/PAST')->assertStatus(302)->assertRedirect('/ru/product/notos/NEW');
+        $this->assertTrue($redirect->headers->hasCacheControlDirective('no-store'));
+        $past->update(['is_active' => true, 'offer_group_key' => null]);
+        $this->get('/ru/product/notos/PAST')->assertOk()->assertViewHas('isUnavailable', false)
+            ->assertViewHas('canonicalUrl', url('/ru/product/notos/PAST'));
         $this->get('/product/notos/GONE')->assertGone();
         $this->get('/product/notos/RECENT')->assertOk()->assertViewHas('isUnavailable', true);
         $this->get('/product/notos/UNKNOWN')->assertNotFound();
+    }
+
+    public function test_inactive_hidden_offer_cannot_redirect_by_barcode_alone(): void
+    {
+        $this->product('SMALL', [
+            'ean' => '4069997967488', 'name' => 'Shadow 2.5 g', 'is_active' => false,
+            'cascade_hidden' => true, 'last_seen_at' => now()->subDay(),
+        ]);
+        $this->product('LARGE', ['ean' => '4069997967488', 'name' => 'Shadow 25 g', 'feed' => 'notino']);
+        $this->get('/ka/product/notos/SMALL')->assertOk()->assertViewHas('isUnavailable', true)
+            ->assertViewHas('canonicalUrl', url('/ka/product/notos/SMALL'));
     }
 }
