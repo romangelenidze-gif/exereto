@@ -3,14 +3,9 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
-use App\Services\Feeds\FeedEntityLocalizer;
-use App\Services\Feeds\ScriptTransliterator;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
-use Meilisearch\Client;
 
 trait BuildsCategoryTree
 {
@@ -33,7 +28,7 @@ trait BuildsCategoryTree
             'label' => $this->pickLocalizedLabel($tile, $locale),
             'subtitle' => $tile['subtitle'] ?? '',
             'img' => $tile['img'],
-            'image' => $this->resolveCustomCover((string) ($tile['slug'] ?? '')) ?? ($tile['image'] ?? (!empty($tile['img']) && is_file(public_path('images/categories/' . $tile['img'])) ? '/images/categories/' . $tile['img'] : null)),
+            'image' => $this->resolveCustomCover((string) ($tile['slug'] ?? '')) ?? ($tile['image'] ?? (! empty($tile['img']) && is_file(public_path('images/categories/'.$tile['img'])) ? '/images/categories/'.$tile['img'] : null)),
             'count' => $tile['count'],
             'url' => route('feed-category.show', ['slug' => $tile['slug']]),
         ]);
@@ -76,7 +71,7 @@ trait BuildsCategoryTree
                     'label' => $this->pickLocalizedLabel($dept, $locale),
                     'count' => (int) $dept['count'],
                     'img' => $dept['img'],
-                    'image' => $this->resolveCustomCover((string) ($dept['slug'] ?? '')) ?? ($dept['image'] ?? (!empty($dept['img']) ? '/images/categories/' . $dept['img'] : null)),
+                    'image' => $this->resolveCustomCover((string) ($dept['slug'] ?? '')) ?? ($dept['image'] ?? (! empty($dept['img']) ? '/images/categories/'.$dept['img'] : null)),
                     'url' => route('feed-category.show', array_merge(['slug' => $dept['slug']], $genderQuery)),
                     'children' => $children,
                 ];
@@ -101,11 +96,11 @@ trait BuildsCategoryTree
         sort($genders);
         $v = $this->catalogVersion();
         $locale = app()->getLocale();
-        $cacheKey = "brand.category_tiles.v2.{$v}." . md5($normalized . ':' . implode(',', $genders));
+        $cacheKey = "brand.category_tiles.v2.{$v}.".md5($normalized.':'.implode(',', $genders));
 
         $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($brand, $genders) {
             $matchedBrands = $this->resolveMatchingBrands($brand);
-            if ($matchedBrands === [] || !$this->isMeiliReady()) {
+            if ($matchedBrands === [] || ! $this->isMeiliReady()) {
                 return [];
             }
 
@@ -137,7 +132,7 @@ trait BuildsCategoryTree
                 foreach ($catMap['roots'] as $rid) {
                     foreach ($catMap['children'][$rid] ?? [] as $cid) {
                         $node = $catMap['by_id'][$cid] ?? null;
-                        if (!$node) {
+                        if (! $node) {
                             continue;
                         }
                         $cnt = (int) ($slugCounts[$node['slug']] ?? 0);
@@ -151,7 +146,7 @@ trait BuildsCategoryTree
                 if ($candidates === []) {
                     foreach ($catMap['roots'] as $rid) {
                         $node = $catMap['by_id'][$rid] ?? null;
-                        if (!$node) {
+                        if (! $node) {
                             continue;
                         }
                         $cnt = (int) ($slugCounts[$node['slug']] ?? 0);
@@ -169,10 +164,10 @@ trait BuildsCategoryTree
                 foreach ($candidates as $entry) {
                     $node = $entry['node'];
                     $slug = (string) $node['slug'];
-                    $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug . '.webp');
+                    $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug.'.webp');
 
                     // Одним запросом забираем реальное фото товара этого бренда в категории + только активные суббренды этой категории
-                    $catFilters = array_merge($baseFilters, ['category_slugs = ' . $this->meiliQuote($slug)]);
+                    $catFilters = array_merge($baseFilters, ['category_slugs = '.$this->meiliQuote($slug)]);
                     $sampleRes = $this->meiliIndex()->search('', [
                         'filter' => implode(' AND ', $catFilters),
                         'facets' => ['brand'],
@@ -183,8 +178,8 @@ trait BuildsCategoryTree
 
                     $hits = is_object($sampleRes) ? $sampleRes->getHits() : ($sampleRes['hits'] ?? []);
                     $sampleImage = $this->pickBestCoverHit($hits, $slug, $usedBrandCovers);
-                    if ($sampleImage === null && is_file(public_path('images/categories/' . $imgFile))) {
-                        $sampleImage = '/images/categories/' . $imgFile;
+                    if ($sampleImage === null && is_file(public_path('images/categories/'.$imgFile))) {
+                        $sampleImage = '/images/categories/'.$imgFile;
                     }
 
                     $brandDist = $this->extractFacetDistribution($sampleRes)['brand'] ?? [];
@@ -265,7 +260,7 @@ trait BuildsCategoryTree
 
             if ($bLower === $qLower) {
                 $exact[] = $bStr;
-            } elseif (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($qLower, '/') . '(?![\p{L}\p{N}])/u', $bLower)) {
+            } elseif (preg_match('/(?<![\p{L}\p{N}])'.preg_quote($qLower, '/').'(?![\p{L}\p{N}])/u', $bLower)) {
                 $family[] = $bStr;
             }
         }
@@ -425,14 +420,14 @@ trait BuildsCategoryTree
                     $extraClauses[] = 'gender = "kids"';
                 }
 
-                if ($candidateNodes === [] || !$this->isMeiliReady()) {
+                if ($candidateNodes === [] || ! $this->isMeiliReady()) {
                     return [];
                 }
 
                 try {
                     $facetClauses = array_merge(['is_active = true', 'in_stock = true'], $extraClauses);
                     if ($mode === 'category') {
-                        $facetClauses[] = 'category_slugs = ' . $this->meiliQuote($slug);
+                        $facetClauses[] = 'category_slugs = '.$this->meiliQuote($slug);
                     }
 
                     $facetRes = $this->meiliIndex()->search('', [
@@ -464,20 +459,20 @@ trait BuildsCategoryTree
                             $sampleImage = $customSubImg;
                         }
 
-                        if ($sampleImage === null && $genders === ['men'] && isset($menMap[$nSlug]) && is_file(public_path('images/categories/' . $menMap[$nSlug]))) {
-                            $sampleImage = '/images/categories/' . $menMap[$nSlug];
+                        if ($sampleImage === null && $genders === ['men'] && isset($menMap[$nSlug]) && is_file(public_path('images/categories/'.$menMap[$nSlug]))) {
+                            $sampleImage = '/images/categories/'.$menMap[$nSlug];
                         }
 
                         if ($sampleImage === null) {
-                            $imgFile = self::CATEGORY_IMAGES[$nSlug] ?? ($nSlug . '.webp');
-                            if (is_file(public_path('images/categories/' . $imgFile))) {
-                                $sampleImage = '/images/categories/' . $imgFile;
+                            $imgFile = self::CATEGORY_IMAGES[$nSlug] ?? ($nSlug.'.webp');
+                            if (is_file(public_path('images/categories/'.$imgFile))) {
+                                $sampleImage = '/images/categories/'.$imgFile;
                             }
                         }
 
                         if ($sampleImage === null) {
                             $imgClauses = array_merge(
-                                ['is_active = true', 'in_stock = true', 'category_slugs = ' . $this->meiliQuote($nSlug)],
+                                ['is_active = true', 'in_stock = true', 'category_slugs = '.$this->meiliQuote($nSlug)],
                                 $extraClauses
                             );
 
@@ -537,7 +532,7 @@ trait BuildsCategoryTree
         $cacheKey = "category.subs.v{$v}.{$slug}";
         $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($subs, $slug) {
             $result = [];
-            if (!$this->isMeiliReady()) {
+            if (! $this->isMeiliReady()) {
                 return $result;
             }
 
@@ -545,7 +540,7 @@ trait BuildsCategoryTree
                 foreach ($subs as $idx => $sub) {
                     $subKey = "{$slug}:{$idx}";
                     $res = $this->meiliIndex()->search('', [
-                        'filter' => 'is_active = true AND in_stock = true AND sub_keys = ' . $this->meiliQuote($subKey),
+                        'filter' => 'is_active = true AND in_stock = true AND sub_keys = '.$this->meiliQuote($subKey),
                         'sort' => ['priority_score:desc'],
                         'limit' => 5,
                         'attributesToRetrieve' => ['id', 'image_url'],
@@ -558,13 +553,13 @@ trait BuildsCategoryTree
 
                     $sampleImage = null;
                     foreach ($hits as $h) {
-                        if (!empty($h['image_url'])) {
+                        if (! empty($h['image_url'])) {
                             $sampleImage = (string) $h['image_url'];
                             break;
                         }
                     }
 
-                    if (!$sampleImage) {
+                    if (! $sampleImage) {
                         continue;
                     }
 
@@ -647,6 +642,11 @@ trait BuildsCategoryTree
 
         app()->setLocale($originalLocale);
         $this->warmSearchPages($nextVersion);
+        Cache::put(
+            $this->populatedSlugsKey($nextVersion),
+            array_fill_keys($this->populatedCategorySlugs(), true),
+            now()->addHours(self::CACHE_HOURS)
+        );
         Cache::forever('catalog:version', $nextVersion);
     }
 
@@ -687,7 +687,7 @@ trait BuildsCategoryTree
 
         foreach ($catMap['roots'] as $rid) {
             $node = $catMap['by_id'][$rid] ?? null;
-            if (!$node) {
+            if (! $node) {
                 continue;
             }
             $slug = (string) $node['slug'];
@@ -696,8 +696,8 @@ trait BuildsCategoryTree
                 continue;
             }
 
-            $topBrands = $this->fetchTopBrandsForClause('category_slugs = ' . $this->meiliQuote($slug));
-            $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug . '.webp');
+            $topBrands = $this->fetchTopBrandsForClause('category_slugs = '.$this->meiliQuote($slug));
+            $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug.'.webp');
 
             $tiles[] = [
                 'slug' => $slug,
@@ -783,7 +783,7 @@ trait BuildsCategoryTree
             $depts = [];
             foreach ($catMap['roots'] as $rid) {
                 $root = $catMap['by_id'][$rid] ?? null;
-                if (!$root) {
+                if (! $root) {
                     continue;
                 }
                 $rSlug = (string) $root['slug'];
@@ -795,7 +795,7 @@ trait BuildsCategoryTree
                 $children = [];
                 foreach ($catMap['children'][$rid] ?? [] as $cid) {
                     $child = $catMap['by_id'][$cid] ?? null;
-                    if (!$child) {
+                    if (! $child) {
                         continue;
                     }
                     $cSlug = (string) $child['slug'];
@@ -814,7 +814,7 @@ trait BuildsCategoryTree
                     ];
                 }
 
-                $imgFile = self::CATEGORY_IMAGES[$rSlug] ?? ($rSlug . '.webp');
+                $imgFile = self::CATEGORY_IMAGES[$rSlug] ?? ($rSlug.'.webp');
 
                 $depts[] = [
                     'slug' => $rSlug,
@@ -841,8 +841,8 @@ trait BuildsCategoryTree
      */
     private function resolveDepartmentImage(string $slug, string $imgFile, ?string $genderClause = null, array &$excludeUrls = []): ?string
     {
-        if ($imgFile !== '' && is_file(public_path('images/categories/' . $imgFile))) {
-            return '/images/categories/' . $imgFile;
+        if ($imgFile !== '' && is_file(public_path('images/categories/'.$imgFile))) {
+            return '/images/categories/'.$imgFile;
         }
 
         if ($this->isMeiliReady()) {
@@ -851,7 +851,7 @@ trait BuildsCategoryTree
                 $clauses = [
                     'is_active = true',
                     'in_stock = true',
-                    'category_slugs = ' . $this->meiliQuote($querySlug),
+                    'category_slugs = '.$this->meiliQuote($querySlug),
                 ];
                 if ($genderClause !== null) {
                     $clauses[] = $genderClause;
@@ -865,6 +865,7 @@ trait BuildsCategoryTree
                 ]);
 
                 $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+
                 return $this->pickBestCoverHit($hits, $slug, $excludeUrls);
             } catch (\Throwable) {
             }
@@ -876,8 +877,8 @@ trait BuildsCategoryTree
     private function resolveSalesOffersImage(string $imgFile, array &$excludeUrls = []): ?string
     {
         $candidates = array_values(array_unique(array_filter([
-            $imgFile !== '' ? 'images/categories/' . $imgFile : null,
-            $imgFile !== '' ? 'images/categories/home/' . $imgFile : null,
+            $imgFile !== '' ? 'images/categories/'.$imgFile : null,
+            $imgFile !== '' ? 'images/categories/home/'.$imgFile : null,
             'images/categories/sales-offers.webp',
             'images/categories/home/sales-offers.webp',
             'images/sales-offers.webp',
@@ -885,7 +886,7 @@ trait BuildsCategoryTree
 
         foreach ($candidates as $rel) {
             if (is_file(public_path($rel))) {
-                return '/' . $rel;
+                return '/'.$rel;
             }
         }
 
@@ -898,6 +899,7 @@ trait BuildsCategoryTree
                     'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
                 ]);
                 $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+
                 return $this->pickBestCoverHit($hits, 'sales-offers', $excludeUrls);
             } catch (\Throwable) {
             }
@@ -944,12 +946,12 @@ trait BuildsCategoryTree
             $score = 100 - ($idx * 3);
 
             // 1. Штраф за фанатские футбольные джерси / сборные (если это не узкий футбольный раздел)
-            if (!$isSportsCat && preg_match('/\b(jersey|federation|national\s+team|algeria|argentina|spain|germany|fc\s|home\s+shirt|away\s+shirt)\b|φαν[έε]λα\s+ομ[άα]δ/u', $name) === 1) {
+            if (! $isSportsCat && preg_match('/\b(jersey|federation|national\s+team|algeria|argentina|spain|germany|fc\s|home\s+shirt|away\s+shirt)\b|φαν[έε]λα\s+ομ[άα]δ/u', $name) === 1) {
                 $score -= 60;
             }
 
             // 2. Штраф за младенческие боди/ползунки вне baby-категорий
-            if (!$isBabyCat && preg_match('/\b(newborn|infant|bodysuit|romper|onesie|0-3m|3-6m|6-9m|baby\s+set)\b|βρεφικ|φορμ[άα]κ/u', $name) === 1) {
+            if (! $isBabyCat && preg_match('/\b(newborn|infant|bodysuit|romper|onesie|0-3m|3-6m|6-9m|baby\s+set)\b|βρεφικ|φορμ[άα]κ/u', $name) === 1) {
                 $score -= 55;
             }
 
@@ -1033,7 +1035,7 @@ trait BuildsCategoryTree
                     'name_ru' => (string) $r->name_ru,
                     'name_ka' => (string) $r->name_ka,
                     'name_el' => (string) $r->name_el,
-                'custom_image_url' => $r->custom_image_url ?? null,
+                    'custom_image_url' => $r->custom_image_url ?? null,
                     'sort_order' => (int) $r->sort_order,
                 ];
                 $byId[$item['id']] = $item;
@@ -1075,13 +1077,13 @@ trait BuildsCategoryTree
      */
     private function fetchTopBrandsForClause(string $clause): array
     {
-        if (!$this->isMeiliReady()) {
+        if (! $this->isMeiliReady()) {
             return [];
         }
 
         try {
             $bRes = $this->meiliIndex()->search('', [
-                'filter' => 'is_active = true AND in_stock = true AND ' . $clause,
+                'filter' => 'is_active = true AND in_stock = true AND '.$clause,
                 'facets' => ['brand'],
                 'limit' => 0,
             ]);
@@ -1107,10 +1109,10 @@ trait BuildsCategoryTree
             default => 'name_en',
         };
 
-        if (!empty($item[$key])) {
+        if (! empty($item[$key])) {
             return (string) $item[$key];
         }
-        if (!empty($item['name_en'])) {
+        if (! empty($item['name_en'])) {
             return (string) $item['name_en'];
         }
 

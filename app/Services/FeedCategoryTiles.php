@@ -129,6 +129,11 @@ class FeedCategoryTiles
         return array_keys($slugs);
     }
 
+    private function populatedSlugsKey(int $version): string
+    {
+        return 'catalog.populated_slugs.v1.'.$version;
+    }
+
     /** @return list<array{label: string, url: string}> */
     public function relatedCategories(array $tile): array
     {
@@ -143,11 +148,10 @@ class FeedCategoryTiles
             return [];
         }
 
-        $available = Cache::remember(
-            'catalog.populated_slugs.v1.'.$this->catalogVersion(),
-            now()->addHours(self::CACHE_HOURS),
-            fn (): array => array_fill_keys($this->populatedCategorySlugs(), true)
-        );
+        $available = Cache::get($this->populatedSlugsKey($this->catalogVersion()), []);
+        if ($available === []) {
+            return [];
+        }
         $links = [];
         foreach ($siblings as $index => $id) {
             $row = $tree['by_id'][$id];

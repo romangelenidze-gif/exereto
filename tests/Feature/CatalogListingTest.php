@@ -85,6 +85,11 @@ class CatalogListingTest extends TestCase
         $this->product('HIDDEN', 20, ['category_id' => $category('nav-coats', $root), 'cascade_hidden' => true]);
         $this->product('OTHER', 20, ['category_id' => $category('nav-toys')]);
         $sections = array_map(fn (int $id): int => $category('section-'.$id, $root), range(1, 6));
+        $tiles = app(FeedCategoryTiles::class);
+        $this->get('/category/nav-dresses')->assertOk()
+            ->assertViewHas('relatedCategories', [])
+            ->assertDontSee('id="related-categories"', false);
+        $tiles->warmAll();
         foreach (['' => 'EN', '/ru' => 'RU', '/ka' => 'KA'] as $prefix => $label) {
             $page = $this->get($prefix.'/category/nav-dresses')->assertOk();
             $links = $page->viewData('relatedCategories');
@@ -96,7 +101,7 @@ class CatalogListingTest extends TestCase
         foreach ($sections as $id) {
             $this->product('ITEM-'.$id, 20, ['category_id' => $id]);
         }
-        cache()->forever('catalog:version', 2);
+        $tiles->warmAll();
         $links = $this->get('/category/nav-dresses?sort=price_asc')->assertOk()->viewData('relatedCategories');
         $this->assertCount(5, $links);
         $this->assertNotContains(url('/category/nav-dresses'), array_column($links, 'url'));
