@@ -158,11 +158,6 @@ class ImageProxyTest extends TestCase
         $this->assertLessThanOrEqual(242, ($leftEdge >> 16) & 0xFF);
         $this->assertGreaterThanOrEqual(222, ($leftEdge >> 16) & 0xFF);
 
-        // Sidecar-цвет фона тоже определился как серый, а не #ffffff
-        $meta = ImageProxyService::cardBackdrop($proxyUrl);
-        $this->assertNotNull($meta['bg']);
-        $this->assertNotSame('#ffffff', $meta['bg']);
-
         imagedestroy($out);
         $this->cleanupCachedFiles($proxyUrl);
     }
@@ -203,15 +198,11 @@ class ImageProxyTest extends TestCase
         $center = imagecolorat($out, 240, 240);
         $this->assertLessThanOrEqual(210, $center & 0xFF);
 
-        $meta = ImageProxyService::cardBackdrop($proxyUrl);
-        $this->assertSame('#ffffff', $meta['bg']);
-        $this->assertFalse($meta['dark']);
-
         imagedestroy($out);
         $this->cleanupCachedFiles($proxyUrl);
     }
 
-    public function test_extracts_studio_grey_backdrop_sidecar_for_monolithic_card_fill(): void
+    public function test_studio_fill_is_cached_in_webp_without_a_separate_background_file(): void
     {
         $src = imagecreatetruecolor(300, 400);
         $grey = imagecolorallocate($src, 228, 230, 233);
@@ -230,12 +221,16 @@ class ImageProxyTest extends TestCase
         ]);
 
         $proxyUrl = $this->trackProxyUrl(ImageProxyService::url($remoteUrl, 'card'));
-        $this->get($proxyUrl)->assertOk();
-
-        $meta = ImageProxyService::cardBackdrop($proxyUrl);
-        $this->assertNotNull($meta['bg']);
-        $this->assertFalse($meta['dark']);
-        $this->assertGreaterThan(215, hexdec(substr((string) $meta['bg'], 1, 2)));
+        $bytes = $this->get($proxyUrl)->assertOk()->getContent();
+        $path = app(ImageProxyService::class)->buildCachePath('card', $remoteUrl);
+        $this->assertSame($bytes, file_get_contents($path));
+        $this->assertFileDoesNotExist(substr($path, 0, -5).'.bg');
+        $out = imagecreatefromstring($bytes);
+        foreach ([2, 477] as $x) {
+            $this->assertEqualsWithDelta(228, (imagecolorat($out, $x, 240) >> 16) & 255, 6);
+        }
+        $this->assertSame($bytes, $this->get(ImageProxyService::url($remoteUrl))->assertOk()->getContent());
+        Http::assertSentCount(1);
 
         $this->cleanupCachedFiles($proxyUrl);
     }

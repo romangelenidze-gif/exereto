@@ -25,9 +25,6 @@ class ImageProxyService
 
     private const MAX_SOURCE_PIXELS = 16777216;
 
-    /** @var array<string, array{bg: ?string, dark: bool}> */
-    private static array $backdropMemo = [];
-
     /** @var array<string, array{0: string, 1: string}> */
     private static array $pendingWarm = [];
 
@@ -163,56 +160,6 @@ class ImageProxyService
         }
     }
 
-    /**
-     * Быстро читает предвычисленный фоновый цвет карточки из sidecar-файла .bg (7 байт, 0 HTTP).
-     *
-     * @return array{bg: ?string, dark: bool}
-     */
-    public static function cardBackdrop(?string $proxyUrl): array
-    {
-        $url = (string) $proxyUrl;
-        if ($url === '') {
-            return ['bg' => null, 'dark' => false];
-        }
-
-        if (isset(self::$backdropMemo[$url])) {
-            return self::$backdropMemo[$url];
-        }
-
-        if (! preg_match('#^/'.self::CACHE_ROOT.'/(card)/([a-f0-9]{2})/([a-f0-9]{2})/([a-f0-9]{40})\.webp#', $url, $m)) {
-            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
-        }
-
-        $bgPath = public_path(self::CACHE_ROOT."/{$m[1]}/{$m[2]}/{$m[3]}/{$m[4]}.bg");
-        if (! is_file($bgPath)) {
-            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
-        }
-
-        $hex = trim((string) @file_get_contents($bgPath));
-        if (! preg_match('/^#[a-f0-9]{6}$/i', $hex)) {
-            return self::$backdropMemo[$url] = ['bg' => null, 'dark' => false];
-        }
-
-        return self::$backdropMemo[$url] = [
-            'bg' => strtolower($hex),
-            'dark' => self::isDarkHex($hex),
-        ];
-    }
-
-    public static function isDarkHex(string $hex): bool
-    {
-        $clean = ltrim($hex, '#');
-        if (strlen($clean) !== 6) {
-            return false;
-        }
-        $r = hexdec(substr($clean, 0, 2));
-        $g = hexdec(substr($clean, 2, 2));
-        $b = hexdec(substr($clean, 4, 2));
-        $luma = (0.299 * $r) + (0.587 * $g) + (0.114 * $b);
-
-        return $luma < 148.0;
-    }
-
     public static function sign(string $preset, string $sourceUrl): string
     {
         $key = (string) config('app.key', 'exereto-img-proxy');
@@ -297,16 +244,16 @@ class ImageProxyService
                 return null;
             }
 
-            $result = $this->processBinaryWithMeta($binary, $preset);
-            if ($result === null) {
+            $webp = $this->processBinary($binary, $preset);
+            if ($webp === null) {
                 Cache::put($failKey, 1, 1800);
 
                 return null;
             }
 
-            $this->publishImage($destPath, $result);
+            $this->writeAtomic($destPath, $webp);
 
-            return $result['webp'];
+            return $webp;
         } finally {
             if ($acquired) {
                 $lock->release();
@@ -348,38 +295,12 @@ class ImageProxyService
 
     public function cacheFromBinary(string $binary, string $preset, string $destPath): bool
     {
-        $result = $this->processBinaryWithMeta($binary, $preset);
-        if ($result === null) {
-            return false;
-        }
+        $webp = $this->processBinary($binary, $preset);
 
-        return $this->publishImage($destPath, $result);
-    }
-
-    /** @param array{webp: string, bg: ?string} $result */
-    private function publishImage(string $destPath, array $result): bool
-    {
-        if (! $this->writeAtomic($destPath, $result['webp'])) {
-            return false;
-        }
-        if ($result['bg'] !== null && str_ends_with($destPath, '.webp')) {
-            $this->writeAtomic(substr($destPath, 0, -5).'.bg', $result['bg']);
-        }
-
-        return true;
+        return $webp !== null && $this->writeAtomic($destPath, $webp);
     }
 
     public function processBinary(string $binary, string $preset): ?string
-    {
-        $res = $this->processBinaryWithMeta($binary, $preset);
-
-        return $res['webp'] ?? null;
-    }
-
-    /**
-     * @return array{webp: string, bg: ?string}|null
-     */
-    private function processBinaryWithMeta(string $binary, string $preset): ?array
     {
         if (! function_exists('imagecreatefromstring') || ! function_exists('imagewebp')) {
             return null;
@@ -403,14 +324,10 @@ class ImageProxyService
         }
 
         $cfg = self::PRESETS[$preset] ?? self::PRESETS['card'];
-        $bgHex = null;
 
         if (in_array($preset, ['card', 'chip'], true)) {
             $canvas = $this->buildSmartCardCanvas($src, (int) $cfg['max']);
             imagedestroy($src);
-            if ($preset === 'card' && $canvas !== false) {
-                $bgHex = $this->extractCardBackdropHex($canvas);
-            }
         } else {
             $scale = min(1.0, (int) $cfg['max'] / max($srcW, $srcH));
             $dstW = max(1, (int) round($srcW * $scale));
@@ -443,7 +360,7 @@ class ImageProxyService
             return null;
         }
 
-        return ['webp' => $webp, 'bg' => $bgHex];
+        return $webp;
     }
 
     private function canDecode(string $binary): bool
@@ -831,42 +748,6 @@ class ImageProxyService
         ];
     }
 
-    private function extractCardBackdropHex(\GdImage $canvas): string
-    {
-        $w = imagesx($canvas);
-        $h = imagesy($canvas);
-
-        $bottomSamples = [];
-        $yBottom = max(0, $h - 4);
-        for ($i = 0; $i < 14; $i++) {
-            $x = (int) round(($w - 1) * (0.04 + 0.92 * ($i / 13)));
-            $rgb = imagecolorat($canvas, $x, $yBottom);
-            $bottomSamples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
-        }
-
-        [$bR, $bG, $bB, $bMatches] = $this->medianAndCohesion($bottomSamples, 22);
-        if ($bMatches >= 10) {
-            return $this->formatBackdropHex($bR, $bG, $bB);
-        }
-
-        $sideSamples = [];
-        $xs = [min($w - 1, 4), min($w - 1, 14), max(0, $w - 15), max(0, $w - 5)];
-        for ($i = 0; $i < 5; $i++) {
-            $y = (int) round(($h - 1) * (0.58 + 0.38 * ($i / 4)));
-            foreach ($xs as $x) {
-                $rgb = imagecolorat($canvas, $x, $y);
-                $sideSamples[] = [($rgb >> 16) & 0xFF, ($rgb >> 8) & 0xFF, $rgb & 0xFF];
-            }
-        }
-
-        [$sR, $sG, $sB, $sMatches] = $this->medianAndCohesion($sideSamples, 24);
-        if ($sMatches >= 12) {
-            return $this->formatBackdropHex($sR, $sG, $sB);
-        }
-
-        return $this->formatBackdropHex($bR, $bG, $bB);
-    }
-
     /**
      * @param  array<int, array{0: int, 1: int, 2: int}>  $samples
      * @return array{0: int, 1: int, 2: int, 3: int}
@@ -892,15 +773,6 @@ class ImageProxyService
         }
 
         return [$medR, $medG, $medB, $matches];
-    }
-
-    private function formatBackdropHex(int $r, int $g, int $b): string
-    {
-        if ($r >= 247 && $g >= 247 && $b >= 247) {
-            return '#ffffff';
-        }
-
-        return sprintf('#%02x%02x%02x', max(0, min(255, $r)), max(0, min(255, $g)), max(0, min(255, $b)));
     }
 
     private function isMostlyWhiteBackground(\GdImage $img): bool
