@@ -46,6 +46,12 @@ final readonly class CatalogFilters
         return new self($display, $filters, max(1, $request->integer('page')), max(1, (int) config('feeds.search_limit', 24)));
     }
 
+    /** @param non-empty-list<string> $names */
+    public function forBrand(array $names): self
+    {
+        return new self([...$this->display, 'brands' => []], [...$this->filters, 'brands' => $names], $this->page, $this->perPage);
+    }
+
     public function hasConstraints(): bool
     {
         foreach (Arr::except($this->filters, ['sort']) as $value) {

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\BrandDirectory;
 use App\Services\FeedCategoryTiles;
 use Generator;
 use Illuminate\Console\Command;
@@ -104,6 +105,9 @@ class GenerateSitemap extends Command
     private function paths(FeedCategoryTiles $tiles, int $limit): Generator
     {
         yield from ['', '/help', '/terms', '/privacy'];
+        foreach (BrandDirectory::populatedSlugs($tiles) as $slug) {
+            yield '/brand/'.$slug;
+        }
         foreach ($tiles->populatedCategorySlugs() as $slug) {
             if (preg_match('/^[a-z0-9-]+$/D', $slug)) {
                 yield '/category/'.$slug;

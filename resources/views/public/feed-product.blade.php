@@ -212,7 +212,13 @@
         <!-- Информация -->
         <div class="apple-pdp-info">
 
-            <p class="apple-pdp-brand">{{ $product->brand }}</p>
+            <p class="apple-pdp-brand">
+                @if($brandUrl = \App\Services\Catalog\BrandDirectory::urlFor($product->brand))
+                    <a href="{{ $brandUrl }}">{{ $product->brand }}</a>
+                @else
+                    {{ $product->brand }}
+                @endif
+            </p>
             <h1 class="apple-pdp-title">{{ $title }}</h1>
 
             <div class="flex flex-wrap items-center gap-2 pt-1">

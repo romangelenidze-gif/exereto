@@ -3,6 +3,7 @@
 @php
     $searchBaseUrl = route('product-search');
     $brandsApiUrl = route('brands.index');
+    $brandUrls = array_map(fn ($slug) => route('brand.show', ['slug' => $slug]), \App\Services\Catalog\BrandDirectory::slugsByName());
     $initialCount = (int) ($totalCount ?? count($brands));
 @endphp
 
@@ -16,6 +17,7 @@
             loaded: {{ count($brands) > 0 ? 'true' : 'false' }},
             loading: false,
             loadError: false,
+            brandUrls: @js($brandUrls),
             searchBaseUrl: @js($searchBaseUrl),
             brandsApiUrl: @js($brandsApiUrl),
             letters: [],
@@ -107,6 +109,8 @@
                 });
             },
             brandUrl(name) {
+                const key = name.trim().toLowerCase();
+                if (Object.hasOwn(this.brandUrls, key)) return this.brandUrls[key];
                 return this.searchBaseUrl + '?q=' + encodeURIComponent(name);
             },
             get visibleBrands() {

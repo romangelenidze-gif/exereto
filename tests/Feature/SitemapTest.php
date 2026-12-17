@@ -26,6 +26,7 @@ class SitemapTest extends TestCase
         foreach (['SHOWN' => [], 'HIDDEN' => ['cascade_hidden' => true], 'GONE' => ['is_active' => false],
             'EMPTY' => ['in_stock' => false], 'BAD/URL' => [], 'SECOND' => []] as $sku => $flags) {
             DB::table('feed_products')->insert($flags + [
+                'brand' => $sku === 'SHOWN' ? 'RAY BAN' : ($flags ? 'Nike' : 'Other'),
                 'category_id' => $sku === 'SHOWN' ? $boots : ($flags ? $empty : null),
                 'gender' => 'kids', 'discount_percent' => 10,
                 'feed' => 'demo', 'sku' => $sku, 'name' => 'Sample', 'price' => 10,
@@ -46,6 +47,8 @@ class SitemapTest extends TestCase
         $this->assertSame($urls, array_unique($urls));
         $this->assertCount(6, array_filter($urls, fn (string $url): bool => str_contains($url, '/product/')));
         foreach (['', '/ru', '/ka'] as $prefix) {
+            $this->assertContains(url($prefix.'/brand/ray-ban'), $urls);
+            $this->assertNotContains(url($prefix.'/brand/nike'), $urls);
             $this->assertNotContains(url($prefix.'/category/empty'), $urls);
             foreach (['/categories', '/category/boots', '/category/shoes', '/category/kids', '/category/sales-offers', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
                 $this->assertContains(url($prefix.$path), $urls);

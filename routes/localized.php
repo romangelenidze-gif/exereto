@@ -3,6 +3,7 @@
 use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BrandController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\FeedCategoryController;
 use App\Http\Controllers\FeedProductController;
@@ -28,6 +29,8 @@ Route::get('/product/{feed}/{sku}', [FeedProductController::class, 'show'])
     ->where('feed', '[a-z0-9\-]+')
     ->where('sku', '[A-Za-z0-9\-_.]+')
     ->name('feed-product.show');
+
+Route::get('/brand/{slug}', [BrandController::class, 'show'])->where('slug', '[a-z0-9-]+')->name('brand.show');
 
 Route::get('/categories', [FeedCategoryController::class, 'index'])->name('categories.index');
 

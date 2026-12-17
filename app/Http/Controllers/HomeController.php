@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Catalog\BrandDirectory;
 use App\Services\CurrencyService;
-use App\Services\FeedCategoryTiles;
 use App\Services\HomeShowcaseBlocks;
 use App\Services\HomeShowcaseService;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +20,6 @@ class HomeController extends Controller
 
     public function index(
         Request $request,
-        FeedCategoryTiles $categoryTiles,
         HomeShowcaseBlocks $blocks,
         HomeShowcaseService $showcase,
         CurrencyService $currency
@@ -28,7 +27,7 @@ class HomeController extends Controller
         $locale = app()->getLocale();
         $currencyCode = $currency->code();
 
-        $heroMeta = $this->getHeroMeta($locale, $categoryTiles, $showcase);
+        $heroMeta = $this->getHeroMeta($locale, $showcase);
         $topShowcaseHtml = $this->renderShowcaseSlice(
             'top',
             $locale,
@@ -68,12 +67,12 @@ class HomeController extends Controller
     /**
      * @return array{popularBrands: array<int, array<string, mixed>>, totalBrandsCount: int, maxCatalogDiscount: int}
      */
-    private function getHeroMeta(string $locale, FeedCategoryTiles $categoryTiles, HomeShowcaseService $showcase): array
+    private function getHeroMeta(string $locale, HomeShowcaseService $showcase): array
     {
         return Cache::remember(
             "home.hero_meta.v1.{$locale}",
             now()->addMinutes(self::HTML_CACHE_TTL_MINUTES),
-            function () use ($categoryTiles, $showcase): array {
+            function () use ($showcase): array {
                 $allBrandsIndex = $showcase->getAllBrandsIndex();
                 $totalBrandsCount = count($allBrandsIndex);
 
@@ -86,7 +85,7 @@ class HomeController extends Controller
                 }
 
                 return [
-                    'popularBrands' => $this->buildPopularBrandPills($categoryTiles, $allBrandsIndex),
+                    'popularBrands' => $this->buildPopularBrandPills($allBrandsIndex),
                     'totalBrandsCount' => $totalBrandsCount,
                     'maxCatalogDiscount' => $maxCatalogDiscount,
                 ];
@@ -145,7 +144,7 @@ class HomeController extends Controller
      * @param  array<int, array{n: string, c: int, d: int}>  $allBrandsIndex
      * @return array<int, array{name: string, url: string, image: string, dark: bool}>
      */
-    private function buildPopularBrandPills(FeedCategoryTiles $categoryTiles, array $allBrandsIndex): array
+    private function buildPopularBrandPills(array $allBrandsIndex): array
     {
         $curated = [
             ['name' => 'Adidas', 'image' => '/images/brands/adidas.webp', 'dark' => false],
@@ -165,23 +164,10 @@ class HomeController extends Controller
         $pills = [];
         foreach ($curated as $item) {
             $brandName = $item['name'];
-            $family = $categoryTiles->resolveMatchingBrands($brandName);
-            if ($family === []) {
-                $family = [$brandName];
-            }
-
-            $exists = false;
-            foreach ($family as $member) {
-                if (isset($availableLower[mb_strtolower($member)])) {
-                    $exists = true;
-                    break;
-                }
-            }
-
-            if ($exists) {
+            if (isset($availableLower[mb_strtolower($brandName)])) {
                 $pills[] = [
                     'name' => $brandName,
-                    'url' => route('product-search', ['q' => $brandName]),
+                    'url' => BrandDirectory::urlFor($brandName),
                     'image' => $item['image'],
                     'dark' => $item['dark'],
                 ];
