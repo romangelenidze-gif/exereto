@@ -6,7 +6,7 @@
             @else
                 <span class="app-text-xs">exereto — {{ __('Бренды') }}</span>
             @endif
-            <h1 class="brand-name" style="--letters: {{ mb_strlen($pageTitle) }}">{{ $pageTitle }}</h1>
+            <h1 class="brand-name" style="--letters: {{ mb_strlen($pageTitle) }}; --longest-word: {{ max(array_map('mb_strlen', explode(' ', $pageTitle))) }}">{{ $pageTitle }}</h1>
             <div class="flex flex-wrap items-baseline" style="gap: 4px 12px">
                 <h2>{{ $brandCategory['label'] ?? __('Все товары') }}</h2>
                 <span id="catalog-count-slot" class="app-text-sub text-[#6e6e73]">
@@ -36,7 +36,7 @@
     .brand-intro { container-type: inline-size; }
     .brand-masthead .brand-name {
         font-size: 40px;
-        font-size: min(5.75rem, 16vw, max(2.25rem, calc(142cqi / var(--letters))));
+        font-size: min(5.75rem, 16vw, calc(142cqi / var(--longest-word)), max(2.25rem, calc(142cqi / var(--letters))));
         font-weight: 750;
         letter-spacing: -.055em;
         line-height: 1;

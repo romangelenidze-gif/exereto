@@ -49,6 +49,29 @@ class BrandPageTest extends TestCase
         }
     }
 
+    public function test_cosmetics_aliases_share_a_storefront_without_matching_similar_names(): void
+    {
+        $this->product('MAC', 'LIP');
+        $this->product('MAC Cosmetics', 'EYE');
+        $this->product('MAC Studio', 'OTHER');
+
+        $this->get('/ru/brand/mac-cosmetics')->assertOk()
+            ->assertViewHas('categoryCanonical', url('/ru/brand/mac-cosmetics'))
+            ->assertSee('/ru/product/demo/LIP')->assertSee('/ru/product/demo/EYE')
+            ->assertDontSee('/product/demo/OTHER');
+    }
+
+    public function test_ralph_lauren_lines_have_separate_storefronts(): void
+    {
+        $this->product('Polo Ralph Lauren', 'POLO');
+        $this->product('LAUREN RALPH LAUREN', 'LAUREN');
+
+        $this->get('/brand/polo-ralph-lauren')->assertOk()
+            ->assertSee('/product/demo/POLO')->assertDontSee('/product/demo/LAUREN');
+        $this->get('/brand/lauren-ralph-lauren')->assertOk()
+            ->assertSee('/product/demo/LAUREN')->assertDontSee('/product/demo/POLO');
+    }
+
     public function test_brand_is_locked_for_filters_and_json_pagination(): void
     {
         $this->product('GUESS', 'ONE');
