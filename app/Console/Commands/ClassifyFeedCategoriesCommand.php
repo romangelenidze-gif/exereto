@@ -3,8 +3,10 @@
 namespace App\Console\Commands;
 
 use App\Services\Feeds\CategoryTaxonomy;
+use App\Services\Feeds\FeedCategoryMappings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class ClassifyFeedCategoriesCommand extends Command
 {
@@ -16,30 +18,36 @@ class ClassifyFeedCategoriesCommand extends Command
 
     protected $description = 'Засевает дерево категорий L1->L2->L3, заполняет feed_category_mappings и обновляет feed_products.category_id';
 
-    public function handle(CategoryTaxonomy $taxonomy): int
+    public function handle(CategoryTaxonomy $taxonomy, FeedCategoryMappings $mappings): int
     {
+        $feedFilter = $this->option('feed');
+        if ($feedFilter !== null) {
+            $feedFilter = strtolower(trim((string) $feedFilter));
+            if ($feedFilter === '' || mb_strlen($feedFilter) > 32) {
+                $this->error('Укажите корректное имя фида.');
+
+                return self::FAILURE;
+            }
+        }
+
         $this->info('1/4. Обновление дерева категорий (L1 -> L2 -> L3)...');
         $slugToId = $taxonomy->seed();
         $this->line('Активных категорий в дереве: '.count($slugToId));
 
-        if ($importPath = $this->option('import-mappings')) {
-            $this->importVerifiedMappings((string) $importPath, $slugToId);
-        }
+        if ($this->option('import-mappings') !== null) {
+            try {
+                $count = $mappings->importVerified((string) $this->option('import-mappings'), $slugToId, $feedFilter);
+            } catch (InvalidArgumentException $exception) {
+                $this->error($exception->getMessage());
 
-        $feedFilter = $this->option('feed') ? (string) $this->option('feed') : null;
+                return self::FAILURE;
+            }
+            $this->info("Импортировано подтверждённых маппингов: {$count}");
+        }
 
         $this->info('2/4. Классификация уникальных category_path в feed_category_mappings...');
-        $existingByKey = [];
-        $existingByHash = [];
-
-        $existingQuery = DB::table('feed_category_mappings');
-        if ($feedFilter) {
-            $existingQuery->where('feed', $feedFilter);
-        }
-        foreach ($existingQuery->get() as $row) {
-            $existingByKey[$row->feed.'|'.$row->raw_category_path] = $row;
-            $existingByHash[$row->feed.'|'.$row->path_hash] = $row;
-        }
+        $existingByHash = $mappings->existing($feedFilter);
+        $verified = [];
 
         $pathsQuery = DB::table('feed_products')
             ->select('feed', 'category_path', DB::raw('COUNT(*) as cnt'))
@@ -49,13 +57,13 @@ class ClassifyFeedCategoriesCommand extends Command
             ->groupBy('feed', 'category_path')
             ->orderByDesc('cnt');
 
-        if ($feedFilter) {
+        if ($feedFilter !== null) {
             $pathsQuery->where('feed', $feedFilter);
         }
 
         $pathRows = $pathsQuery->get();
         $now = now();
-        $resolvedMap = []; // [feed][raw_path] => category_id
+        $resolvedMap = [];
         $fallbacks = [];
         $fallbackCategories = DB::table('categories')->pluck('id', 'slug')->all();
         $unmapped = [];
@@ -66,12 +74,11 @@ class ClassifyFeedCategoriesCommand extends Command
         foreach ($pathRows as $p) {
             $feed = (string) $p->feed;
             $rawPath = trim((string) $p->category_path);
-            $lookupKey = $feed.'|'.$rawPath;
-            $hash = md5($feed.'|'.mb_strtolower(trim($rawPath)));
-            $existing = $existingByKey[$lookupKey] ?? ($existingByHash[$feed.'|'.$hash] ?? null);
+            $hash = FeedCategoryMappings::hash($feed, $rawPath);
+            $existing = $existingByHash[$hash] ?? null;
 
             if ($existing && (int) $existing->is_verified === 1 && $existing->category_id) {
-                $resolvedMap[$feed][$rawPath] = (int) $existing->category_id;
+                $verified[$hash] = (int) $existing->category_id;
                 $verifiedKept++;
 
                 continue;
@@ -87,9 +94,9 @@ class ClassifyFeedCategoriesCommand extends Command
                     'count' => (int) $p->cnt,
                 ];
 
-                $fallbacks[$feed][$rawPath] = $this->guessCategoryId($rawPath, $fallbackCategories);
+                $fallbacks[$hash] = $this->guessCategoryId($rawPath, $fallbackCategories);
             } else {
-                $resolvedMap[$feed][$rawPath] = $catId;
+                $resolvedMap[$hash] = $catId;
             }
 
             if ($existing) {
@@ -104,7 +111,7 @@ class ClassifyFeedCategoriesCommand extends Command
                     'feed' => $feed,
                     'path_hash' => $hash,
                     'raw_category_path' => mb_substr($rawPath, 0, 500),
-                    'category_id' => $catId ?? $fallbacks[$feed][$rawPath],
+                    'category_id' => $catId ?? $fallbacks[$hash],
                     'gender_override' => null,
                     'is_verified' => 0,
                     'created_at' => $now,
@@ -136,7 +143,7 @@ class ClassifyFeedCategoriesCommand extends Command
             ->where('is_active', 1)
             ->orderBy('id');
 
-        if ($feedFilter) {
+        if ($feedFilter !== null) {
             $prodQuery->where('feed', $feedFilter);
         }
 
@@ -165,13 +172,16 @@ class ClassifyFeedCategoriesCommand extends Command
         $jeansId = $slugToId['jeans'] ?? null;
         $shortsId = $slugToId['shorts'] ?? null;
 
-        $prodQuery->chunkById(2000, function ($rows) use ($resolvedMap, $fallbacks, $taxonomy, $slugToId, $pantsId, $jeansId, $shortsId, &$pendingUpdates, $flushUpdates): void {
+        $prodQuery->chunkById(2000, function ($rows) use ($verified, $resolvedMap, $fallbacks, $taxonomy, $slugToId, $pantsId, $jeansId, $shortsId, &$pendingUpdates, $flushUpdates): void {
             foreach ($rows as $row) {
                 $feed = (string) $row->feed;
                 $path = trim((string) ($row->category_path ?? ''));
 
-                if ($path !== '' && isset($resolvedMap[$feed][$path])) {
-                    $newCatId = $resolvedMap[$feed][$path];
+                $hash = FeedCategoryMappings::hash($feed, $path);
+                if (isset($verified[$hash])) {
+                    $newCatId = $verified[$hash];
+                } elseif (isset($resolvedMap[$hash])) {
+                    $newCatId = $resolvedMap[$hash];
                 } else {
                     // Фолбэк по названию товара (актуально для пустых category_path вроде energiers)
                     $slug = $taxonomy->classifySlug($feed, $path, (string) ($row->name ?? ''));
@@ -179,7 +189,7 @@ class ClassifyFeedCategoriesCommand extends Command
                 }
 
                 // Refine generic Pants paths (Stradivarius/Notos/Modivo) into jeans or shorts by title
-                if ($pantsId !== null && $newCatId === $pantsId) {
+                if (! isset($verified[$hash]) && $pantsId !== null && $newCatId === $pantsId) {
                     $nameLower = mb_strtolower((string) ($row->name ?? ''));
                     if ($shortsId !== null && preg_match('/(\x{03C3}\x{03BF}\x{03C1}\x{03C4}[\x{03C3}\x{03C2}]|\x{03B2}\x{03B5}\x{03C1}\x{03BC}\x{03BF}[\x{03C5}\x{03CD}]\x{03B4}|\bshorts?\b)/u', $nameLower)) {
                         $newCatId = $shortsId;
@@ -190,7 +200,7 @@ class ClassifyFeedCategoriesCommand extends Command
 
                 // Legacy tile hints only fill gaps after path and title classification.
                 if ($newCatId === null && $row->category_id === null) {
-                    $newCatId = $fallbacks[$feed][$path] ?? null;
+                    $newCatId = $fallbacks[$hash] ?? null;
                 }
 
                 if ($newCatId !== null && (int) ($row->category_id ?? 0) !== $newCatId) {
@@ -238,76 +248,13 @@ class ClassifyFeedCategoriesCommand extends Command
     }
 
     /**
-     * @param  array<string, int>  $slugToId
-     */
-    private function importVerifiedMappings(string $path, array $slugToId): void
-    {
-        $resolved = is_file($path) ? $path : base_path($path);
-        if (! is_file($resolved)) {
-            $this->warn("Файл маппингов не найден: {$path}");
-
-            return;
-        }
-
-        $data = json_decode((string) file_get_contents($resolved), true);
-        if (! is_array($data)) {
-            $this->warn('Невалидный JSON в файле маппингов.');
-
-            return;
-        }
-
-        $now = now();
-        $count = 0;
-
-        foreach ($data as $item) {
-            if (! is_array($item)) {
-                continue;
-            }
-            $feed = strtolower(trim((string) ($item['feed'] ?? '')));
-            $rawPath = trim((string) ($item['path'] ?? $item['raw_category_path'] ?? ''));
-            $slug = trim((string) ($item['slug'] ?? ''));
-            if ($feed === '' || $rawPath === '' || ! isset($slugToId[$slug])) {
-                continue;
-            }
-
-            $hash = md5($feed.'|'.mb_strtolower($rawPath));
-            $existing = DB::table('feed_category_mappings')
-                ->where('feed', $feed)
-                ->where('raw_category_path', $rawPath)
-                ->first(['id']);
-
-            if ($existing) {
-                DB::table('feed_category_mappings')->where('id', $existing->id)->update([
-                    'category_id' => $slugToId[$slug],
-                    'is_verified' => 1,
-                    'updated_at' => $now,
-                ]);
-            } else {
-                DB::table('feed_category_mappings')->insertOrIgnore([
-                    'feed' => $feed,
-                    'path_hash' => $hash,
-                    'raw_category_path' => mb_substr($rawPath, 0, 500),
-                    'category_id' => $slugToId[$slug],
-                    'gender_override' => null,
-                    'is_verified' => 1,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-            }
-            $count++;
-        }
-
-        $this->info("Импортировано подтверждённых маппингов: {$count}");
-    }
-
-    /**
      * @param  array<int, array{feed:string, path:string, count:int}>  $unmapped
      */
     private function printReport(?string $feedFilter, array $unmapped): void
     {
         $sql = 'SELECT feed, COUNT(*) as total, SUM(CASE WHEN category_id IS NOT NULL THEN 1 ELSE 0 END) as mapped FROM feed_products WHERE is_active = 1';
         $params = [];
-        if ($feedFilter) {
+        if ($feedFilter !== null) {
             $sql .= ' AND feed = ?';
             $params[] = $feedFilter;
         }
@@ -327,10 +274,10 @@ class ClassifyFeedCategoriesCommand extends Command
             LEFT JOIN categories c3 ON c3.id = fp.category_id
             LEFT JOIN categories c2 ON c2.id = c3.parent_id
             LEFT JOIN categories c1 ON c1.id = c2.parent_id
-            WHERE fp.is_active = 1
+            WHERE fp.is_active = 1'.($feedFilter !== null ? ' AND fp.feed = ?' : '').'
             GROUP BY l1_slug
             ORDER BY cnt DESC
-        ');
+        ', $params);
         $this->table(['L1 Department', 'Products'], array_map(fn ($r) => [$r->l1_slug, $r->cnt], $l1Rows));
 
         if ($unmapped !== []) {

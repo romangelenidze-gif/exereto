@@ -147,6 +147,59 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertNotNull(DB::table('feed_products')->where('feed', 'demo')->value('category_id'));
     }
 
+    public function test_verified_mappings_survive_title_rules_and_are_scoped_to_the_requested_feed(): void
+    {
+        $this->product(1, ['category_path' => 'Pants', 'name' => 'Denim Jeans']);
+        $this->product(2, ['category_path' => 'PANTS', 'name' => 'Shorts']);
+        $this->product(3, ['category_path' => 'Cargo pants', 'name' => 'Denim Jeans']);
+        $this->product(4, ['category_path' => 'Pants', 'feed' => 'other']);
+        $options = ['--feed' => 'demo', '--skip-report' => true];
+        $this->artisan('feeds:classify-categories', $options)->assertSuccessful();
+        $path = tempnam(sys_get_temp_dir(), 'category-map-');
+        try {
+            file_put_contents($path, json_encode([
+                ['feed' => 'demo', 'path' => ' pants ', 'slug' => 'pants'],
+                ['feed' => 'other', 'path' => 'Pants', 'slug' => 'shorts'],
+            ]));
+            $this->artisan('feeds:classify-categories', $options + ['--import-mappings' => $path])->assertSuccessful();
+            $this->artisan('feeds:classify-categories', $options)->assertSuccessful();
+        } finally {
+            unlink($path);
+        }
+
+        $categories = DB::table('categories')->pluck('id', 'slug');
+        $this->assertDatabaseMissing('feed_category_mappings', ['feed' => 'other']);
+        $this->assertDatabaseHas('feed_category_mappings', ['feed' => 'demo', 'path_hash' => md5('demo|pants'), 'is_verified' => 1]);
+        $ids = DB::table('feed_products')->pluck('category_id', 'sku');
+        $this->assertSame($categories['pants'], $ids[1]);
+        $this->assertSame($categories['pants'], $ids[2]);
+        $this->assertSame($categories['jeans'], $ids[3]);
+        $this->assertNull($ids[4]);
+    }
+
+    public function test_invalid_mapping_file_stops_classification_without_partial_overrides(): void
+    {
+        $this->product(1, ['category_path' => 'Pants']);
+        $path = tempnam(sys_get_temp_dir(), 'category-map-');
+        try {
+            file_put_contents($path, json_encode([
+                ['feed' => 'demo', 'path' => 'Pants', 'slug' => 'jeans'],
+                ['feed' => 'demo', 'path' => 'Other', 'slug' => 'unknown-slug'],
+            ]));
+            $this->artisan('feeds:classify-categories', ['--import-mappings' => $path, '--skip-report' => true])->assertFailed();
+            file_put_contents($path, json_encode([
+                ['feed' => 'demo', 'path' => 'Pants', 'slug' => 'jeans'],
+                ['feed' => 'demo', 'path' => ' pants ', 'slug' => 'shorts'],
+            ]));
+            $this->artisan('feeds:classify-categories', ['--import-mappings' => $path, '--skip-report' => true])->assertFailed();
+            $this->artisan('feeds:classify-categories', ['--feed' => '  '])->assertFailed();
+        } finally {
+            unlink($path);
+        }
+        $this->assertDatabaseMissing('feed_category_mappings', ['feed' => 'demo']);
+        $this->assertDatabaseHas('feed_products', ['feed' => 'demo', 'category_id' => null]);
+    }
+
     public function test_translation_scan_is_read_only_and_classification_batches_fallbacks(): void
     {
         config(['home_categories.tiles' => [['slug' => 'dresses', 'where' => ['category_path' => ['ZZGallery']]]]]);
