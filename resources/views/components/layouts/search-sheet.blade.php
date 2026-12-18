@@ -1,4 +1,4 @@
-@props(['initialQuery' => ''])
+@props(['initialQuery' => '', 'showMobileCategories' => false])
 @php
     $quickQueries = $quickQueries ?? ['adidas', 'New Balance', 'Guess', 'Ray-Ban', 'Samsonite', 'LEGO'];
 @endphp
@@ -318,6 +318,16 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                                 </svg>
                             </button>
+                            @if($showMobileCategories)
+                                <button type="button" aria-label="{{ __('Категории') }}"
+                                        @click.stop="closeSearch(); $dispatch('open-categories')"
+                                        class="lg:hidden flex items-center gap-1 shrink-0 h-10 px-2 text-[13px] font-medium">
+                                    <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16" />
+                                    </svg>
+                                    <span>{{ __('Категории') }}</span>
+                                </button>
+                            @endif
                         </form>
                     </div>
                 </div>
