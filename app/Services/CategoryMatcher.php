@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class CategoryMatcher
 {
@@ -63,6 +63,7 @@ class CategoryMatcher
                     return null;
                 }
                 $gender = $g;
+
                 continue;
             }
 
@@ -71,6 +72,7 @@ class CategoryMatcher
                     return null;
                 }
                 $type = $t;
+
                 continue;
             }
 
@@ -79,6 +81,7 @@ class CategoryMatcher
                     return null;
                 }
                 $keywordTile = $slug;
+
                 continue;
             }
 
@@ -139,7 +142,7 @@ class CategoryMatcher
             $entries = $this->haystack($tile, $config[$tile['slug']] ?? []);
 
             foreach ($tokens as $token) {
-                if (!$this->prefixMatchesAny($token, $entries)) {
+                if (! $this->prefixMatchesAny($token, $entries)) {
                     continue 2;
                 }
             }
@@ -176,16 +179,16 @@ class CategoryMatcher
 
                     $entries = $this->haystack($tile, $tileCfg);
                     foreach ($restTokens as $rt) {
-                        if (!$this->prefixMatchesAny($rt, $entries)) {
+                        if (! $this->prefixMatchesAny($rt, $entries)) {
                             continue 2;
                         }
                     }
 
-                    $lowerSub = mb_strtolower(mb_substr($tile['label'], 0, 1)) . mb_substr($tile['label'], 1);
-                    $combinedLabel = trim($genderWord . ' ' . $lowerSub);
+                    $lowerSub = mb_strtolower(mb_substr($tile['label'], 0, 1)).mb_substr($tile['label'], 1);
+                    $combinedLabel = trim($genderWord.' '.$lowerSub);
 
                     $out[] = [
-                        'slug' => $gender . '-' . $tile['slug'],
+                        'slug' => $gender.'-'.$tile['slug'],
                         'label' => $combinedLabel,
                         'count' => $tile['count'],
                         'url' => route('product-search', ['q' => $combinedLabel]),
@@ -220,7 +223,7 @@ class CategoryMatcher
         $out = [];
 
         foreach ($this->words($text) as $word) {
-            if (!$this->isBrand($word)) {
+            if (! $this->isBrand($word)) {
                 $out[] = $word;
             }
         }
@@ -260,42 +263,35 @@ class CategoryMatcher
             return null;
         }
 
-        $loader = function (): array {
-            try {
-                $rows = DB::table('categories')
-                    ->where('is_active', true)
-                    ->orderByRaw('parent_id IS NOT NULL')
-                    ->orderBy('sort_order')
-                    ->orderBy('id')
-                    ->get(['slug', 'name_en', 'name_ru', 'name_ka', 'name_el']);
-
+        $version = $this->tiles->catalogVersion();
+        try {
+            $index = Cache::remember("catalog.category_matcher_names.v2.{$version}", now()->addHours(6), function () use ($version): array {
+                $rows = $this->tiles->categoryRowsForSearch($version);
                 $byName = [];
                 $activeSlugs = [];
 
-                foreach ($rows as $r) {
-                    $slug = trim((string) ($r->slug ?? ''));
+                foreach ($rows as $row) {
+                    $slug = trim((string) ($row['slug'] ?? ''));
                     if ($slug === '') {
                         continue;
                     }
                     $activeSlugs[$slug] = true;
 
-                    foreach ([$r->name_ru, $r->name_en, $r->name_ka, $r->name_el, str_replace('-', ' ', $slug)] as $label) {
+                    foreach ([$row['name_ru'], $row['name_en'], $row['name_ka'], $row['name_el'], str_replace('-', ' ', $slug)] as $label) {
                         $key = $this->norm((string) ($label ?? ''));
-                        if ($key !== '' && !isset($byName[$key])) {
+                        if ($key !== '' && ! isset($byName[$key])) {
                             $byName[$key] = $slug;
                         }
                     }
                 }
 
                 return ['by_name' => $byName, 'slugs' => $activeSlugs];
-            } catch (\Throwable) {
-                return ['by_name' => [], 'slugs' => []];
-            }
-        };
+            });
+        } catch (QueryException $exception) {
+            report($exception);
 
-        $index = app()->runningUnitTests()
-            ? $loader()
-            : Cache::remember('catalog.category_matcher_names.v1', now()->addHours(6), $loader);
+            return null;
+        }
 
         if (isset($index['by_name'][$norm])) {
             return (string) $index['by_name'][$norm];
@@ -373,7 +369,7 @@ class CategoryMatcher
     private function matchesAny(string $token, array $entries): bool
     {
         foreach ($entries as $e) {
-            if ($e['stem'] ? str_starts_with($token, $e['v']) : ($token === $e['v'] || $token === $e['v'] . 's')) {
+            if ($e['stem'] ? str_starts_with($token, $e['v']) : ($token === $e['v'] || $token === $e['v'].'s')) {
                 return true;
             }
         }

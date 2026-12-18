@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\DB;
 
 trait BuildsCategoryTree
 {
+    private ?array $warmingCategories = null;
+
     /**
      * Плоский список верхних департаментов (для HomeController, CategoryMatcher и обратной совместимости).
      */
@@ -594,7 +596,24 @@ trait BuildsCategoryTree
         $nextVersion = $this->catalogVersion() + 1;
         $originalLocale = app()->getLocale();
 
-        Cache::forget('catalog.categories_map.v1');
+        try {
+            $this->warmingCategories = $this->readCategoriesMap();
+            $this->warmCatalogVersion($nextVersion);
+            if (! Cache::put($this->categoriesMapKey($nextVersion), $this->warmingCategories, now()->addHours(self::CACHE_HOURS))) {
+                throw new \RuntimeException('Не удалось сохранить дерево категорий.');
+            }
+            if (! Cache::forever('catalog:version', $nextVersion)) {
+                throw new \RuntimeException('Не удалось опубликовать версию каталога.');
+            }
+        } finally {
+            $this->warmingCategories = null;
+            app()->setLocale($originalLocale);
+        }
+    }
+
+    private function warmCatalogVersion(int $nextVersion): void
+    {
+        $originalLocale = app()->getLocale();
 
         Cache::put(
             "home.category_tiles.v{$nextVersion}.all",
@@ -649,7 +668,6 @@ trait BuildsCategoryTree
             array_fill_keys($this->populatedCategorySlugs(), true),
             now()->addHours(self::CACHE_HOURS)
         );
-        Cache::forever('catalog:version', $nextVersion);
     }
 
     /**
@@ -1014,64 +1032,90 @@ trait BuildsCategoryTree
         return $custom !== '' ? $custom : null;
     }
 
-    private function loadCategoriesMap(): array
+    private function loadCategoriesMap(?int $version = null): array
     {
-        return Cache::remember('catalog.categories_map.v1', now()->addHours(self::CACHE_HOURS), function () {
-            $rows = DB::table('categories')
-                ->where('is_active', 1)
-                ->orderBy('sort_order')
-                ->orderBy('id')
-                ->get(['id', 'parent_id', 'slug', 'name_en', 'name_ru', 'name_ka', 'name_el', 'custom_image_url', 'sort_order']);
+        return $this->warmingCategories ?? Cache::remember(
+            $this->categoriesMapKey($version ?? $this->catalogVersion()),
+            now()->addHours(self::CACHE_HOURS),
+            $this->readCategoriesMap(...)
+        );
+    }
 
-            $byId = [];
-            $bySlug = [];
-            $roots = [];
-            $children = [];
+    public function forgetCategoriesMap(): void
+    {
+        Cache::forget($this->categoriesMapKey($this->catalogVersion()));
+    }
 
-            foreach ($rows as $r) {
-                $item = [
-                    'id' => (int) $r->id,
-                    'parent_id' => $r->parent_id !== null ? (int) $r->parent_id : null,
-                    'slug' => (string) $r->slug,
-                    'name_en' => (string) $r->name_en,
-                    'name_ru' => (string) $r->name_ru,
-                    'name_ka' => (string) $r->name_ka,
-                    'name_el' => (string) $r->name_el,
-                    'custom_image_url' => $r->custom_image_url ?? null,
-                    'sort_order' => (int) $r->sort_order,
-                ];
-                $byId[$item['id']] = $item;
-                $bySlug[$item['slug']] = $item;
+    private function categoriesMapKey(int $version): string
+    {
+        return "catalog.categories_map.v2.{$version}";
+    }
 
-                if ($item['parent_id'] === null) {
-                    $roots[] = $item['id'];
-                } else {
-                    $children[$item['parent_id']][] = $item['id'];
-                }
-            }
+    /** @return array<int, array<string, mixed>> */
+    public function categoryRowsForSearch(int $version): array
+    {
+        $rows = $this->loadCategoriesMap($version)['by_id'];
+        usort($rows, static fn (array $a, array $b): int => ($a['parent_id'] !== null) <=> ($b['parent_id'] !== null));
 
-            $collectDescendants = function (int $id) use (&$collectDescendants, $children): array {
-                $ids = [$id];
-                foreach ($children[$id] ?? [] as $cid) {
-                    $ids = array_merge($ids, $collectDescendants($cid));
-                }
+        return $rows;
+    }
 
-                return $ids;
-            };
+    private function readCategoriesMap(): array
+    {
+        $rows = DB::table('categories')
+            ->where('is_active', 1)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'parent_id', 'slug', 'name_en', 'name_ru', 'name_ka', 'name_el', 'custom_image_url', 'sort_order']);
 
-            $descendants = [];
-            foreach (array_keys($byId) as $id) {
-                $descendants[$id] = $collectDescendants($id);
-            }
+        $byId = [];
+        $bySlug = [];
+        $roots = [];
+        $children = [];
 
-            return [
-                'by_id' => $byId,
-                'by_slug' => $bySlug,
-                'roots' => $roots,
-                'children' => $children,
-                'descendants' => $descendants,
+        foreach ($rows as $r) {
+            $item = [
+                'id' => (int) $r->id,
+                'parent_id' => $r->parent_id !== null ? (int) $r->parent_id : null,
+                'slug' => (string) $r->slug,
+                'name_en' => (string) $r->name_en,
+                'name_ru' => (string) $r->name_ru,
+                'name_ka' => (string) $r->name_ka,
+                'name_el' => (string) $r->name_el,
+                'custom_image_url' => $r->custom_image_url ?? null,
+                'sort_order' => (int) $r->sort_order,
             ];
-        });
+            $byId[$item['id']] = $item;
+            $bySlug[$item['slug']] = $item;
+
+            if ($item['parent_id'] === null) {
+                $roots[] = $item['id'];
+            } else {
+                $children[$item['parent_id']][] = $item['id'];
+            }
+        }
+
+        $collectDescendants = function (int $id) use (&$collectDescendants, $children): array {
+            $ids = [$id];
+            foreach ($children[$id] ?? [] as $cid) {
+                $ids = array_merge($ids, $collectDescendants($cid));
+            }
+
+            return $ids;
+        };
+
+        $descendants = [];
+        foreach (array_keys($byId) as $id) {
+            $descendants[$id] = $collectDescendants($id);
+        }
+
+        return [
+            'by_id' => $byId,
+            'by_slug' => $bySlug,
+            'roots' => $roots,
+            'children' => $children,
+            'descendants' => $descendants,
+        ];
     }
 
     /**

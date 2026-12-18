@@ -9,7 +9,6 @@ use App\Services\ImageProxyService;
 use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
-use Illuminate\Support\Facades\Cache;
 use Livewire\WithFileUploads;
 use Meilisearch\Client;
 use UnitEnum;
@@ -19,27 +18,40 @@ class ManageCategoryCovers extends Page
     use WithFileUploads;
 
     protected static BackedEnum|string|null $navigationIcon = 'heroicon-o-photo';
+
     protected static ?string $navigationLabel = 'Обложки категорий';
+
     protected static ?string $title = 'Обложки категорий каталога';
+
     protected static UnitEnum|string|null $navigationGroup = 'Настройки сайта';
+
     protected static ?int $navigationSort = 20;
 
     protected string $view = 'filament.pages.manage-category-covers';
 
     public string $filterMode = 'all'; // all | auto | custom | missing
+
     public string $activeRootSlug = ''; // по умолчанию первый L1, '' = все L1
+
     public string $search = '';
+
     public bool $showEmpty = false;
 
     /** @var array<int, bool> */
     public array $expandedL2 = [];
 
     public ?int $selectedCategoryId = null;
+
     public string $selectedBreadcrumb = '';
+
     public string $selectedLivePreview = '';
+
     public string $candidateSearch = '';
+
     public int $candidateLimit = 24;
+
     public string $manualUrl = '';
+
     public $coverUpload = null;
 
     /** @var array<int, array<string, mixed>> */
@@ -122,7 +134,7 @@ class ManageCategoryCovers extends Page
 
                 $l3Models = $byParent[(int) $l2->id] ?? [];
                 $l3CountTotal = count($l3Models);
-                $isExpanded = !empty($this->expandedL2[(int) $l2->id]);
+                $isExpanded = ! empty($this->expandedL2[(int) $l2->id]);
 
                 $l3Items = [];
                 if ($isExpanded && $l3Models !== []) {
@@ -134,13 +146,13 @@ class ManageCategoryCovers extends Page
                         $l3RawImg = $l3Custom !== '' ? $l3Custom : trim((string) ($l3Info['image'] ?? ''));
                         $l3Cnt = (int) ($l3Info['count'] ?? 0);
 
-                        if (!$this->showEmpty && $l3Cnt === 0 && $l3Custom === '' && $liveL3 !== []) {
+                        if (! $this->showEmpty && $l3Cnt === 0 && $l3Custom === '' && $liveL3 !== []) {
                             continue;
                         }
-                        if (!$this->matchesFilterMode($l3Custom, $l3RawImg)) {
+                        if (! $this->matchesFilterMode($l3Custom, $l3RawImg)) {
                             continue;
                         }
-                        if ($q !== '' && !$this->matchesSearch($l3, $q)) {
+                        if ($q !== '' && ! $this->matchesSearch($l3, $q)) {
                             continue;
                         }
 
@@ -151,22 +163,22 @@ class ManageCategoryCovers extends Page
                             'count' => $l3Cnt,
                             'is_custom' => $l3Custom !== '',
                             'preview' => $this->toChipPreview($l3RawImg),
-                            'breadcrumb' => ($root->name_ru ?: $root->name_en) . ' → ' . ($l2->name_ru ?: $l2->name_en) . ' → ' . ($l3->name_ru ?: $l3->name_en),
+                            'breadcrumb' => ($root->name_ru ?: $root->name_en).' → '.($l2->name_ru ?: $l2->name_en).' → '.($l3->name_ru ?: $l3->name_en),
                         ];
                     }
                 }
 
-                if (!$this->showEmpty && $l2Count === 0 && $l2Custom === '' && $liveL2 !== [] && $l3Items === []) {
+                if (! $this->showEmpty && $l2Count === 0 && $l2Custom === '' && $liveL2 !== [] && $l3Items === []) {
                     continue;
                 }
 
                 $selfMatchFilter = $this->matchesFilterMode($l2Custom, $l2RawImg);
                 $selfMatchSearch = $q === '' || $this->matchesSearch($l2, $q) || $this->matchesSearch($root, $q);
 
-                if (!$selfMatchFilter && $l3Items === []) {
+                if (! $selfMatchFilter && $l3Items === []) {
                     continue;
                 }
-                if (!$selfMatchSearch && $l3Items === []) {
+                if (! $selfMatchSearch && $l3Items === []) {
                     continue;
                 }
 
@@ -180,12 +192,12 @@ class ManageCategoryCovers extends Page
                     'l3_total' => $l3CountTotal,
                     'expanded' => $isExpanded,
                     'l3_items' => $l3Items,
-                    'breadcrumb' => ($root->name_ru ?: $root->name_en) . ' → ' . ($l2->name_ru ?: $l2->name_en),
+                    'breadcrumb' => ($root->name_ru ?: $root->name_en).' → '.($l2->name_ru ?: $l2->name_en),
                 ];
             }
 
             $rootMatches = $this->matchesFilterMode($rCustom, $rRawImg) && ($q === '' || $this->matchesSearch($root, $q));
-            if (!$rootMatches && $l2Items === []) {
+            if (! $rootMatches && $l2Items === []) {
                 continue;
             }
 
@@ -228,7 +240,7 @@ class ManageCategoryCovers extends Page
 
     public function toggleL2(int $l2Id): void
     {
-        if (!empty($this->expandedL2[$l2Id])) {
+        if (! empty($this->expandedL2[$l2Id])) {
             unset($this->expandedL2[$l2Id]);
         } else {
             $this->expandedL2[$l2Id] = true;
@@ -238,7 +250,7 @@ class ManageCategoryCovers extends Page
     public function openPicker(int $categoryId, string $breadcrumb = '', string $currentPreview = ''): void
     {
         $cat = Category::find($categoryId);
-        if (!$cat) {
+        if (! $cat) {
             return;
         }
 
@@ -282,8 +294,9 @@ class ManageCategoryCovers extends Page
     public function loadCandidates(): void
     {
         $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
-        if (!$cat) {
+        if (! $cat) {
             $this->candidates = [];
+
             return;
         }
 
@@ -291,6 +304,7 @@ class ManageCategoryCovers extends Page
         $meiliHits = $this->searchCandidatesViaMeilisearch((string) $cat->slug, trim($this->candidateSearch), $this->candidateLimit * 2);
         if ($meiliHits !== null) {
             $this->candidates = $this->formatCandidates($meiliHits, $this->candidateLimit);
+
             return;
         }
 
@@ -322,7 +336,7 @@ class ManageCategoryCovers extends Page
     public function pickCover(string $imageUrl): void
     {
         $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
-        if (!$cat) {
+        if (! $cat) {
             return;
         }
 
@@ -341,7 +355,7 @@ class ManageCategoryCovers extends Page
         $this->closePicker();
 
         Notification::make()
-            ->title('Обложка сохранена: ' . ($cat->name_ru ?: $cat->name_en))
+            ->title('Обложка сохранена: '.($cat->name_ru ?: $cat->name_en))
             ->success()
             ->send();
     }
@@ -354,7 +368,7 @@ class ManageCategoryCovers extends Page
     public function uploadCover(): void
     {
         $cat = $this->selectedCategoryId ? Category::find($this->selectedCategoryId) : null;
-        if (!$cat) {
+        if (! $cat) {
             return;
         }
 
@@ -367,24 +381,24 @@ class ManageCategoryCovers extends Page
         ]);
 
         $dir = public_path('images/categories/custom');
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             mkdir($dir, 0755, true);
         }
 
-        $safeSlug = preg_replace('/[^a-z0-9_-]+/i', '-', (string) $cat->slug) ?: 'cat-' . $cat->id;
-        $filename = strtolower($safeSlug) . '-' . time() . '.webp';
-        $dest = $dir . DIRECTORY_SEPARATOR . $filename;
+        $safeSlug = preg_replace('/[^a-z0-9_-]+/i', '-', (string) $cat->slug) ?: 'cat-'.$cat->id;
+        $filename = strtolower($safeSlug).'-'.time().'.webp';
+        $dest = $dir.DIRECTORY_SEPARATOR.$filename;
 
         file_put_contents($dest, file_get_contents($this->coverUpload->getRealPath()));
         $this->coverUpload = null;
 
-        $this->pickCover('/images/categories/custom/' . $filename);
+        $this->pickCover('/images/categories/custom/'.$filename);
     }
 
     private function deleteLocalCustomCover(?string $url): void
     {
         $clean = trim((string) $url);
-        if (!str_starts_with($clean, '/images/categories/custom/')) {
+        if (! str_starts_with($clean, '/images/categories/custom/')) {
             return;
         }
         $path = public_path(ltrim($clean, '/'));
@@ -396,7 +410,7 @@ class ManageCategoryCovers extends Page
     public function resetCover(int $categoryId): void
     {
         $cat = Category::find($categoryId);
-        if (!$cat) {
+        if (! $cat) {
             return;
         }
 
@@ -410,7 +424,7 @@ class ManageCategoryCovers extends Page
         $this->flushCategoryCaches();
 
         Notification::make()
-            ->title('Сброшено в автоподбор: ' . ($cat->name_ru ?: $cat->name_en))
+            ->title('Сброшено в автоподбор: '.($cat->name_ru ?: $cat->name_en))
             ->success()
             ->send();
     }
@@ -421,15 +435,15 @@ class ManageCategoryCovers extends Page
     private function searchCandidatesViaMeilisearch(string $slug, string $q, int $limit): ?array
     {
         $host = trim((string) config('scout.meilisearch.host', ''));
-        if ($host === '' || !class_exists(Client::class)) {
+        if ($host === '' || ! class_exists(Client::class)) {
             return null;
         }
 
         try {
             $key = trim((string) config('scout.meilisearch.key', ''));
             $client = new Client($host, $key !== '' ? $key : null);
-            $index = $client->index((new FeedProduct())->searchableAs());
-            $slugQuoted = '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $slug) . '"';
+            $index = $client->index((new FeedProduct)->searchableAs());
+            $slugQuoted = '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $slug).'"';
 
             $res = $index->search($q, [
                 'filter' => "is_active = true AND in_stock = true AND category_slugs = {$slugQuoted}",
@@ -484,13 +498,13 @@ class ManageCategoryCovers extends Page
         $map = [];
         try {
             $tile = $tiles->tile($parentSlug);
-            if (!$tile) {
+            if (! $tile) {
                 return [];
             }
             $subs = $tiles->buildSubcategories($tile);
             foreach ($subs as $sub) {
                 $slug = (string) ($sub['slug'] ?? '');
-                if ($slug === '' && !empty($sub['url'])) {
+                if ($slug === '' && ! empty($sub['url'])) {
                     $path = (string) parse_url((string) $sub['url'], PHP_URL_PATH);
                     $slug = trim((string) basename($path));
                 }
@@ -532,7 +546,7 @@ class ManageCategoryCovers extends Page
     private function matchesSearch(Category $cat, string $q): bool
     {
         $haystack = mb_strtolower(
-            ($cat->name_ru ?? '') . ' ' . ($cat->name_en ?? '') . ' ' . ($cat->slug ?? '')
+            ($cat->name_ru ?? '').' '.($cat->name_en ?? '').' '.($cat->slug ?? '')
         );
 
         return str_contains($haystack, $q);
@@ -565,6 +579,6 @@ class ManageCategoryCovers extends Page
     private function flushCategoryCaches(): void
     {
         Category::flushTreeCache();
-        Cache::forget('catalog.categories_map.v1');
+        app(FeedCategoryTiles::class)->forgetCategoriesMap();
     }
 }

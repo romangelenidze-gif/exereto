@@ -217,6 +217,49 @@ class CatalogListingTest extends TestCase
         }
     }
 
+    public function test_search_and_navigation_switch_localized_categories_only_on_publication(): void
+    {
+        $id = DB::table('categories')->insertGetId(['slug' => 'old-section', 'name_en' => 'Old section', 'name_ru' => 'Архив', 'name_ka' => 'არქივი']);
+        $tiles = app(FeedCategoryTiles::class);
+        $matcher = app(CategoryMatcher::class);
+        $this->assertSame('Old section', $tiles->tile('old-section')['label']);
+        $this->assertSame('old-section', $matcher->resolve('Архив'));
+
+        DB::table('categories')->where('id', $id)->update(['slug' => 'new-section', 'name_ru' => 'Новинки раздела']);
+        $this->assertSame('old-section', $matcher->resolve('Архив'));
+        $tiles->warmAll();
+
+        $this->assertNull($tiles->tile('old-section'));
+        $this->assertNull($matcher->resolve('Архив'));
+        Redis::shouldReceive('hincrby')->once();
+        $this->get('/ru/product-search?q='.rawurlencode('Новинки раздела'))->assertRedirect('/ru/category/new-section');
+    }
+
+    public function test_failed_warm_keeps_the_published_tree_and_restores_locale(): void
+    {
+        $tiles = new class extends FeedCategoryTiles
+        {
+            public function warmSearchPages(int $targetVersion): void
+            {
+                app()->setLocale('ka');
+                throw new \RuntimeException('Search unavailable');
+            }
+        };
+        app()->setLocale('ru');
+        $id = DB::table('categories')->insertGetId(['slug' => 'section', 'name_en' => 'Section', 'name_ru' => 'Раздел', 'name_ka' => 'სექცია']);
+        $this->assertSame('Раздел', $tiles->tile('section')['label']);
+        DB::table('categories')->where('id', $id)->update(['name_ru' => 'Замена']);
+        try {
+            $tiles->warmAll();
+            $this->fail('Expected warm failure');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Search unavailable', $exception->getMessage());
+        }
+        $this->assertSame('ru', app()->getLocale());
+        $this->assertSame('Раздел', $tiles->tile('section')['label']);
+        $this->assertSame('Раздел', app(FeedCategoryTiles::class)->tile('section')['label']);
+    }
+
     public function test_category_shortcut_preserves_sort_and_skips_filtered_or_json_queries(): void
     {
         Redis::shouldReceive('hincrby')->twice()->with('autocomplete_hits_counter', 'coats', 1);
