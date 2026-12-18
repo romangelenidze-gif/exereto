@@ -6,9 +6,11 @@ use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use App\Services\Autocomplete\AutocompleteBuilder;
 use App\Services\CurrencyService;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Tests\TestCase;
 
 class CatalogSmokeTest extends TestCase
@@ -131,6 +133,7 @@ class CatalogSmokeTest extends TestCase
 
     public function test_materialized_autocomplete_rebuild_and_multilingual_lookup(): void
     {
+        config(['scout.driver' => 'null']);
         $stats = app(AutocompleteBuilder::class)->rebuild();
 
         $this->assertGreaterThan(0, $stats['total']);
@@ -155,6 +158,33 @@ class CatalogSmokeTest extends TestCase
         $resKa->assertJsonFragment([
             'label' => 'ქურთუკი SmokeRunner Pro',
         ]);
+    }
+
+    public function test_rebuild_publishes_atomically_even_twice_in_one_second(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->freezeTime();
+        $builder = app(AutocompleteBuilder::class);
+        $builder->rebuild();
+        DB::table('autocomplete_entries')->update(['popularity_hits' => 12]);
+        $old = (array) DB::table('autocomplete_entries')->first();
+        unset($old['id']);
+        $old['entry_key'] = 'obsolete';
+        DB::table('autocomplete_entries')->insert($old);
+        $version = Cache::get('autocomplete:cache_ver');
+        DB::statement("CREATE TRIGGER fail_publish BEFORE DELETE ON autocomplete_entries BEGIN SELECT RAISE(ABORT, 'failed'); END");
+        try {
+            $builder->rebuild();
+            $this->fail('Expected publication to fail');
+        } catch (QueryException $error) {
+            $this->assertStringContainsString('failed', $error->getMessage());
+        }
+        $this->assertSame($version, Cache::get('autocomplete:cache_ver'));
+        $this->assertDatabaseHas('autocomplete_entries', ['entry_key' => 'obsolete', 'is_active' => true]);
+        DB::statement('DROP TRIGGER fail_publish');
+        $builder->rebuild();
+        $this->assertDatabaseMissing('autocomplete_entries', ['entry_key' => 'obsolete']);
+        $this->assertDatabaseHas('autocomplete_entries', ['entry_key' => 'model:adidas:smoke-mod-999', 'popularity_hits' => 12]);
     }
 
     public function test_autocomplete_rebuild_replaces_cached_misses_and_excludes_hidden_offers(): void
@@ -212,6 +242,8 @@ class CatalogSmokeTest extends TestCase
 
     public function test_product_search_and_redis_sync_command_do_not_fail(): void
     {
+        Redis::shouldReceive('hincrby')->once()->with('autocomplete_hits_counter', 'smokerunner', 1)->andReturn(1);
+        Redis::shouldReceive('exists')->andReturn(0);
         $searchResponse = $this->get(route('ru.product-search', ['q' => 'SmokeRunner']));
 
         $searchResponse->assertStatus(200);

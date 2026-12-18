@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AutocompleteEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -11,14 +12,41 @@ class AutocompleteSearchTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
+    private const LIVE = 'autocomplete_hits_counter';
 
-        try {
-            Redis::del('autocomplete_hits_counter');
-        } catch (\Throwable $e) {
-            // Игнорируем, если Redis локально не запущен
+    private array $hashes = [];
+
+    private bool $failDelete = false;
+
+    private function prepareCounters(): void
+    {
+        $this->hashes[self::LIVE] = ['сумка' => 5];
+        Redis::shouldReceive('exists')->andReturnUsing(fn (string $key): int => (int) isset($this->hashes[$key]));
+        Redis::shouldReceive('renamenx')->andReturnUsing(function (string $from, string $to): bool {
+            if (isset($this->hashes[$to])) {
+                return false;
+            }
+            $this->hashes[$to] = $this->hashes[$from];
+            unset($this->hashes[$from]);
+
+            return true;
+        });
+        Redis::shouldReceive('hgetall')->andReturnUsing(fn (string $key): array => $this->hashes[$key]);
+        Redis::shouldReceive('del')->andReturnUsing(function (string $key): int {
+            if ($this->failDelete) {
+                throw new \RuntimeException('Redis unavailable');
+            }
+            unset($this->hashes[$key]);
+
+            return 1;
+        });
+
+        DB::table('learned_autocomplete')->insert(['query' => 'сумка', 'suggestions_json' => '[]', 'hits' => 10]);
+        foreach (['category' => 'Сумка', 'model' => 'Сумка Guess'] as $type => $title) {
+            DB::table('autocomplete_entries')->insert([
+                'entry_key' => $type, 'type' => $type, 'title_ru' => $title, 'title_en' => 'Bag',
+                'title_ka' => 'Bag', 'title_el' => 'Bag', 'url' => '/', 'search_keywords' => ' сумка guess ',
+            ]);
         }
     }
 
@@ -35,7 +63,7 @@ class AutocompleteSearchTest extends TestCase
         $response = $this->getJson(route('api.autocomplete', ['q' => 'крос']));
 
         $response->assertStatus(200)
-                 ->assertJsonStructure();
+            ->assertJsonStructure();
     }
 
     public function test_autocomplete_is_protected_by_rate_limiting(): void
@@ -50,34 +78,39 @@ class AutocompleteSearchTest extends TestCase
         $response->assertStatus(429);
     }
 
-    public function test_sync_autocomplete_hits_artisan_command_works(): void
+    public function test_sql_failure_keeps_reserved_hits_separate_from_new_searches(): void
     {
-        DB::table('learned_autocomplete')->insert([
-            'query' => 'сумка',
-            'suggestions_json' => json_encode(['Сумка кожаная']),
-            'hits' => 10,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $this->prepareCounters();
+        DB::statement("CREATE TRIGGER fail_hits BEFORE UPDATE ON autocomplete_entries BEGIN SELECT RAISE(ABORT, 'failed'); END");
+        $this->artisan('autocomplete:sync-hits')->assertFailed();
+        $this->assertDatabaseHas('learned_autocomplete', ['hits' => 10]);
+        DB::statement('DROP TRIGGER fail_hits');
+        $this->hashes[self::LIVE] = ['сумка' => 2];
+        $this->artisan('autocomplete:sync-hits')->assertSuccessful();
+        $this->assertSame(['сумка' => 2], $this->hashes[self::LIVE]);
+        $this->artisan('autocomplete:sync-hits')->assertSuccessful();
+        $this->assertSame([], $this->hashes);
+        $this->assertDatabaseHas('learned_autocomplete', ['hits' => 17]);
+        $this->assertDatabaseHas('autocomplete_entries', ['type' => 'category', 'popularity_hits' => 7]);
+        $this->assertDatabaseHas('autocomplete_entries', ['type' => 'model', 'popularity_hits' => 0]);
+    }
 
-        try {
-            Redis::hset('autocomplete_hits_counter', 'сумка', 5);
-        } catch (\Throwable $e) {
-            $this->markTestSkipped('Redis недоступен локально: ' . $e->getMessage());
-        }
-
-        $this->artisan('autocomplete:sync-hits')
-             ->assertExitCode(0);
-
-        $this->assertDatabaseHas('learned_autocomplete', [
-            'query' => 'сумка',
-            'hits' => 15,
-        ]);
+    public function test_redis_failure_after_commit_does_not_double_count_hits(): void
+    {
+        $this->prepareCounters();
+        $this->failDelete = true;
+        $this->artisan('autocomplete:sync-hits')->assertFailed();
+        $this->assertDatabaseHas('learned_autocomplete', ['hits' => 15]);
+        $this->failDelete = false;
+        $this->artisan('autocomplete:sync-hits')->assertSuccessful();
+        $this->assertSame([], $this->hashes);
+        $this->assertDatabaseHas('learned_autocomplete', ['hits' => 15]);
+        $this->assertDatabaseHas('autocomplete_entries', ['type' => 'category', 'popularity_hits' => 5]);
     }
 
     public function test_autocomplete_urls_preserve_active_locale(): void
     {
-        \App\Models\AutocompleteEntry::create([
+        AutocompleteEntry::create([
             'entry_key' => 'cat:shoes-locale-test',
             'type' => 'category',
             'title_en' => 'Shoes',

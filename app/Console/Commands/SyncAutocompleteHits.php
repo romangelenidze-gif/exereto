@@ -2,70 +2,28 @@
 
 namespace App\Console\Commands;
 
-use App\Services\Feeds\FeedText;
+use App\Services\Autocomplete\AutocompleteHitSync;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Redis;
-use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class SyncAutocompleteHits extends Command
 {
     protected $signature = 'autocomplete:sync-hits';
-    protected $description = 'Sync autocomplete click hits from Redis to MySQL safely';
 
-    public function handle(): int
+    protected $description = 'Sync search query counts from Redis to autocomplete suggestions';
+
+    public function handle(AutocompleteHitSync $sync): int
     {
         try {
-            $redisKey = 'autocomplete_hits_counter';
-
-            if (Redis::exists($redisKey) === 0) {
-                return self::SUCCESS;
-            }
-
-            $hits = Redis::hgetall($redisKey);
-
-            if (empty($hits)) {
-                return self::SUCCESS;
-            }
-
-            $hasLearned = Schema::hasTable('learned_autocomplete');
-            $hasMaterialized = Schema::hasTable('autocomplete_entries');
-
-            foreach ($hits as $query => $count) {
-                $clean = trim((string) $query);
-                $inc = (int) $count;
-                if ($clean === '' || $inc <= 0) {
-                    continue;
-                }
-
-                if ($hasLearned) {
-                    DB::table('learned_autocomplete')
-                        ->where('query', $clean)
-                        ->increment('hits', $inc);
-                }
-
-                if ($hasMaterialized) {
-                    $norm = FeedText::normalize($clean);
-                    if ($norm !== '') {
-                        $escaped = addcslashes($norm, '%_\\');
-                        DB::table('autocomplete_entries')
-                            ->where('is_active', true)
-                            ->where('search_keywords', 'like', '% ' . $escaped . ' %')
-                            ->increment('popularity_hits', $inc);
-                    }
-                }
-            }
-
-            Redis::del($redisKey);
-            Cache::increment('autocomplete:cache_ver');
+            $sync->sync();
 
             return self::SUCCESS;
-        } catch (\Throwable $e) {
-            Log::warning('Autocomplete sync hits warning: ' . $e->getMessage());
+        } catch (Throwable $error) {
+            Log::error('Autocomplete hit sync failed', ['exception_type' => $error::class, 'code' => $error->getCode()]);
+            $this->error('Autocomplete hit sync failed. Retry after checking Redis and the database.');
 
-            return self::SUCCESS;
+            return self::FAILURE;
         }
     }
 }

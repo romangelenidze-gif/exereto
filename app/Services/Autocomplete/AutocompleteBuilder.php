@@ -2,7 +2,6 @@
 
 namespace App\Services\Autocomplete;
 
-use App\Models\AutocompleteEntry;
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
@@ -103,10 +102,6 @@ class AutocompleteBuilder
     public function rebuild(): array
     {
         $now = now();
-        $existingHits = AutocompleteEntry::query()
-            ->where('popularity_hits', '>', 0)
-            ->pluck('popularity_hits', 'entry_key')
-            ->all();
 
         $prefixTranslations = EntityTranslation::query()
             ->where('entity_type', 'title_prefix')
@@ -154,13 +149,11 @@ class AutocompleteBuilder
                 'image_url' => null,
                 'price' => null,
                 'products_count' => $count,
-                'popularity_hits' => (int) ($existingHits[$key] ?? 0),
                 'is_active' => true,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
             $stats['brands']++;
-            $this->flushIfNeeded($buffer, $stats['total']);
         }
 
         // 2. Все активные узлы дерева categories (L1 + L2 + L3) + виртуальные хабы (kids, sales-offers)
@@ -194,13 +187,11 @@ class AutocompleteBuilder
                 'image_url' => null,
                 'price' => null,
                 'products_count' => $count,
-                'popularity_hits' => (int) ($existingHits[$key] ?? 0),
                 'is_active' => true,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
             $stats['categories']++;
-            $this->flushIfNeeded($buffer, $stats['total']);
         }
 
         // 3. Фасеты Бренд + Категория (1 запрос к Meilisearch на бренд вместо 1 на категорию)
@@ -247,13 +238,11 @@ class AutocompleteBuilder
                     'image_url' => null,
                     'price' => null,
                     'products_count' => (int) $facetCount,
-                    'popularity_hits' => (int) ($existingHits[$facetKey] ?? 0),
                     'is_active' => true,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ];
                 $stats['facets']++;
-                $this->flushIfNeeded($buffer, $stats['total']);
             }
         }
 
@@ -306,24 +295,30 @@ class AutocompleteBuilder
                 'image_url' => $product->image_url ? (string) $product->image_url : null,
                 'price' => (float) $product->price,
                 'products_count' => $item['count'],
-                'popularity_hits' => (int) ($existingHits[$entryKey] ?? 0),
                 'is_active' => true,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
             $stats['models']++;
-            $this->flushIfNeeded($buffer, $stats['total']);
         }
 
-        $this->flushBuffer($buffer, $stats['total']);
-
-        if ($stats['total'] > 0) {
-            AutocompleteEntry::query()
-                ->where('updated_at', '<', $now)
-                ->delete();
+        if ($buffer === []) {
+            throw new \RuntimeException('Refusing to publish an empty autocomplete index.');
         }
 
-        Cache::increment('autocomplete:cache_ver');
+        $stats['total'] = count($buffer);
+        DB::transaction(function () use ($buffer): void {
+            DB::table('autocomplete_sync_state')->where('id', 1)->lockForUpdate()->firstOrFail();
+            DB::table('autocomplete_entries')->update(['is_active' => false]);
+            foreach (array_chunk($buffer, self::UPSERT_CHUNK) as $chunk) {
+                $this->publishChunk($chunk);
+            }
+            DB::table('autocomplete_entries')->where('is_active', false)->delete();
+        });
+
+        if (Cache::increment('autocomplete:cache_ver') === false) {
+            throw new \RuntimeException('Cannot refresh autocomplete cache version.');
+        }
 
         return $stats;
     }
@@ -443,29 +438,26 @@ class AutocompleteBuilder
     {
         $index = $this->meiliIndex();
         if ($index !== null) {
-            try {
-                $escapedBrand = str_replace(['\\', '"'], ['\\\\', '\"'], $brand);
-                $res = $index->search('', [
-                    'filter' => 'is_active = true AND in_stock = true AND brand = "'.$escapedBrand.'"',
-                    'facets' => ['category_slugs'],
-                    'limit' => 0,
-                ]);
-                $dist = method_exists($res, 'getFacetDistribution')
-                    ? (array) $res->getFacetDistribution()
-                    : (array) ($res['facetDistribution'] ?? []);
+            $escapedBrand = str_replace(['\\', '"'], ['\\\\', '\"'], $brand);
+            $res = $index->search('', [
+                'filter' => 'is_active = true AND in_stock = true AND brand = "'.$escapedBrand.'"',
+                'facets' => ['category_slugs'],
+                'limit' => 0,
+            ]);
+            $dist = method_exists($res, 'getFacetDistribution')
+                ? (array) $res->getFacetDistribution()
+                : (array) ($res['facetDistribution'] ?? []);
 
-                $catDist = $dist['category_slugs'] ?? [];
-                if (is_array($catDist) && $catDist !== []) {
-                    $out = [];
-                    foreach ($catDist as $slug => $cnt) {
-                        if ((int) $cnt > 0) {
-                            $out[(string) $slug] = (int) $cnt;
-                        }
+            $catDist = $dist['category_slugs'] ?? [];
+            if (is_array($catDist) && $catDist !== []) {
+                $out = [];
+                foreach ($catDist as $slug => $cnt) {
+                    if ((int) $cnt > 0) {
+                        $out[(string) $slug] = (int) $cnt;
                     }
-
-                    return $out;
                 }
-            } catch (\Throwable) {
+
+                return $out;
             }
         }
 
@@ -574,25 +566,10 @@ class AutocompleteBuilder
     }
 
     /**
-     * @param  array<string, array<string, mixed>>  $buffer
+     * @param  list<array<string, mixed>>  $chunk
      */
-    private function flushIfNeeded(array &$buffer, int &$total): void
+    private function publishChunk(array $chunk): void
     {
-        if (count($buffer) >= self::UPSERT_CHUNK) {
-            $this->flushBuffer($buffer, $total);
-        }
-    }
-
-    /**
-     * @param  array<string, array<string, mixed>>  $buffer
-     */
-    private function flushBuffer(array &$buffer, int &$total): void
-    {
-        if ($buffer === []) {
-            return;
-        }
-
-        $chunk = array_values($buffer);
         DB::table('autocomplete_entries')->upsert(
             $chunk,
             ['entry_key'],
@@ -615,9 +592,6 @@ class AutocompleteBuilder
                 'updated_at',
             ]
         );
-
-        $total += count($chunk);
-        $buffer = [];
     }
 
     /**
