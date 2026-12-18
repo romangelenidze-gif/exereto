@@ -5,12 +5,9 @@ namespace App\Services\Feeds;
 use App\Jobs\TranslateFeedEntitiesJob;
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
-use Illuminate\Support\Facades\Cache;
 
 class FeedEntityLocalizer
 {
-    private const CACHE_TTL = 86400;
-
     private const GREEK_STOP_ONLY = [
         'με', 'για', 'σε', 'απο', 'και', 'τησ', 'του', 'των', 'το', 'τα', 'η', 'ο', 'οι', 'ενα',
     ];
@@ -630,12 +627,7 @@ class FeedEntityLocalizer
 
         $title = self::translateTextWithDictionary($rawTitle, $locale, $dict);
 
-        $colorParts = $rawColour !== ''
-            ? array_values(array_filter(array_map('trim', preg_split('/\s*[\/,]\s*/u', $rawColour) ?: [])))
-            : [];
-        $colour = $colorParts !== []
-            ? implode(' / ', array_map(fn ($c) => self::translateTextWithDictionary($c, $locale, $dict), $colorParts))
-            : null;
+        $colour = self::translateColour($rawColour, $locale, $dict);
 
         $specs = array_map(fn ($s) => self::translateTextWithDictionary($s, $locale, $dict), $rawSpecs);
         $categories = array_map(fn ($c) => self::translateTextWithDictionary($c, $locale, $dict), $rawCategories);
@@ -660,20 +652,7 @@ class FeedEntityLocalizer
      */
     private function buildProductDictionary(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale, ?array $dictionary): array
     {
-        $allHashes = [];
-
-        foreach (self::extractGreekSpans($rawTitle) as $s) {
-            $allHashes[] = EntityTranslation::hash($s);
-        }
-
-        if ($rawColour !== '') {
-            foreach (preg_split('/\s*[\/,]\s*/u', $rawColour) ?: [] as $c) {
-                $c = trim($c);
-                if ($c !== '') {
-                    $allHashes[] = EntityTranslation::hash($c);
-                }
-            }
-        }
+        $allHashes = self::displayHashes($rawTitle, $rawColour);
 
         foreach ($rawSpecs as $spec) {
             $allHashes[] = EntityTranslation::hash($spec);
@@ -705,17 +684,44 @@ class FeedEntityLocalizer
             return $subset;
         }
 
-        return [
-            'title_prefix' => $this->getMap('title_prefix', $uniqueHashes, $locale),
-            'color' => $this->getMap('color', $uniqueHashes, $locale),
-            'spec' => $this->getMap('spec', $uniqueHashes, $locale),
-            'category_segment' => $this->getMap('category_segment', $uniqueHashes, $locale),
-        ];
+        return TranslationDictionary::lookup($uniqueHashes, $locale);
     }
 
-    /**
-     * Пакетная локализация заголовков и цветов для карточек каталога/поиска.
-     */
+    /** @return list<string> */
+    private static function colourParts(string $colour): array
+    {
+        $parts = preg_split('/[\/,]/u', html_entity_decode($colour, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: [];
+
+        return array_values(array_filter(array_map('trim', $parts), static fn (string $part): bool => $part !== ''));
+    }
+
+    /** @return list<string> */
+    private static function displayHashes(string $title, string $colour): array
+    {
+        $phrases = self::extractGreekSpans($title);
+        $decodedTitle = html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (self::containsGreek($decodedTitle)) {
+            $phrases[] = self::normalizeGreekHomoglyphs($decodedTitle);
+        }
+        foreach (self::colourParts($colour) as $part) {
+            $phrases[] = self::normalizeGreekHomoglyphs($part);
+            array_push($phrases, ...self::extractGreekSpans($part));
+        }
+
+        return array_map(EntityTranslation::hash(...), $phrases);
+    }
+
+    /** @param array<string, array<string, string>> $dict */
+    private static function translateColour(string $colour, string $locale, array $dict): ?string
+    {
+        $parts = self::colourParts($colour);
+
+        return $parts === [] ? null : implode(' / ', array_map(
+            static fn (string $part): string => self::translateTextWithDictionary($part, $locale, $dict),
+            $parts
+        ));
+    }
+
     private static function normalizeGreekHomoglyphs(string $text): string
     {
         if ($text === '' || ! preg_match('/\p{Greek}/u', $text)) {
@@ -744,45 +750,24 @@ class FeedEntityLocalizer
         }
 
         $allHashes = [];
-
         foreach ($cards as $card) {
-            $rawTitle = self::normalizeGreekHomoglyphs((string) ($card['title'] ?? ''));
+            array_push($allHashes, ...self::displayHashes((string) ($card['title'] ?? ''), (string) ($card['colour'] ?? '')));
+        }
+
+        $dict = TranslationDictionary::lookup(array_values(array_unique($allHashes)), $locale);
+        foreach ($cards as $i => $card) {
+            $rawTitle = (string) ($card['title'] ?? '');
             if ($rawTitle !== '') {
-                $allHashes[] = EntityTranslation::hash($rawTitle);
-                foreach (self::extractGreekSpans($rawTitle) as $span) {
-                    $allHashes[] = EntityTranslation::hash($span);
-                }
+                $decodedTitle = html_entity_decode($rawTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $cards[$i]['title'] = self::containsGreek($decodedTitle)
+                    ? self::translateTextWithDictionary($rawTitle, $locale, $dict)
+                    : $decodedTitle;
             }
 
             $rawColour = (string) ($card['colour'] ?? '');
             if ($rawColour !== '') {
-                foreach (preg_split('/\s*[\/,]\s*/u', $rawColour) ?: [] as $cPart) {
-                    $cPart = trim($cPart);
-                    if ($cPart !== '') {
-                        $allHashes[] = EntityTranslation::hash($cPart);
-                    }
-                }
-            }
-        }
-
-        $uniqueHashes = array_values(array_unique($allHashes));
-
-        $dict = [
-            'title_prefix' => $this->getMap('title_prefix', $uniqueHashes, $locale),
-            'color' => $this->getMap('color', $uniqueHashes, $locale),
-            'category_segment' => $this->getMap('category_segment', $uniqueHashes, $locale),
-            'spec' => $this->getMap('spec', $uniqueHashes, $locale),
-        ];
-
-        foreach ($cards as $i => $card) {
-            $rawTitle = self::normalizeGreekHomoglyphs((string) ($card['title'] ?? ''));
-            if ($rawTitle !== '' && self::containsGreek($rawTitle)) {
-                $cards[$i]['title'] = self::translateTextWithDictionary($rawTitle, $locale, $dict);
-            }
-
-            $rawColour = (string) ($card['colour'] ?? '');
-            if ($rawColour !== '' && self::containsGreek($rawColour)) {
-                $cards[$i]['colour'] = self::translateTextWithDictionary($rawColour, $locale, $dict);
+                $cards[$i]['raw_colour'] ??= $rawColour;
+                $cards[$i]['colour'] = self::translateColour($rawColour, $locale, $dict);
             }
         }
 
@@ -955,76 +940,5 @@ class FeedEntityLocalizer
         }
 
         return $dispatched;
-    }
-
-    /**
-     * @param  string[]  $hashes
-     * @return array<string, string>
-     */
-    private function getMap(string $entityType, array $hashes, string $locale): array
-    {
-        if ($hashes === []) {
-            return [];
-        }
-
-        $hashes = array_values(array_unique($hashes));
-        $keys = [];
-        foreach ($hashes as $h) {
-            $keys[$h] = "entity_tr:{$entityType}:{$locale}:{$h}";
-        }
-
-        $cachedValues = Cache::many(array_values($keys));
-
-        $out = [];
-        $missing = [];
-
-        foreach ($hashes as $h) {
-            $cached = $cachedValues[$keys[$h]] ?? null;
-            if ($cached === '__MISS__') {
-                continue;
-            }
-            if (is_string($cached) && $cached !== '') {
-                $out[$h] = $cached;
-            } else {
-                $missing[] = $h;
-            }
-        }
-
-        if ($missing !== []) {
-            $rows = EntityTranslation::query()
-                ->where('entity_type', $entityType)
-                ->whereIn('source_hash', $missing)
-                ->get();
-
-            $foundHashes = [];
-            $toPut = [];
-
-            foreach ($rows as $row) {
-                $val = $row->forLocale($locale);
-                if (is_string($val) && $val !== '') {
-                    $out[$row->source_hash] = $val;
-                    $toPut["entity_tr:{$entityType}:{$locale}:{$row->source_hash}"] = $val;
-                    $foundHashes[$row->source_hash] = true;
-                }
-            }
-
-            if ($toPut !== []) {
-                Cache::putMany($toPut, self::CACHE_TTL);
-            }
-
-            // Кэшируем отсутствие перевода на 15 минут, чтобы не дергать MySQL на каждый клик
-            $missesToPut = [];
-            foreach ($missing as $h) {
-                if (! isset($foundHashes[$h])) {
-                    $missesToPut["entity_tr:{$entityType}:{$locale}:{$h}"] = '__MISS__';
-                }
-            }
-
-            if ($missesToPut !== []) {
-                Cache::putMany($missesToPut, now()->addMinutes(15));
-            }
-        }
-
-        return $out;
     }
 }

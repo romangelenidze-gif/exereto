@@ -5,9 +5,8 @@ namespace App\Console\Commands;
 use App\Jobs\TranslateFeedEntitiesJob;
 use App\Models\EntityTranslation;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\TranslationDictionary;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class SyncFeedTaxonomyCommand extends Command
 {
@@ -50,10 +49,10 @@ class SyncFeedTaxonomyCommand extends Command
 
         if ($this->option('export')) {
             $exportDir = storage_path('app/export');
-            if (!is_dir($exportDir)) {
+            if (! is_dir($exportDir)) {
                 mkdir($exportDir, 0775, true);
             }
-            foreach (glob($exportDir . '/part_*.json') ?: [] as $oldFile) {
+            foreach (glob($exportDir.'/part_*.json') ?: [] as $oldFile) {
                 @unlink($oldFile);
             }
 
@@ -73,13 +72,13 @@ class SyncFeedTaxonomyCommand extends Command
             foreach ($chunks as $idx => $chunk) {
                 $num = $idx + 1;
                 file_put_contents(
-                    $exportDir . "/part_{$num}.json",
+                    $exportDir."/part_{$num}.json",
                     json_encode($chunk, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                 );
             }
 
             $this->table(['Тип сущности', 'Уникальных строк'], $summary);
-            $this->info('Всего строк: ' . count($flatList) . '. Создано файлов в storage/app/export/: ' . count($chunks));
+            $this->info('Всего строк: '.count($flatList).'. Создано файлов в storage/app/export/: '.count($chunks));
             $this->line('Загружай part_1.json, part_2.json... по очереди в бесплатный Gemini, а ответы сохраняй в storage/app/translated/');
 
             return self::SUCCESS;
@@ -111,11 +110,11 @@ class SyncFeedTaxonomyCommand extends Command
 
         $this->table(['Тип сущности', 'Новых уникальных строк'], $summary);
 
-        if (!$sync) {
+        if (! $sync) {
             foreach ($allBatches as $batch) {
                 TranslateFeedEntitiesJob::dispatch($batch['type'], $batch['items']);
             }
-            $this->info('Отправлено в фоновую очередь задач: ' . count($allBatches) . " (строк: {$totalCount}).");
+            $this->info('Отправлено в фоновую очередь задач: '.count($allBatches)." (строк: {$totalCount}).");
 
             return self::SUCCESS;
         }
@@ -141,14 +140,14 @@ class SyncFeedTaxonomyCommand extends Command
     {
         $resolved = is_file($path) || is_dir($path) ? $path : base_path($path);
 
-        if (!is_file($resolved) && !is_dir($resolved)) {
+        if (! is_file($resolved) && ! is_dir($resolved)) {
             $this->error("Путь не найден: {$path}");
 
             return self::FAILURE;
         }
 
         $files = is_dir($resolved)
-            ? (glob(rtrim($resolved, '/\\') . '/*.json') ?: [])
+            ? (glob(rtrim($resolved, '/\\').'/*.json') ?: [])
             : [$resolved];
 
         if ($files === []) {
@@ -166,15 +165,16 @@ class SyncFeedTaxonomyCommand extends Command
             $raw = (string) preg_replace('/^```(?:json)?\s*([\s\S]*?)\s*```$/u', '$1', trim($raw));
 
             $data = json_decode($raw, true);
-            if (!is_array($data)) {
-                $this->warn('Пропущен невалидный JSON: ' . basename($file));
+            if (! is_array($data)) {
+                $this->warn('Пропущен невалидный JSON: '.basename($file));
+
                 continue;
             }
 
             // Формат A: плоский список [{"type": "...", "src": "...", "en": "...", "ru": "...", "ka": "..."}]
             if (array_is_list($data)) {
                 foreach ($data as $row) {
-                    if (!is_array($row)) {
+                    if (! is_array($row)) {
                         continue;
                     }
                     $entityType = trim((string) ($row['type'] ?? ''));
@@ -187,11 +187,11 @@ class SyncFeedTaxonomyCommand extends Command
             } else {
                 // Формат B: сгруппированный по типу {"title_prefix": [{"src": "...", ...}]}
                 foreach ($data as $entityType => $items) {
-                    if (!is_array($items)) {
+                    if (! is_array($items)) {
                         continue;
                     }
                     foreach ($items as $key => $row) {
-                        if (!is_array($row)) {
+                        if (! is_array($row)) {
                             continue;
                         }
                         $src = trim((string) ($row['src'] ?? $row['source_text'] ?? (is_string($key) ? $key : '')));
@@ -204,13 +204,13 @@ class SyncFeedTaxonomyCommand extends Command
             }
 
             if (count($rows) >= 500) {
-                $imported += $this->flushRows($rows);
+                $imported += TranslationDictionary::store($rows);
                 $rows = [];
             }
         }
 
-        $imported += $this->flushRows($rows);
-        $this->info("Успешно загружено переводов в базу: {$imported} (из файлов: " . count($files) . ')');
+        $imported += TranslationDictionary::store($rows);
+        $this->info("Успешно загружено переводов в базу: {$imported} (из файлов: ".count($files).')');
 
         return self::SUCCESS;
     }
@@ -222,7 +222,7 @@ class SyncFeedTaxonomyCommand extends Command
         $ru = trim((string) ($row['ru'] ?? $en));
         $ka = trim((string) ($row['ka'] ?? $en));
 
-        $rows[$entityType . ':' . $hash] = [
+        $rows[$entityType.':'.$hash] = [
             'entity_type' => $entityType,
             'source_hash' => $hash,
             'source_text' => mb_substr($src, 0, 500),
@@ -232,24 +232,5 @@ class SyncFeedTaxonomyCommand extends Command
             'created_at' => $now,
             'updated_at' => $now,
         ];
-
-        foreach (['en', 'ru', 'ka'] as $loc) {
-            Cache::forget("entity_tr:{$entityType}:{$loc}:{$hash}");
-        }
-    }
-
-    private function flushRows(array $rows): int
-    {
-        if ($rows === []) {
-            return 0;
-        }
-
-        DB::table('entity_translations')->upsert(
-            array_values($rows),
-            ['entity_type', 'source_hash'],
-            ['text_en', 'text_ru', 'text_ka', 'updated_at']
-        );
-
-        return count($rows);
     }
 }

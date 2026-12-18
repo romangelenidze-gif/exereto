@@ -1,0 +1,68 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\TranslateFeedEntitiesJob;
+use App\Models\EntityTranslation;
+use App\Models\FeedProduct;
+use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\GroqAiService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class FeedEntityLocalizerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_card_and_product_share_translations_without_changing_swatch_source_or_links(): void
+    {
+        $localizer = app(FeedEntityLocalizer::class);
+        $card = ['title' => 'Model &Alpha;&Beta;&Gamma;', 'colour' => 'Core Black, Cloud White', 'detail_url' => '/product/test/ABC'];
+        $product = new FeedProduct(['name' => $card['title'], 'colour' => $card['colour']]);
+        foreach (['Core Black' => 'Чёрный', 'Cloud White' => 'Белый', 'ΑΒΓ' => 'Тест'] as $source => $translation) {
+            EntityTranslation::create([
+                'entity_type' => $source === 'ΑΒΓ' ? 'title_prefix' : 'color',
+                'source_hash' => EntityTranslation::hash($source),
+                'source_text' => $source,
+                'text_ru' => $translation,
+            ]);
+        }
+
+        $localized = $localizer->localizeCardTitles([$card], 'ru')[0];
+        $detail = $localizer->localizeProduct($product, 'ru');
+        $this->assertSame('Чёрный / Белый', $localized['colour']);
+        $this->assertSame('Model Тест', $localized['title']);
+        $this->assertSame($detail['title'], $localized['title']);
+        $this->assertSame($detail['colour'], $localized['colour']);
+        $this->assertSame($card['colour'], $localized['raw_colour']);
+        $this->assertSame($card['detail_url'], $localized['detail_url']);
+        $this->assertSame([$card], $localizer->localizeCardTitles([$card], 'el'));
+    }
+
+    public function test_translation_job_invalidates_cached_misses_and_old_values_only_after_commit(): void
+    {
+        $localizer = app(FeedEntityLocalizer::class);
+        $product = new FeedProduct(['name' => 'Model', 'colour' => 'Cloud White']);
+        $read = fn (string $locale): string => $localizer->localizeProduct($product, $locale)['colour'];
+        $this->assertSame('Cloud White', $read('ru'));
+        $translator = $this->createMock(GroqAiService::class);
+        $translator->method('translateEntitiesBatch')->willReturnOnConsecutiveCalls(
+            [['en' => 'White', 'ru' => 'Белый', 'ka' => 'თეთრი']],
+            [['en' => 'Snow', 'ru' => 'Снежный', 'ka' => 'თოვლისფერი']],
+        );
+        $job = new TranslateFeedEntitiesJob('color', ['Cloud White']);
+        $job->handle($translator);
+        $this->assertSame('Белый', $read('ru'));
+        $this->assertSame('White', $read('en'));
+        $this->assertSame('თეთრი', $read('ka'));
+
+        DB::transaction(function () use ($job, $translator, $read): void {
+            $job->handle($translator);
+            $this->assertSame('Белый', $read('ru'));
+        });
+        $this->assertSame('Снежный', $read('ru'));
+        $this->assertSame('Snow', $read('en'));
+        $this->assertSame('თოვლისფერი', $read('ka'));
+    }
+}

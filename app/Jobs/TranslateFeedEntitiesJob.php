@@ -3,14 +3,13 @@
 namespace App\Jobs;
 
 use App\Models\EntityTranslation;
+use App\Services\Feeds\TranslationDictionary;
 use App\Services\GroqAiService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class TranslateFeedEntitiesJob implements ShouldQueue
@@ -18,17 +17,18 @@ class TranslateFeedEntitiesJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 8;
+
     public int $maxExceptions = 5;
+
     public int $timeout = 120;
 
     /**
-     * @param string[] $items
+     * @param  string[]  $items
      */
     public function __construct(
         public string $entityType,
         public array $items
-    ) {
-    }
+    ) {}
 
     public function handle(GroqAiService $groq): void
     {
@@ -45,6 +45,7 @@ class TranslateFeedEntitiesJob implements ShouldQueue
                 $delays = [30, 60, 120, 240, 420, 600, 900];
                 $delay = $delays[min($attempt - 1, count($delays) - 1)] + random_int(5, 25);
                 $this->release($delay);
+
                 return;
             }
 
@@ -82,19 +83,9 @@ class TranslateFeedEntitiesJob implements ShouldQueue
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
-
-            foreach (['en', 'ru', 'ka'] as $loc) {
-                Cache::forget("entity_tr:{$this->entityType}:{$loc}:{$hash}");
-            }
         }
 
-        if ($rows !== []) {
-            DB::table('entity_translations')->upsert(
-                $rows,
-                ['entity_type', 'source_hash'],
-                ['text_en', 'text_ru', 'text_ka', 'updated_at']
-            );
-        }
+        TranslationDictionary::store($rows);
 
         if ($this->job !== null) {
             sleep(1);

@@ -23,7 +23,7 @@
     $showFromPrefix = $hasPriceRange || $offersCount > 1;
     $oldPrice = (!$showFromPrefix || $displayPrice >= ($price - 0.01)) ? ($card['old_price'] ?? null) : null;
     $discount = (int) ($card['discount_percent'] ?? 0);
-    $colour = $card['colour'] ?? $card['color'] ?? $card['attributes']['colour'] ?? $card['attributes']['color'] ?? null;
+    $colour = $card['raw_colour'] ?? $card['colour'] ?? $card['color'] ?? $card['attributes']['colour'] ?? $card['attributes']['color'] ?? null;
     $detailUrl = (!empty($card['feed']) && !empty($card['sku']))
         ? route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']])
         : ($card['detail_url'] ?? $card['url'] ?? $card['product_url'] ?? '#');
