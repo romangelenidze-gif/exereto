@@ -60,6 +60,8 @@
                 detail: {
                     size: this.selectedSize,
                     priceEur: active ? active.price_eur : null,
+                    formattedPrice: active?.price_formatted,
+                    showFrom: this.showFromPrefix,
                 }
             }));
         },
@@ -105,11 +107,11 @@
             return this.t.out_of_stock;
         }
     }"
-    class="space-y-5"
+    class="pdp-offers space-y-5"
 >
     {{-- Главный блок цены --}}
     <div class="space-y-1">
-        <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <div class="pdp-offer-summary flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <span class="text-3xl sm:text-[34px] font-bold tracking-tight text-[#1d1d1f] tabular-nums">
                 <template x-if="showFromPrefix && locale !== 'ka'">
                     <span class="text-xl font-semibold text-[#6e6e73] mr-1" x-text="t.from"></span>

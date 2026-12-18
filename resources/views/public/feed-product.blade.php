@@ -2,6 +2,7 @@
     $currency = app(\App\Services\CurrencyService::class);
     $isUnavailable = $isUnavailable ?? (!$product->is_active || !$product->in_stock);
     $hasMultiStore = !empty($storeOffers) && count($storeOffers) > 1;
+    $photoPrice = $hasMultiStore ? $storeOffers[0]['price_formatted'] : $currency->format((float) $product->price);
     $recentPriceEur = $hasMultiStore
         ? (float) ($storeOffers[0]['price_eur'] ?? $product->price)
         : (float) $product->price;
@@ -18,124 +19,74 @@
 
 @push('styles')
 <style>
-    /* Opt-in mobile preview via #studio. */
     @media (max-width: 639px) {
-        body:has(#studio:target) header.sticky { display: none; }
-        #studio:target {
-            --paper: #eeebe5;
-            --ink: #202026;
-            position: relative;
-            background: linear-gradient(#f5f1ea, var(--paper) 60svh, #f5f5f7);
-            padding: 0 20px 36px;
-            color: var(--ink);
+        .apple-pdp {
+            --photo-bg: #e9eeef;
+            --buy-blue: #3066cb;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            padding: 12px clamp(16px, 6vw, 26px) 32px;
         }
-        #studio:target > nav {
-            position: absolute;
-            top: 16px;
-            left: 16px;
-            z-index: 20;
-            max-width: calc(100% - 88px);
-            padding: 10px 14px;
-            background: #ffffffcf;
-            border-radius: 24px;
-            color: var(--ink);
-        }
-        #studio:target .apple-pdp-grid {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            gap: 16px 12px;
-        }
-        #studio:target :is(.apple-pdp-media, .studio-frame, .apple-pdp-info, .studio-price) {
-            display: contents;
-        }
-        #studio:target :is(.apple-pdp-info, .apple-pdp-media, .studio-frame, .studio-price) > * {
-            grid-column: 1 / -1;
-            min-width: 0;
-        }
-        #studio:target .studio-stage {
+        .apple-pdp-grid, .apple-pdp-info { display: contents; }
+        .apple-pdp-media { display: contents; }
+        .apple-pdp .pdp-frame {
             order: -4;
-            margin-inline: -20px;
-            width: auto;
+            margin-inline: clamp(-26px, -6vw, -16px);
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            box-shadow: none;
+            background: var(--photo-bg);
+            aspect-ratio: 1;
             isolation: isolate;
-            aspect-ratio: auto;
-            height: clamp(360px, 67svh, 660px);
-            max-height: none;
-            background: transparent;
-            border-radius: 0;
         }
-        #studio:target .studio-stage:has([data-pswp-gallery]) { margin-bottom: -64px; background: white; }
-        #studio:target .studio-stage:not(:has([data-pswp-gallery])) { height: 164px; }
-        #studio:target [data-pswp-gallery] { padding: 54px 0 0; }
-        #studio:target .studio-stage img {
-            width: 100%;
-            height: 100%;
-            border-radius: 0;
-            mask-image: linear-gradient(black 74%, transparent calc(100% - 34px));
-        }
-        #studio:target .studio-stage:has([data-pswp-gallery])::after {
-            content: "";
+        .apple-pdp .pdp-stage {
             position: absolute;
             inset: 0;
-            background: linear-gradient(#f5f1ea, var(--paper));
-            mix-blend-mode: multiply;
+            max-height: none;
+            border-radius: 0;
+            background: transparent;
+        }
+        .pdp-stage [data-pswp-gallery] { padding: 12% 4% 15%; }
+        .pdp-stage img { width: 100%; height: 100%; mix-blend-mode: multiply; border-radius: 0; }
+        .pdp-stage > span.pointer-events-none, .pdp-frame .pdp-thumbs,
+        .apple-pdp .apple-pdp-price-row, .apple-pdp .pdp-offer-summary,
+        .apple-pdp .pdp-single-price:not(:has(p)) { display: none; }
+        .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
+        .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
+        .pdp-photo-price {
+            position: absolute;
+            right: 6%;
+            bottom: 7%;
+            text-align: right;
+            font-size: clamp(24px, 7vw, 30px);
+            font-weight: 700;
+            letter-spacing: -.035em;
+            line-height: 1.15;
             pointer-events: none;
         }
-        #studio:target .studio-stage > span:last-child { bottom: 24%; }
-        #studio:target .apple-pdp-badge { top: 68px; font-size: 12px; }
-        #studio:target .apple-pdp-brand {
-            order: -3;
-            overflow-wrap: anywhere;
-            line-height: 1.25;
-            z-index: 1;
-            color: #48443f;
-            font-size: 11px;
-            letter-spacing: .13em;
-        }
-        #studio:target .apple-pdp-title {
-            order: -2;
-            margin-top: -10px;
-            z-index: 1;
-            font-size: clamp(23px, 6.5vw, 31px);
-            font-weight: 700;
-            line-height: 1.09;
-            letter-spacing: -.038em;
-            overflow-wrap: anywhere;
-        }
-        #studio:target .apple-pdp-info:has(.studio-price) .apple-pdp-title { grid-column: 1; }
-        #studio:target .studio-price .apple-pdp-price-row {
-            grid-column: 2;
-            order: -1;
-            z-index: 1;
-            margin-top: -10px;
-            align-self: end;
-            flex-direction: column-reverse;
-            align-items: flex-end;
-            gap: 2px;
-            line-height: 1.2;
-            white-space: nowrap;
-        }
-        #studio:target .apple-pdp-price { font-size: clamp(17px, 4.7vw, 22px); }
-        #studio:target .apple-pdp-price-old { font-size: 14px; color: #55514d; }
-        #studio:target .studio-frame > .studio-thumbs {
-            justify-content: flex-start;
-            overflow-x: auto;
-            padding-block: 3px;
-        }
-        #studio:target .studio-thumbs button { flex-shrink: 0; width: 46px; height: 46px; }
-        #studio:target .apple-pdp-media > p { order: 1; }
-        #studio:target .apple-pdp-color { border-radius: 50%; width: 48px; height: 48px; }
-        #studio:target .apple-pdp-color.is-active { border-color: var(--ink); }
-        #studio:target .apple-btn-primary {
-            width: 100%;
-            min-height: 54px;
-            background: var(--ink);
-            box-shadow: 0 8px 18px #211e191a;
-        }
+        .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; color: #65656b; }
+        .pdp-dots { position: absolute; bottom: 2%; display: flex; align-items: center; }
+        .pdp-dots button { display: grid; place-items: center; width: 18px; height: 28px; }
+        .pdp-dots button::before { content: ''; width: 5px; height: 5px; background: #c9cacc; border-radius: 50%; }
+        .pdp-dots button[aria-current=true]::before { width: 8px; height: 8px; background: #333; }
+        .apple-pdp-brand { order: -3; }
+        .apple-pdp-title { order: -2; font-size: 23px; overflow-wrap: anywhere; }
+        .apple-pdp > nav { order: -1; margin: -10px 0 0; font-size: 15px; }
+        .apple-pdp .apple-pdp-color { background: var(--photo-bg); border-color: transparent; }
+        .apple-pdp-color img { mix-blend-mode: multiply; }
+        .apple-pdp .apple-pdp-color.is-active { border-color: #2563eb; }
+        .apple-pdp .apple-btn-primary, .pdp-offers a[target="_blank"] { background: var(--buy-blue); box-shadow: none; }
+        .pdp-offers a[target="_blank"] { color: white; }
+        .apple-pdp .pdp-history { order: 2; justify-content: center; }
+        .apple-pdp .pdp-specifications { order: 3; }
+        .apple-pdp-media > p { order: 1; margin: 0; }
     }
 </style>
 @endpush
 
-<div class="apple-pdp" id="studio">
+<div class="apple-pdp">
 
     @if(!empty($breadcrumbs))
         <nav aria-label="Breadcrumb" class="mb-4 sm:mb-5 flex items-center gap-1.5 app-text-xs text-[#6e6e73] overflow-x-auto no-scrollbar whitespace-nowrap">
@@ -178,6 +129,8 @@
         <div class="apple-pdp-media"
              x-data="{
                  activeIndex: 0,
+                 photoPrice: @js($photoPrice),
+                 showFrom: @js($hasMultiStore && count(array_unique(array_column($storeOffers, 'price_eur_formatted'))) > 1),
                  images: @js($images),
                  prev() {
                      if (this.images.length < 2) return;
@@ -188,9 +141,10 @@
                      this.activeIndex = (this.activeIndex + 1) % this.images.length;
                  }
              }"
+             @pdp-size-changed.window="if ($event.detail.formattedPrice) { photoPrice = $event.detail.formattedPrice; showFrom = $event.detail.showFrom }"
              @pswp-change="activeIndex = $event.detail">
 
-            <div class="studio-frame relative flex flex-col-reverse sm:flex-row items-center gap-3 sm:gap-5 rounded-[24px] bg-white border border-black/[0.07] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-4 sm:p-6 select-none">
+            <div class="pdp-frame relative flex flex-col-reverse sm:flex-row items-center gap-3 sm:gap-5 rounded-[24px] bg-white border border-black/[0.07] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-4 sm:p-6 select-none">
 
                 @php
                     $shareUrl = $canonicalUrl ?? url()->current();
@@ -199,7 +153,7 @@
                 @php
                     $pdpPriceKey = $priceKey ?? $product->priceKey();
                 @endphp
-                <div class="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 flex flex-col items-center gap-2">
+                <div class="pdp-tools absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-30 flex flex-col items-center gap-2">
                     <x-public-ui.share-button :url="$shareUrl" :title="$title" :text="$shareText" />
                     <x-public-ui.favorite-button
                         :price-key="$pdpPriceKey"
@@ -220,7 +174,7 @@
 
                 {{-- Вертикальная колонка миниатюр слева (на мобильном — снизу), максимум 5 img в DOM --}}
                 @if($totalImages > 1)
-                    <div class="studio-thumbs flex flex-row sm:flex-col items-center justify-center gap-2 sm:gap-2.5 shrink-0 z-10">
+                    <div class="pdp-thumbs flex flex-row sm:flex-col items-center justify-center gap-2 sm:gap-2.5 shrink-0 z-10">
                         @foreach($visibleThumbs as $index => $thumbUrl)
                             @php
                                 $isOverflowSlot = $hasOverflow && $index === ($maxVisibleThumbs - 1);
@@ -265,7 +219,7 @@
                 @endif
 
                 {{-- Главная сцена фото со стрелками < > и натуральными цветами без mix-blend-multiply --}}
-                <div class="studio-stage relative flex-1 min-w-0 w-full flex items-center justify-center aspect-square max-h-[520px] rounded-2xl bg-white overflow-hidden">
+                <div class="pdp-stage relative flex-1 min-w-0 w-full flex items-center justify-center aspect-square max-h-[520px] rounded-2xl bg-white overflow-hidden">
 
                     @if($product->discount_percent > 0)
                         <span class="apple-pdp-badge z-20">-{{ $product->discount_percent }}%</span>
@@ -317,6 +271,24 @@
                         </span>
                     @endif
                 </div>
+
+                <div class="pdp-photo-price sm:hidden">
+                    <small x-show="showFrom" x-cloak>{{ __('от') }}</small>
+                    <span x-text="photoPrice">{{ $photoPrice }}</span>
+                    @if(!$hasMultiStore && $product->old_price)
+                        <small class="line-through">{{ $currency->format((float) $product->old_price) }}</small>
+                    @endif
+                </div>
+                @if($totalImages > 1)
+                    <div class="pdp-dots sm:hidden">
+                        <template x-for="(_, i) in images" :key="i">
+                            <button type="button" x-show="Math.abs(i - Math.max(2, Math.min(activeIndex, images.length - 3))) <= 2"
+                                    :aria-current="i === activeIndex ? 'true' : 'false'"
+                                    :aria-label="@js(__('Фото')) + ' ' + (i + 1)"
+                                    @click="activeIndex = i"></button>
+                        </template>
+                    </div>
+                @endif
             </div>
 
             @if($totalImages <= 1)
@@ -340,7 +312,7 @@
             </p>
             <h1 class="apple-pdp-title">{{ $title }}</h1>
 
-            <div class="flex flex-wrap items-center gap-2 pt-1">
+            <div class="pdp-history flex flex-wrap items-center gap-2 pt-1">
                 <x-public-ui.price-history-modal
                     :history="$priceHistory ?? []"
                     :current-price="$recentPriceEur"
@@ -403,7 +375,7 @@
                 <!-- Матрица сравнения цен и размеров по магазинам (Skroutz / BestPrice) -->
                 <x-public-ui.store-offers-box :offers="$storeOffers" :all-sizes="$offerAllSizes ?? []" />
             @else
-                <div class="studio-price space-y-1">
+                <div class="pdp-single-price space-y-1">
                     <div class="apple-pdp-price-row">
                         <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
                         @if($product->old_price)
@@ -514,7 +486,7 @@
 
             <!-- Характеристики -->
             @if(!empty($specs))
-                <div>
+                <div class="pdp-specifications">
                     <h2 class="apple-pdp-section-title">{{ __('Характеристики') }}</h2>
                     <ul class="apple-pdp-specs">
                         @foreach($specs as $spec)
