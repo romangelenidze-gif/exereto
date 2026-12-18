@@ -8,17 +8,24 @@ use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedText;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Meilisearch\Client;
+use Meilisearch\Endpoints\Indexes;
 
 class AutocompleteBuilder
 {
     private const MAX_FACET_BRANDS = 30;
+
     private const MIN_FACET_COUNT = 5;
+
     private const MAX_MODELS = 6000;
+
     private const PER_FEED_MODEL_SAMPLE = 1200;
+
     private const TOP_DISCOUNT_MODEL_SAMPLE = 4000;
+
     private const UPSERT_CHUNK = 500;
 
     /** Разговорные синонимы для мгновенного попадания в нужную категорию */
@@ -85,9 +92,7 @@ class AutocompleteBuilder
         'sales-offers' => ['скидки', 'акции', 'распродажа', 'sale', 'discount', 'offers'],
     ];
 
-    public function __construct(private FeedCategoryTiles $categoryTiles)
-    {
-    }
+    public function __construct(private FeedCategoryTiles $categoryTiles) {}
 
     /**
      * Полная материализация таблицы autocomplete_entries по актуальным товарам в наличии
@@ -113,9 +118,7 @@ class AutocompleteBuilder
         $stats = ['brands' => 0, 'categories' => 0, 'facets' => 0, 'models' => 0, 'total' => 0];
 
         // 1. Активные бренды
-        $brandRows = FeedProduct::query()
-            ->where('is_active', true)
-            ->where('in_stock', true)
+        $brandRows = $this->visibleProducts()
             ->whereNotNull('brand')
             ->where('brand', '!=', '')
             ->selectRaw('brand, COUNT(*) as models_count')
@@ -132,7 +135,7 @@ class AutocompleteBuilder
             }
 
             $activeBrands[$brand] = $count;
-            $key = 'brand:' . mb_strtolower($brand);
+            $key = 'brand:'.mb_strtolower($brand);
             $aliases = $brandAliasesMap[mb_strtolower($brand)] ?? [$brand];
 
             $buffer[$key] = [
@@ -169,7 +172,7 @@ class AutocompleteBuilder
                 continue;
             }
 
-            $key = 'cat:' . $slug;
+            $key = 'cat:'.$slug;
             $synonyms = self::CATEGORY_SYNONYMS[$slug] ?? [];
 
             $buffer[$key] = [
@@ -211,26 +214,26 @@ class AutocompleteBuilder
             $aliases = $brandAliasesMap[mb_strtolower($brand)] ?? [$brand];
 
             foreach ($slugCounts as $slug => $facetCount) {
-                if ($facetCount < self::MIN_FACET_COUNT || !isset($categoriesBySlug[$slug])) {
+                if ($facetCount < self::MIN_FACET_COUNT || ! isset($categoriesBySlug[$slug])) {
                     continue;
                 }
 
                 $cat = $categoriesBySlug[$slug];
                 // Для виртуальных хабов отдельные бренд-фасеты не плодим
-                if (!empty($cat['is_virtual'])) {
+                if (! empty($cat['is_virtual'])) {
                     continue;
                 }
 
-                $facetKey = 'facet:' . mb_strtolower($brand) . ':' . $slug;
+                $facetKey = 'facet:'.mb_strtolower($brand).':'.$slug;
                 $synonyms = self::CATEGORY_SYNONYMS[$slug] ?? [];
 
                 $buffer[$facetKey] = [
                     'entry_key' => $facetKey,
                     'type' => 'facet',
-                    'title_en' => $brand . ' — ' . $cat['name_en'],
-                    'title_ru' => $brand . ' — ' . $cat['name_ru'],
-                    'title_ka' => $brand . ' — ' . $cat['name_ka'],
-                    'title_el' => $brand . ' — ' . $cat['name_el'],
+                    'title_en' => $brand.' — '.$cat['name_en'],
+                    'title_ru' => $brand.' — '.$cat['name_ru'],
+                    'title_ka' => $brand.' — '.$cat['name_ka'],
+                    'title_el' => $brand.' — '.$cat['name_el'],
                     'badge_en' => 'Category',
                     'badge_ru' => 'Категория',
                     'badge_ka' => 'კატეგორია',
@@ -265,7 +268,7 @@ class AutocompleteBuilder
                 continue;
             }
 
-            $gKey = $product->feed . ':' . ($product->model_code ?: $product->sku);
+            $gKey = $product->feed.':'.($product->model_code ?: $product->sku);
             $titleEl = $rawName;
             $titleEn = $rawName;
             $titleRu = $rawName;
@@ -275,13 +278,13 @@ class AutocompleteBuilder
             if ($split !== null) {
                 $tr = $prefixTranslations->get(EntityTranslation::hash($split['prefix']));
                 if ($tr !== null) {
-                    $titleEn = trim($tr->forLocale('en') . ' ' . $split['model']);
-                    $titleRu = trim($tr->forLocale('ru') . ' ' . $split['model']);
-                    $titleKa = trim($tr->forLocale('ka') . ' ' . $split['model']);
+                    $titleEn = trim($tr->forLocale('en').' '.$split['model']);
+                    $titleRu = trim($tr->forLocale('ru').' '.$split['model']);
+                    $titleKa = trim($tr->forLocale('ka').' '.$split['model']);
                 }
             }
 
-            $entryKey = 'model:' . mb_strtolower($gKey);
+            $entryKey = 'model:'.mb_strtolower($gKey);
             $aliases = $brand !== '' ? ($brandAliasesMap[mb_strtolower($brand)] ?? [$brand]) : [];
 
             $buffer[$entryKey] = [
@@ -370,9 +373,7 @@ class AutocompleteBuilder
 
         // MySQL-фолбэк, если Meilisearch временно недоступен
         if ($slugCounts === []) {
-            $directCounts = DB::table('feed_products')
-                ->where('is_active', 1)
-                ->where('in_stock', 1)
+            $directCounts = $this->visibleProducts()
                 ->whereNotNull('category_id')
                 ->selectRaw('category_id, COUNT(*) as cnt')
                 ->groupBy('category_id')
@@ -445,7 +446,7 @@ class AutocompleteBuilder
             try {
                 $escapedBrand = str_replace(['\\', '"'], ['\\\\', '\"'], $brand);
                 $res = $index->search('', [
-                    'filter' => 'is_active = true AND in_stock = true AND brand = "' . $escapedBrand . '"',
+                    'filter' => 'is_active = true AND in_stock = true AND brand = "'.$escapedBrand.'"',
                     'facets' => ['category_slugs'],
                     'limit' => 0,
                 ]);
@@ -471,7 +472,12 @@ class AutocompleteBuilder
         return [];
     }
 
-    private function meiliIndex(): ?\Meilisearch\Endpoints\Indexes
+    private function visibleProducts(): Builder
+    {
+        return $this->categoryTiles->baseActiveQuery()->where('cascade_hidden', false)->toBase();
+    }
+
+    private function meiliIndex(): ?Indexes
     {
         $host = (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
         if (config('scout.driver') !== 'meilisearch' || $host === '') {
@@ -480,7 +486,7 @@ class AutocompleteBuilder
 
         $client = new Client($host, config('scout.meilisearch.key') ?: null);
 
-        return $client->index((new FeedProduct())->searchableAs());
+        return $client->index((new FeedProduct)->searchableAs());
     }
 
     /**
@@ -495,12 +501,12 @@ class AutocompleteBuilder
 
         $ingest = static function ($rows) use (&$grouped): void {
             foreach ($rows as $row) {
-                $groupKey = $row->feed . ':' . ($row->model_code ?: $row->sku);
+                $groupKey = $row->feed.':'.($row->model_code ?: $row->sku);
                 $priority = (int) ($row->priority_score ?? 0);
                 $rating = (float) ($row->rating ?? 0);
                 $discount = (int) ($row->discount_percent ?? 0);
 
-                if (!isset($grouped[$groupKey])) {
+                if (! isset($grouped[$groupKey])) {
                     $grouped[$groupKey] = [
                         'row' => $row,
                         'count' => 1,
@@ -509,6 +515,7 @@ class AutocompleteBuilder
                         'discount' => $discount,
                         'seen_ids' => [(int) $row->id => true],
                     ];
+
                     continue;
                 }
 
@@ -534,13 +541,11 @@ class AutocompleteBuilder
 
         $activeFeeds = array_keys(array_filter(
             (array) config('feeds.feeds', []),
-            fn ($cfg) => !empty($cfg['enabled'])
+            fn ($cfg) => ! empty($cfg['enabled'])
         ));
 
         foreach ($activeFeeds as $feedKey) {
-            $rows = DB::table('feed_products')
-                ->where('is_active', true)
-                ->where('in_stock', true)
+            $rows = $this->visibleProducts()
                 ->where('feed', $feedKey)
                 ->orderByDesc('rating')
                 ->limit(self::PER_FEED_MODEL_SAMPLE)
@@ -549,9 +554,7 @@ class AutocompleteBuilder
             $ingest($rows);
         }
 
-        $discountRows = DB::table('feed_products')
-            ->where('is_active', true)
-            ->where('in_stock', true)
+        $discountRows = $this->visibleProducts()
             ->orderByDesc('discount_percent')
             ->limit(self::TOP_DISCOUNT_MODEL_SAMPLE)
             ->get($columns);
@@ -654,6 +657,6 @@ class AutocompleteBuilder
 
         $joined = implode(' ', array_unique($normalized));
 
-        return ' ' . trim($joined) . ' ';
+        return ' '.trim($joined).' ';
     }
 }

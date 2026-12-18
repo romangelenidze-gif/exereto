@@ -1,4 +1,5 @@
 @php
+    $headerQuery = \App\Services\Catalog\CatalogFilters::searchQuery(request());
     $headerCategories = app(\App\Services\FeedCategoryTiles::class)->get();
 @endphp
 
@@ -134,8 +135,8 @@
                         <svg class="w-[19px] h-[19px] text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
-                        @if(filled(request('q')))
-                            <span class="home-header-search-text home-header-search-text--filled !text-[15px] truncate">{{ request('q') }}</span>
+                        @if(filled($headerQuery))
+                            <span class="home-header-search-text home-header-search-text--filled !text-[15px] truncate">{{ $headerQuery }}</span>
                         @else
                             <span class="home-header-search-text !text-[15px] truncate">{{ __('Что вы ищете?') }}</span>
                         @endif
@@ -172,8 +173,8 @@
                             <svg class="w-5 h-5 text-[#0071e3] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                             </svg>
-                            @if(filled(request('q')))
-                                <span class="home-header-search-text home-header-search-text--filled truncate">{{ request('q') }}</span>
+                            @if(filled($headerQuery))
+                                <span class="home-header-search-text home-header-search-text--filled truncate">{{ $headerQuery }}</span>
                             @else
                                 <span class="home-header-search-text truncate">{{ __('Что вы ищете?') }}</span>
                             @endif
@@ -265,4 +266,4 @@
 </header>
 
 <x-public-ui.categories-drawer :categories="$headerCategories" />
-<x-layouts.search-sheet />
+<x-layouts.search-sheet :initial-query="$headerQuery" />

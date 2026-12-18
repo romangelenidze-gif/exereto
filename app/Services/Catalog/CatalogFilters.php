@@ -15,6 +15,13 @@ final readonly class CatalogFilters
         public int $perPage,
     ) {}
 
+    public static function searchQuery(Request $request): string
+    {
+        $query = $request->input('q');
+
+        return is_string($query) ? mb_substr(trim($query), 0, 200) : '';
+    }
+
     public static function fromRequest(Request $request, CurrencyService $currency, bool $category = false): self
     {
         $sort = $request->input('sort');

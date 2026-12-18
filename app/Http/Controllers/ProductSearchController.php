@@ -23,8 +23,7 @@ class ProductSearchController extends Controller
         CurrencyService $currency,
         CatalogListing $listing,
     ): View|RedirectResponse|JsonResponse {
-        $query = $request->input('q');
-        $query = is_string($query) ? mb_substr(trim($query), 0, 200) : '';
+        $query = CatalogFilters::searchQuery($request);
         $mode = $request->input('mode') === 'trending' ? 'trending' : null;
         $compareOnly = $request->boolean('compare');
         $params = CatalogFilters::fromRequest($request, $currency);
@@ -102,7 +101,7 @@ class ProductSearchController extends Controller
         Request $request,
         ProductAutocompleteService $autocompleteService
     ): JsonResponse {
-        $query = trim((string) $request->input('q', ''));
+        $query = CatalogFilters::searchQuery($request);
         $suggestions = $autocompleteService->getSuggestions($query, app()->getLocale());
 
         return response()->json([

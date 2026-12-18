@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AutocompleteEntry;
 use App\Models\FeedProduct;
+use App\Services\Catalog\BrandDirectory;
 use App\Services\Feeds\FeedText;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -13,7 +14,10 @@ use Meilisearch\Client;
 class ProductAutocompleteService
 {
     private const CACHE_MINUTES = 30;
+
     private const MAX_TOTAL = 8;
+
+    public function __construct(private CurrencyService $currency, private FeedCategoryTiles $tiles) {}
 
     public function getSuggestions(string $query, string $locale = 'ru'): array
     {
@@ -22,13 +26,21 @@ class ProductAutocompleteService
             return [];
         }
 
-        $ver = (int) Cache::get('autocomplete:cache_ver', 1);
-        $cacheKey = "autocomplete:mat:v{$ver}:" . md5($locale . '|' . mb_strtolower($typed));
+        $ver = (int) Cache::get('autocomplete:cache_ver', 0);
+        $cacheKey = "autocomplete:mat:raw:v{$ver}:".md5($locale.'|'.mb_strtolower($typed));
 
         try {
-            return Cache::remember($cacheKey, now()->addMinutes(self::CACHE_MINUTES), fn () => $this->queryEntries($typed, $locale));
+            $suggestions = Cache::remember($cacheKey, now()->addMinutes(self::CACHE_MINUTES), fn () => $this->queryEntries($typed, $locale));
+
+            foreach ($suggestions as $index => $suggestion) {
+                if ($suggestion['price'] !== null) {
+                    $suggestions[$index]['price'] = $this->currency->format((float) $suggestion['price']);
+                }
+            }
+
+            return $suggestions;
         } catch (\Throwable $e) {
-            Log::warning('Materialized autocomplete failed: ' . $e->getMessage(), ['query' => $typed]);
+            Log::warning('Materialized autocomplete failed: '.$e->getMessage(), ['query' => $typed]);
 
             return [];
         }
@@ -38,7 +50,7 @@ class ProductAutocompleteService
     {
         static $hasTable = null;
         $hasTable ??= Schema::hasTable('autocomplete_entries');
-        if (!$hasTable) {
+        if (! $hasTable) {
             return [];
         }
 
@@ -63,13 +75,13 @@ class ProductAutocompleteService
 
         foreach ($tokens as $tok) {
             $escaped = addcslashes($tok, '%_\\');
-            $q->where('search_keywords', 'like', '% ' . $escaped . '%');
+            $q->where('search_keywords', 'like', '% '.$escaped.'%');
         }
 
         $firstEscaped = addcslashes($tokens[0], '%_\\');
 
         $entries = $q
-            ->orderByRaw("CASE WHEN LOWER({$titleCol}) LIKE ? THEN 0 ELSE 1 END", [$firstEscaped . '%'])
+            ->orderByRaw("CASE WHEN LOWER({$titleCol}) LIKE ? THEN 0 ELSE 1 END", [$firstEscaped.'%'])
             ->orderByRaw("CASE type WHEN 'brand' THEN 1 WHEN 'category' THEN 2 WHEN 'facet' THEN 3 ELSE 4 END")
             ->orderByDesc('popularity_hits')
             ->orderByDesc('products_count')
@@ -101,9 +113,8 @@ class ProductAutocompleteService
                 ? str_replace(' — ', ' ', $label)
                 : $label;
 
-            $url = $entry->type === 'facet'
-                ? $this->localizeEntryUrl(route('product-search', ['q' => $value], false), $locale)
-                : $this->localizeEntryUrl((string) $entry->url, $locale);
+            $brandUrl = $entry->type === 'brand' ? BrandDirectory::urlFor($entry->title_en) : null;
+            $url = $this->localizeEntryUrl($brandUrl ?? (string) $entry->url, $locale);
 
             $out[] = [
                 'label' => $label,
@@ -111,7 +122,7 @@ class ProductAutocompleteService
                 'badge' => $entry->badgeFor($locale),
                 'url' => $url,
                 'image' => $entry->image_url,
-                'price' => $entry->price !== null ? '€' . number_format($entry->price, 2, '.', ' ') : null,
+                'price' => $entry->price,
             ];
 
             if (count($out) >= self::MAX_TOTAL) {
@@ -120,7 +131,7 @@ class ProductAutocompleteService
         }
 
         // Если из-за опечатки SQL-таблица дала мало подсказок — добираем модели из Meilisearch
-        if ($modelCount < 4 && config('scout.driver') === 'meilisearch' && !empty(config('scout.meilisearch.host'))) {
+        if ($modelCount < 4 && config('scout.driver') === 'meilisearch' && ! empty(config('scout.meilisearch.host'))) {
             $this->appendMeilisearchSuggestions($typed, $locale, $titleCol, $out, $seenLabels, $modelCount);
         }
 
@@ -141,7 +152,7 @@ class ProductAutocompleteService
                 config('scout.meilisearch.key') ?: null
             );
 
-            $indexName = (new FeedProduct())->searchableAs();
+            $indexName = (new FeedProduct)->searchableAs();
             $res = $client->index($indexName)->search($typed, [
                 'filter' => 'is_active = true AND in_stock = true',
                 'matchingStrategy' => 'all',
@@ -155,7 +166,8 @@ class ProductAutocompleteService
             }
 
             $ids = array_values(array_filter(array_map(fn ($h) => (int) ($h['id'] ?? 0), $hits)));
-            $products = FeedProduct::query()
+            $products = $this->tiles->baseActiveQuery()
+                ->where('cascade_hidden', false)
                 ->whereIn('id', $ids)
                 ->get(['id', 'feed', 'sku', 'brand', 'name', 'price', 'image_url'])
                 ->keyBy('id');
@@ -168,7 +180,7 @@ class ProductAutocompleteService
                 $id = (int) ($hit['id'] ?? 0);
                 /** @var FeedProduct|null $product */
                 $product = $products->get($id);
-                if (!$product) {
+                if (! $product) {
                     continue;
                 }
 
@@ -187,11 +199,11 @@ class ProductAutocompleteService
                     'badge' => (string) ($product->brand ?: 'Model'),
                     'url' => $this->localizeEntryUrl(route('feed-product.show', ['feed' => $product->feed, 'sku' => $product->sku], false), $locale),
                     'image' => $product->image_url,
-                    'price' => '€' . number_format((float) $product->price, 2, '.', ' '),
+                    'price' => (float) $product->price,
                 ];
             }
         } catch (\Throwable $e) {
-            Log::warning('Meilisearch autocomplete fallback failed: ' . $e->getMessage(), ['query' => $typed]);
+            Log::warning('Meilisearch autocomplete fallback failed: '.$e->getMessage(), ['query' => $typed]);
         }
     }
 
@@ -199,29 +211,29 @@ class ProductAutocompleteService
     {
         $rawUrl = trim($rawUrl);
         if ($rawUrl === '') {
-            return url(in_array($locale, ['ru', 'ka'], true) ? '/' . $locale : '/');
+            return url(in_array($locale, ['ru', 'ka'], true) ? '/'.$locale : '/');
         }
 
         if (preg_match('#^https?://#i', $rawUrl)) {
             $parsed = parse_url($rawUrl);
             $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
-            if (!empty($parsed['host']) && !empty($appHost) && strcasecmp($parsed['host'], $appHost) !== 0) {
+            if (! empty($parsed['host']) && ! empty($appHost) && strcasecmp($parsed['host'], $appHost) !== 0) {
                 return $rawUrl;
             }
             $path = (string) ($parsed['path'] ?? '/');
-            $query = isset($parsed['query']) ? '?' . $parsed['query'] : '';
-            $rel = $path . $query;
+            $query = isset($parsed['query']) ? '?'.$parsed['query'] : '';
+            $rel = $path.$query;
         } else {
-            $rel = '/' . ltrim($rawUrl, '/');
+            $rel = '/'.ltrim($rawUrl, '/');
         }
 
         $rel = (string) preg_replace('#^/(?:en|ru|ka)(?=/|\?|$)#i', '', $rel);
         if ($rel === '' || $rel[0] !== '/') {
-            $rel = '/' . ltrim($rel, '/');
+            $rel = '/'.ltrim($rel, '/');
         }
 
         if (in_array($locale, ['ru', 'ka'], true)) {
-            return url('/' . $locale . ($rel === '/' ? '' : $rel));
+            return url('/'.$locale.($rel === '/' ? '' : $rel));
         }
 
         return url($rel);

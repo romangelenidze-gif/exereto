@@ -1,10 +1,11 @@
+@props(['initialQuery' => ''])
 @php
     $quickQueries = $quickQueries ?? ['adidas', 'New Balance', 'Guess', 'Ray-Ban', 'Samsonite', 'LEGO'];
 @endphp
 
 <template x-teleport="body">
     <div x-data="{
-            query: @js((string) request('q', '')),
+            query: @js($initialQuery),
             suggestions: [],
             activeIndex: -1,
             recentItems: [],
@@ -125,6 +126,7 @@
                 }
             },
             closeSearch() {
+                this.resetSuggestions();
                 if (this.animTimer) {
                     clearTimeout(this.animTimer);
                     this.animTimer = null;
@@ -174,11 +176,16 @@
                 this.activeIndex = -1;
                 this.searchOpen = false;
             },
-            clearQuery() {
-                this.query = '';
+            resetSuggestions() {
+                if (this.abortCtrl) this.abortCtrl.abort();
+                this.abortCtrl = null;
+                this.loadingSuggestions = false;
                 this.suggestions = [];
                 this.activeIndex = -1;
-                if (this.abortCtrl) this.abortCtrl.abort();
+            },
+            clearQuery() {
+                this.query = '';
+                this.resetSuggestions();
                 this.focusInputNow();
             },
             moveSelection(step) {
@@ -191,18 +198,14 @@
             },
             fetchSuggestions() {
                 const q = this.query.trim();
-                this.activeIndex = -1;
-                if (q.length < 2) {
-                    this.suggestions = [];
-                    this.loadingSuggestions = false;
-                    return;
-                }
-                if (this.abortCtrl) this.abortCtrl.abort();
-                this.abortCtrl = new AbortController();
+                this.resetSuggestions();
+                if (!this.searchOpen || q.length < 2) return;
+                const controller = new AbortController();
+                this.abortCtrl = controller;
                 this.loadingSuggestions = true;
 
                 fetch(`{{ route('api.autocomplete') }}?q=${encodeURIComponent(q)}`, {
-                    signal: this.abortCtrl.signal,
+                    signal: controller.signal,
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
                         'Accept-Language': '{{ app()->getLocale() }}'
@@ -211,12 +214,13 @@
                 })
                 .then(res => res.json())
                 .then(data => {
+                    if (controller.signal.aborted || this.query.trim() !== q) return;
                     this.suggestions = data.suggestions || [];
                     this.activeIndex = -1;
                     this.loadingSuggestions = false;
                 })
                 .catch(err => {
-                    if (err.name !== 'AbortError') {
+                    if (!controller.signal.aborted) {
                         this.suggestions = [];
                         this.activeIndex = -1;
                         this.loadingSuggestions = false;
@@ -293,6 +297,7 @@
                                    x-ref="searchInput"
                                    x-model="query"
                                    :tabindex="searchOpen ? 0 : -1"
+                                   @input="resetSuggestions()"
                                    @input.debounce.180ms="fetchSuggestions()"
                                    @keydown.arrow-down.prevent="moveSelection(1)"
                                    @keydown.arrow-up.prevent="moveSelection(-1)"

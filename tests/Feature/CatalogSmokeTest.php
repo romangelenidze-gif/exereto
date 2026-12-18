@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use App\Services\Autocomplete\AutocompleteBuilder;
+use App\Services\CurrencyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -154,6 +155,59 @@ class CatalogSmokeTest extends TestCase
         $resKa->assertJsonFragment([
             'label' => 'ქურთუკი SmokeRunner Pro',
         ]);
+    }
+
+    public function test_autocomplete_rebuild_replaces_cached_misses_and_excludes_hidden_offers(): void
+    {
+        config(['scout.driver' => 'null']);
+        $url = '/api/autocomplete?q=smokerunner';
+        $this->getJson($url)->assertOk()->assertJsonPath('suggestions', []);
+        $category = DB::table('categories')->insertGetId([
+            'slug' => 'hidden-only', 'name_en' => 'Hidden', 'name_ru' => 'Скрытые', 'name_ka' => 'დამალული',
+        ]);
+        DB::table('feed_products')->insert([
+            'feed' => 'adidas', 'sku' => 'HIDDEN', 'name' => 'Hidden Runner', 'brand' => 'Invisible',
+            'price' => 5, 'cascade_hidden' => true, 'category_id' => $category, 'is_active' => true,
+            'in_stock' => true, 'search_text' => 'hidden', 'deep_link' => 'https://example.com/hidden',
+        ]);
+        app(AutocompleteBuilder::class)->rebuild();
+        $this->getJson($url)->assertOk()->assertJsonPath('suggestions.0.label', 'Jacket SmokeRunner Pro');
+        foreach (['brand:invisible', 'cat:hidden-only', 'model:adidas:hidden'] as $key) {
+            $this->assertDatabaseMissing('autocomplete_entries', ['entry_key' => $key]);
+        }
+    }
+
+    public function test_non_text_queries_do_not_break_autocomplete_or_the_search_header(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->getJson('/api/autocomplete?q[]=adidas')->assertOk()->assertExactJson(['suggestions' => []]);
+        $this->get('/product-search?q[]=adidas')->assertOk();
+    }
+
+    public function test_autocomplete_prices_follow_currency_even_on_cache_hits(): void
+    {
+        config(['scout.driver' => 'null']);
+        app(CurrencyService::class)->putRateCache(3.0, now()->toDateString());
+        app(AutocompleteBuilder::class)->rebuild();
+        $url = '/ka/api/autocomplete?q=smokerunner';
+        $this->getJson($url)->assertOk()->assertJsonPath('suggestions.0.price', '299.70 ₾');
+        $this->withUnencryptedCookie(CurrencyService::COOKIE_NAME, 'EUR')->withCredentials()
+            ->getJson($url)->assertOk()->assertJsonPath('suggestions.0.price', '€99.90');
+    }
+
+    public function test_autocomplete_links_use_exact_brand_and_localized_filtered_category(): void
+    {
+        config(['scout.driver' => 'null']);
+        app(AutocompleteBuilder::class)->rebuild();
+        DB::table('autocomplete_entries')->insert([
+            'type' => 'facet', 'entry_key' => 'facet:adidas:shoes', 'search_keywords' => ' adidas shoes ',
+            'title_en' => 'Adidas — Shoes', 'title_ru' => 'Adidas — Обувь',
+            'title_ka' => 'Adidas — ფეხსაცმელი', 'title_el' => 'Adidas — Παπούτσια',
+            'url' => '/category/shoes?brands%5B0%5D=ADIDAS',
+        ]);
+        $this->getJson('/ru/api/autocomplete?q=adidas')->assertOk()
+            ->assertJsonFragment(['url' => url('/ru/brand/adidas')])
+            ->assertJsonFragment(['url' => url('/ru/category/shoes?brands%5B0%5D=ADIDAS')]);
     }
 
     public function test_product_search_and_redis_sync_command_do_not_fail(): void
