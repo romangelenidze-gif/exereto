@@ -70,8 +70,7 @@
         .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
         .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
         .pdp-photo-price {
-            color: #151518;
-            text-shadow: 0 0 3px white, 0 0 10px white;
+            color: #000;
             position: absolute;
             right: 6%;
             bottom: 7%;
@@ -84,7 +83,6 @@
         }
         .pdp-photo-price.is-dark-photo {
             color: white;
-            text-shadow: 0 1px 3px #000, 0 0 12px #0009;
         }
         .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; }
         .pdp-dots { position: absolute; bottom: 2%; display: flex; align-items: center; }
@@ -157,11 +155,41 @@
                  images: @js($images),
                  coverAvailable: @js($mobileCover !== null),
                  darkPhoto: false,
+                 mobile: matchMedia('(max-width: 639px)').matches,
+                 mobileCover: @js($mobileCover),
+                 settling: false,
                  swipeStart: null,
+                 slideIndex(step) {
+                     return (this.activeIndex + step + this.images.length) % this.images.length;
+                 },
+                 slideUrl(step) {
+                     const index = this.slideIndex(step);
+                     return index === 0 && this.coverAvailable ? this.mobileCover : this.images[index];
+                 },
                  startSwipe(event) {
+                     if (this.settling || this.images.length < 2) return;
+                     if (event.touches.length !== 1) return this.cancelSwipe();
                      const touch = event.touches[0];
-                     this.swipeStart = this.images.length > 1 && event.touches.length === 1
-                         ? { x: touch.clientX, y: touch.clientY } : null;
+                     this.swipeStart = { x: touch.clientX, y: touch.clientY, dragging: false };
+                 },
+                 moveSwipe(event) {
+                     const start = this.swipeStart;
+                     if (!start || !this.mobile) return;
+                     if (event.touches.length !== 1) return this.cancelSwipe();
+                     const dx = event.touches[0].clientX - start.x;
+                     const dy = event.touches[0].clientY - start.y;
+                     if (!start.dragging) {
+                         if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+                         if (Math.abs(dx) < Math.abs(dy) * 1.4) return this.cancelSwipe();
+                         start.dragging = true;
+                     }
+                     const track = this.$refs.track;
+                     const width = track.clientWidth;
+                     track.style.transform = 'translateX(' + Math.max(-width, Math.min(width, dx)) + 'px)';
+                 },
+                 cancelSwipe() {
+                     if (this.swipeStart?.dragging) this.slide(0);
+                     this.swipeStart = null;
                  },
                  finishSwipe(event) {
                      const start = this.swipeStart;
@@ -170,13 +198,16 @@
                      const touch = event.changedTouches[0];
                      const dx = touch.clientX - start.x;
                      const dy = touch.clientY - start.y;
-                     if (Math.abs(dx) < 36 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+                     if (!start.dragging && (Math.abs(dx) < 36 || Math.abs(dx) < Math.abs(dy) * 1.4)) return;
                      if (event.cancelable) event.preventDefault();
-                     dx < 0 ? this.next() : this.prev();
+                     this.slide(Math.abs(dx) < 36 ? 0 : -Math.sign(dx));
                  },
-                 fitPhoto(img) {
+                 sizePhoto(img) {
                      img.classList.toggle('is-portrait', img.naturalHeight > img.naturalWidth);
                      img.classList.toggle('is-square', img.naturalWidth === img.naturalHeight);
+                 },
+                 fitPhoto(img) {
+                     this.sizePhoto(img);
                      this.darkPhoto = false;
                      if (!img.naturalWidth || !matchMedia('(max-width: 639px)').matches) return;
                      const canvas = document.createElement('canvas');
@@ -200,15 +231,31 @@
                          if (error.name !== 'SecurityError') throw error;
                      }
                  },
-                 prev() {
-                     if (this.images.length < 2) return;
-                     this.activeIndex = (this.activeIndex - 1 + this.images.length) % this.images.length;
+                 slide(step) {
+                     if (this.settling || this.images.length < 2) return;
+                     const track = this.$refs.track;
+                     const index = this.slideIndex(step);
+                     if (!this.mobile || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                         track.style.transform = '';
+                         this.activeIndex = index;
+                         return;
+                     }
+                     this.settling = true;
+                     const animation = track.animate([
+                         { transform: track.style.transform || 'translateX(0)' },
+                         { transform: 'translateX(' + (-step * 100) + '%)' }
+                     ], { duration: 220, easing: 'cubic-bezier(.22,.7,.25,1)', fill: 'forwards' });
+                     animation.onfinish = () => {
+                         this.activeIndex = index;
+                         track.style.transform = '';
+                         animation.cancel();
+                         this.settling = false;
+                     };
                  },
-                 next() {
-                     if (this.images.length < 2) return;
-                     this.activeIndex = (this.activeIndex + 1) % this.images.length;
-                 }
+                 prev() { this.slide(-1) },
+                 next() { this.slide(1) }
              }"
+             @resize.window="mobile = matchMedia('(max-width: 639px)').matches"
              @pdp-size-changed.window="if ($event.detail.formattedPrice) { photoPrice = $event.detail.formattedPrice; showFrom = $event.detail.showFrom }"
              @pswp-change="activeIndex = $event.detail">
 
@@ -318,27 +365,39 @@
                                 data-pswp-gallery="{{ $galleryJson }}"
                                 :data-pswp-index="activeIndex"
                                 @touchstart.passive="startSwipe($event)"
-                                @touchcancel="swipeStart = null"
+                                @touchmove.passive="moveSwipe($event)"
+                                @touchcancel="cancelSwipe()"
                                 @touchend="finishSwipe($event)"
                                 data-pswp-alt="{{ $imageAlt }}"
                                 class="w-full h-full flex items-center justify-center px-8 sm:px-10 py-2 cursor-zoom-in focus:outline-none"
                                 aria-label="{{ __('Увеличить фото') }}">
-                            <picture class="flex items-center justify-center w-full h-full">
-                                @if($mobileCover)
-                                    <source media="(max-width: 639px)" srcset="{{ $mobileCover }}"
-                                            :srcset="activeIndex === 0 && coverAvailable ? @js($mobileCover) : null">
-                                @endif
-                                <img data-pdp-main
-                                 x-init="if ($el.complete) fitPhoto($el)"
-                                 @load="fitPhoto($el)"
-                                 x-on:error="coverAvailable = false"
-                                 :src="images[activeIndex]"
-                                 src="{{ $images[0] }}"
-                                 alt="{{ $imageAlt }}"
-                                 fetchpriority="high"
-                                 referrerpolicy="no-referrer"
-                                 class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">
-                            </picture>
+                            <span x-ref="track" class="relative block w-full h-full">
+                                <picture class="flex items-center justify-center w-full h-full">
+                                    @if($mobileCover)
+                                        <source media="(max-width: 639px)" srcset="{{ $mobileCover }}"
+                                                :srcset="activeIndex === 0 && coverAvailable ? @js($mobileCover) : null">
+                                    @endif
+                                    <img data-pdp-main
+                                     x-init="if ($el.complete) fitPhoto($el)"
+                                     @load="fitPhoto($el)"
+                                     x-on:error="if (activeIndex === 0) coverAvailable = false"
+                                     :src="images[activeIndex]"
+                                     src="{{ $images[0] }}"
+                                     alt="{{ $imageAlt }}"
+                                     fetchpriority="high"
+                                     referrerpolicy="no-referrer"
+                                     class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">
+                                </picture>
+                                <template x-for="step in (mobile && images.length > 1 ? [-1, 1] : [])" :key="step">
+                                    <span aria-hidden="true" class="absolute inset-0 flex items-center justify-center"
+                                          :style="{ transform: 'translateX(' + step * 100 + '%)' }">
+                                        <img alt="" referrerpolicy="no-referrer" :src="slideUrl(step)"
+                                             @load="sizePhoto($el)"
+                                             x-on:error="if (slideIndex(step) === 0) coverAvailable = false"
+                                             class="max-w-full max-h-full object-contain rounded-2xl">
+                                    </span>
+                                </template>
+                            </span>
                         </button>
 
                         <span class="pointer-events-none absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5f5f7] text-zinc-600 text-xs font-medium">
