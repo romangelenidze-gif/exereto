@@ -161,9 +161,13 @@ class OfferSizeResolver
         return $candidates->first();
     }
 
-    public function resolveBestPriceForSize(?FeedProduct $product, ?string $size): ?float
+    public function resolveBestPriceForSize(?FeedProduct $product, ?string $size, ?float $fallbackPrice = null): ?float
     {
         if (! $product) {
+            return $size === null && $fallbackPrice > 0 ? round($fallbackPrice, 2) : null;
+        }
+
+        if (! $product->is_active || ! $product->in_stock) {
             return null;
         }
 

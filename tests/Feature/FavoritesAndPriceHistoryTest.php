@@ -97,6 +97,51 @@ class FavoritesAndPriceHistoryTest extends TestCase
             ->assertJsonPath('items.0.price_dropped', true);
     }
 
+    public function test_unavailable_favorites_do_not_advertise_stale_prices_or_discounts(): void
+    {
+        $product = $this->seedMultiStoreProduct();
+        $items = [['k' => $product->priceKey(), 'f' => $product->feed, 's' => $product->sku, 'p' => 80]];
+
+        foreach (['in_stock', 'is_active'] as $field) {
+            FeedProduct::query()->update(['in_stock' => true, $field => false]);
+            $this->postJson(route('api.favorites.resolve'), compact('items'))->assertOk()
+                ->assertJsonPath('items.0.in_stock', false)
+                ->assertJsonPath('items.0.current_price_eur', null)
+                ->assertJsonPath('items.0.any_pricing.offers_count', 0)
+                ->assertJsonPath('items.0.any_pricing.discount_percent', 0)
+                ->assertJsonPath('items.0.available_sizes', [])
+                ->assertJsonPath('items.0.price_dropped', false);
+        }
+    }
+
+    public function test_unavailable_product_does_not_set_a_stale_alert_baseline(): void
+    {
+        $product = $this->seedMultiStoreProduct();
+        FeedProduct::query()->update(['in_stock' => false]);
+        $user = User::factory()->create();
+        $service = app(FavoriteService::class);
+        $service->toggle($user->id, $product->priceKey(), $product->feed, $product->sku, null, 90, 'alert');
+        $this->assertNull(UserFavorite::where('user_id', $user->id)->sole()->saved_price);
+
+        $this->actingAs(User::factory()->create())->postJson(route('api.favorites.sync'), [
+            'items' => [['k' => $product->priceKey(), 'p' => 90]],
+        ])->assertOk();
+        $this->assertNull(UserFavorite::where('user_id', auth()->id())->sole()->saved_price);
+    }
+
+    public function test_each_store_is_counted_once_per_size_without_losing_other_skus(): void
+    {
+        $product = $this->seedMultiStoreProduct();
+        FeedProduct::where('feed', 'epapoutsia')->update(['feed' => 'adidas']);
+        $items = [['k' => $product->priceKey(), 'sz' => '44']];
+
+        $this->postJson(route('api.favorites.resolve'), compact('items'))->assertOk()
+            ->assertJsonPath('items.0.current_price_eur', 64)
+            ->assertJsonPath('items.0.any_pricing.offers_count', 1)
+            ->assertJsonPath('items.0.size_pricing.42.offers_count', 1)
+            ->assertJsonPath('items.0.size_pricing.42.price_eur', 50);
+    }
+
     public function test_missing_size_keeps_selection_without_showing_another_sizes_discount(): void
     {
         $product = $this->seedMultiStoreProduct();
@@ -108,6 +153,9 @@ class FavoritesAndPriceHistoryTest extends TestCase
         $this->postJson(route('api.favorites.resolve'), compact('items'))->assertOk()
             ->assertJsonPath('items.0.selected_size', '44')
             ->assertJsonPath('items.0.in_stock', false)
+            ->assertJsonPath('items.0.size_pricing.44.price_eur', null)
+            ->assertJsonPath('items.0.size_pricing.44.offers_count', 0)
+            ->assertJsonPath('items.0.any_pricing.price_eur', 50)
             ->assertJsonPath('items.0.current_price_eur', null)
             ->assertJsonPath('items.0.price_dropped', false);
 

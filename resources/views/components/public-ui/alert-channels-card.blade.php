@@ -184,6 +184,10 @@
                         <select x-model="modalSize"
                                 class="w-full h-10 rounded-xl bg-[#f5f5f7] border border-black/[0.08] px-3 text-sm font-medium text-[#1d1d1f] focus:border-[#0071e3] focus:bg-white focus:outline-none cursor-pointer">
                             <option value="">{{ $ui['any_size'] }}</option>
+                            <template x-if="modalItem.selected_size && !modalItem.available_sizes.includes(modalItem.selected_size)">
+                                <option :value="modalItem.selected_size"
+                                        x-text="modalItem.selected_size + ' — ' + modalItem.current_price_formatted"></option>
+                            </template>
                             <template x-for="sz in modalItem.available_sizes" :key="sz">
                                 <option :value="sz"
                                         x-text="sz + (modalItem.size_pricing && modalItem.size_pricing[sz] ? ' — ' + modalItem.size_pricing[sz].price_formatted : '')"></option>

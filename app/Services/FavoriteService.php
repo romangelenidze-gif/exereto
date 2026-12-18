@@ -70,10 +70,7 @@ class FavoriteService
         $feed = $product ? (string) $product->feed : mb_substr(trim($rawFeed), 0, 32);
         $sku = $product ? (string) $product->sku : mb_substr(trim($rawSku), 0, 120);
 
-        $bestPrice = $this->sizeResolver->resolveBestPriceForSize($product, $size);
-        if ($size === null && $bestPrice === null && $fallbackPrice !== null && $fallbackPrice > 0) {
-            $bestPrice = round($fallbackPrice, 2);
-        }
+        $bestPrice = $this->sizeResolver->resolveBestPriceForSize($product, $size, $fallbackPrice);
 
         $existing = UserFavorite::query()
             ->where('user_id', $userId)
@@ -189,10 +186,8 @@ class FavoriteService
             $key = $product ? $product->priceKey() : mb_substr($rawKey, 0, 191);
             $resolvedFeed = $product ? (string) $product->feed : mb_substr($feed ?: 'unknown', 0, 32);
             $resolvedSku = $product ? (string) $product->sku : mb_substr($sku ?: 'unknown', 0, 120);
-            $price = $this->sizeResolver->resolveBestPriceForSize($product, $size);
-            if ($size === null && $price === null && isset($entry['p']) && is_numeric($entry['p'])) {
-                $price = round((float) $entry['p'], 2);
-            }
+            $fallbackPrice = is_numeric($entry['p'] ?? null) ? (float) $entry['p'] : null;
+            $price = $this->sizeResolver->resolveBestPriceForSize($product, $size, $fallbackPrice);
 
             $existing = UserFavorite::query()
                 ->where('user_id', $userId)
@@ -369,67 +364,10 @@ class FavoriteService
                 ? $groupOffersMap[$groupKeyLower]
                 : [$product];
 
-            $uniqueByFeed = [];
-            foreach ($rawOffers as $om) {
-                if (! isset($uniqueByFeed[$om->feed])) {
-                    $uniqueByFeed[$om->feed] = $om;
-                }
-            }
-            $offersList = array_values($uniqueByFeed);
-            usort($offersList, static function (FeedProduct $a, FeedProduct $b): int {
-                $stockCmp = ((int) $b->in_stock) <=> ((int) $a->in_stock);
-                if ($stockCmp !== 0) {
-                    return $stockCmp;
-                }
-
-                return ((float) $a->price) <=> ((float) $b->price);
-            });
-
-            $bestOffer = $offersList[0] ?? $product;
-            $inStockOffers = array_values(array_filter($offersList, static fn (FeedProduct $m): bool => (bool) $m->in_stock));
-            $activeOffersCount = max(1, count($inStockOffers) > 0 ? count($inStockOffers) : count($offersList));
-
-            $anyPricing = $this->formatOfferPricing($bestOffer, $activeOffersCount, $locale);
-
-            $allSizesMap = [];
-            $offersWithSizes = [];
-            foreach ($offersList as $om) {
-                $cleanSizes = $om->in_stock ? OfferSizeResolver::cleanSizeLabels($om->extractInStockSizeLabels()) : [];
-                $offersWithSizes[] = ['model' => $om, 'sizes' => $cleanSizes];
-                foreach ($cleanSizes as $sz) {
-                    $allSizesMap[mb_strtolower($sz)] = $sz;
-                }
-            }
-
-            $availableSizes = OfferSizeResolver::sortSizeLabels(array_values($allSizesMap));
-            $sizePricing = [];
-
-            $selectedSize = OfferSizeResolver::normalizeSize($row->selected_size ?? null);
-            if (count($availableSizes) >= 2 || $selectedSize !== null) {
-                foreach ($availableSizes as $sz) {
-                    $szLower = mb_strtolower($sz);
-                    $matching = [];
-                    foreach ($offersWithSizes as $entry) {
-                        foreach ($entry['sizes'] as $cand) {
-                            if (mb_strtolower($cand) === $szLower) {
-                                $matching[] = $entry['model'];
-                                break;
-                            }
-                        }
-                    }
-                    if ($matching !== []) {
-                        $sizePricing[$sz] = $this->formatOfferPricing($matching[0], count($matching), $locale);
-                    }
-                }
-            } else {
-                $availableSizes = [];
-            }
-
-            if ($selectedSize !== null) {
-                $selectedSize = $allSizesMap[mb_strtolower($selectedSize)] ?? $selectedSize;
-            }
-
-            $activePricing = $selectedSize === null ? $anyPricing : ($sizePricing[$selectedSize] ?? null);
+            [$anyPricing, $sizePricing, $availableSizes, $selectedSize] = $this->offerPricing(
+                $rawOffers, OfferSizeResolver::normalizeSize($row->selected_size ?? null), $locale
+            );
+            $activePricing = $selectedSize === null ? $anyPricing : $sizePricing[$selectedSize];
 
             $savedPrice = $row->saved_price !== null ? round((float) $row->saved_price, 2) : null;
             $dropped = $savedPrice !== null && ($activePricing['price_eur'] ?? 0) > 0 && ($savedPrice - $activePricing['price_eur']) >= 0.50;
@@ -442,7 +380,7 @@ class FavoriteService
                 'feed' => (string) $product->feed,
                 'sku' => (string) $product->sku,
                 'notify_price_drop' => (bool) ($row->notify_price_drop ?? false),
-                'in_stock' => $activePricing !== null && $bestOffer->in_stock,
+                'in_stock' => $activePricing['offers_count'] > 0,
                 'selected_size' => $selectedSize,
                 'available_sizes' => $availableSizes,
                 'any_pricing' => $anyPricing,
@@ -469,6 +407,53 @@ class FavoriteService
         }
 
         return $out;
+    }
+
+    /**
+     * @param  list<FeedProduct>  $offers  Sorted by stock and ascending price.
+     * @return array{array<string, mixed>, array<array-key, array<string, mixed>>, list<string>, ?string}
+     */
+    private function offerPricing(array $offers, ?string $selectedSize, string $locale): array
+    {
+        $byStore = [];
+        $bySize = [];
+        $labels = [];
+        foreach ($offers as $offer) {
+            if (! $offer->is_active || ! $offer->in_stock || $offer->price <= 0) {
+                continue;
+            }
+            $byStore[$offer->feed] ??= $offer;
+            foreach (OfferSizeResolver::cleanSizeLabels($offer->extractInStockSizeLabels()) as $label) {
+                $key = mb_strtolower($label);
+                $labels[$key] ??= $label;
+                $bySize[$key][$offer->feed] ??= $offer;
+            }
+        }
+
+        $unavailable = [
+            'price_eur' => null,
+            'price_formatted' => __('Нет в наличии'),
+            'old_price_formatted' => null,
+            'discount_percent' => 0,
+            'offers_count' => 0,
+            'show_from' => false,
+        ];
+        $anyPricing = $byStore ? $this->formatOfferPricing(reset($byStore), count($byStore), $locale) : $unavailable;
+        $availableSizes = [];
+        $sizePricing = [];
+        if (count($labels) >= 2 || $selectedSize !== null) {
+            $availableSizes = OfferSizeResolver::sortSizeLabels(array_values($labels));
+            foreach ($availableSizes as $label) {
+                $stores = $bySize[mb_strtolower($label)];
+                $sizePricing[$label] = $this->formatOfferPricing(reset($stores), count($stores), $locale);
+            }
+        }
+        if ($selectedSize !== null) {
+            $selectedSize = $labels[mb_strtolower($selectedSize)] ?? $selectedSize;
+            $sizePricing[$selectedSize] ??= $unavailable;
+        }
+
+        return [$anyPricing, $sizePricing, $availableSizes, $selectedSize];
     }
 
     private function applySize(UserFavorite $favorite, ?string $size, ?float $price): void
