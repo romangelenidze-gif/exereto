@@ -21,12 +21,11 @@
 <style>
     @media (max-width: 639px) {
         .apple-pdp {
-            --photo-bg: #e9eeef;
             --buy-blue: #3066cb;
             display: flex;
             flex-direction: column;
             gap: 20px;
-            padding: 12px clamp(16px, 6vw, 26px) 32px;
+            padding: 0 clamp(16px, 6vw, 26px) 32px;
         }
         .apple-pdp-grid, .apple-pdp-info { display: contents; }
         .apple-pdp-media { display: contents; }
@@ -37,7 +36,7 @@
             border: 0;
             border-radius: 0;
             box-shadow: none;
-            background: var(--photo-bg);
+            background: transparent;
             aspect-ratio: 1;
             isolation: isolate;
         }
@@ -48,8 +47,10 @@
             border-radius: 0;
             background: transparent;
         }
-        .pdp-stage [data-pswp-gallery] { padding: 12% 4% 15%; }
-        .pdp-stage img { width: 100%; height: 100%; mix-blend-mode: multiply; border-radius: 0; }
+        .pdp-stage [data-pswp-gallery] { padding: 0; }
+        .pdp-stage img { width: 100%; height: auto; }
+        .pdp-stage img.is-portrait { width: auto; height: 100%; }
+        .pdp-stage img.is-square { border-radius: 0; }
         .pdp-stage > span.pointer-events-none, .pdp-frame .pdp-thumbs,
         .apple-pdp .apple-pdp-price-row, .apple-pdp .pdp-offer-summary,
         .apple-pdp .pdp-single-price:not(:has(p)) { display: none; }
@@ -74,8 +75,7 @@
         .apple-pdp-brand { order: -3; }
         .apple-pdp-title { order: -2; font-size: 23px; overflow-wrap: anywhere; }
         .apple-pdp > nav { order: -1; margin: -10px 0 0; font-size: 15px; }
-        .apple-pdp .apple-pdp-color { background: var(--photo-bg); border-color: transparent; }
-        .apple-pdp-color img { mix-blend-mode: multiply; }
+        .apple-pdp .apple-pdp-color { background: transparent; border-color: transparent; }
         .apple-pdp .apple-pdp-color.is-active { border-color: #2563eb; }
         .apple-pdp .apple-btn-primary, .pdp-offers a[target="_blank"] { background: var(--buy-blue); box-shadow: none; }
         .pdp-offers a[target="_blank"] { color: white; }
@@ -117,6 +117,10 @@
         <!-- Галерея в стиле Skroutz: до 5 миниатюр слева (+N на 5-й), нативный PhotoSwipe на весь экран -->
         @php
             $totalImages = count($gallerySources);
+            $mobileCover = $totalImages > 0
+                ? (\App\Services\ImageProxyService::cachedCardUrl($product->image_url)
+                    ?? \App\Services\ImageProxyService::cachedCardUrl($gallerySources[0]))
+                : null;
             $maxVisibleThumbs = 5;
             $hasOverflow = $totalImages > $maxVisibleThumbs;
             $visibleThumbs = array_slice($gallerySources, 0, $maxVisibleThumbs);
@@ -132,6 +136,11 @@
                  photoPrice: @js($photoPrice),
                  showFrom: @js($hasMultiStore && count(array_unique(array_column($storeOffers, 'price_eur_formatted'))) > 1),
                  images: @js($images),
+                 coverAvailable: @js($mobileCover !== null),
+                 fitPhoto(img) {
+                     img.classList.toggle('is-portrait', img.naturalHeight > img.naturalWidth);
+                     img.classList.toggle('is-square', img.naturalWidth === img.naturalHeight);
+                 },
                  prev() {
                      if (this.images.length < 2) return;
                      this.activeIndex = (this.activeIndex - 1 + this.images.length) % this.images.length;
@@ -252,13 +261,22 @@
                                 data-pswp-alt="{{ $imageAlt }}"
                                 class="w-full h-full flex items-center justify-center px-8 sm:px-10 py-2 cursor-zoom-in focus:outline-none"
                                 aria-label="{{ __('Увеличить фото') }}">
-                            <img data-pdp-main
+                            <picture class="flex items-center justify-center w-full h-full">
+                                @if($mobileCover)
+                                    <source media="(max-width: 639px)" srcset="{{ $mobileCover }}"
+                                            :srcset="activeIndex === 0 && coverAvailable ? @js($mobileCover) : null">
+                                @endif
+                                <img data-pdp-main
+                                 x-init="if ($el.complete) fitPhoto($el)"
+                                 @load="fitPhoto($el)"
+                                 x-on:error="coverAvailable = false"
                                  :src="images[activeIndex]"
                                  src="{{ $images[0] }}"
                                  alt="{{ $imageAlt }}"
                                  fetchpriority="high"
                                  referrerpolicy="no-referrer"
                                  class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">
+                            </picture>
                         </button>
 
                         <span class="pointer-events-none absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f5f5f7] text-zinc-600 text-xs font-medium">

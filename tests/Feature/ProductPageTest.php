@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ProductPageTest extends TestCase
@@ -79,6 +80,24 @@ class ProductPageTest extends TestCase
                 ->assertSee('src="'.e(ImageProxyService::url($zoom, 'pdp')).'"', false)
                 ->assertSee('alt="'.e($schema['name']).'"', false);
         }
+    }
+
+    public function test_mobile_cover_uses_only_an_existing_card_and_keeps_the_zoom_photo(): void
+    {
+        $this->withoutVite();
+        $this->app->usePublicPath(Storage::fake('mobile-cover')->path(''));
+        $card = 'https://store.example/card.jpg';
+        $zoom = 'https://store.example/zoom.jpg';
+        $path = $this->product('COVER', ['image_url' => $card, 'image_urls' => [$zoom]])->detailUrl();
+        $this->get($path)->assertOk()->assertDontSee('<source media="(max-width: 639px)"', false);
+
+        $proxy = app(ImageProxyService::class);
+        ob_start();
+        imagepng(imagecreatetruecolor(64, 128));
+        $this->assertTrue($proxy->cacheFromBinary(ob_get_clean(), 'card', $proxy->buildCachePath('card', $card)));
+        $this->get($path)->assertOk()
+            ->assertSee('<source media="(max-width: 639px)" srcset="'.ImageProxyService::url($card).'"', false)
+            ->assertSee('src="'.e(ImageProxyService::url($zoom, 'pdp')).'"', false);
     }
 
     public function test_invalid_gallery_falls_back_to_primary_image_or_omits_missing_photo(): void

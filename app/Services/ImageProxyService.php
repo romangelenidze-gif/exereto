@@ -30,10 +30,19 @@ class ImageProxyService
 
     private static bool $warmRegistered = false;
 
-    /**
-     * Синхронная генерация подписанного URL прокси (0 HTTP, 0 disk I/O — безопасно для Blade и тестов).
-     */
     public static function url(?string $sourceUrl, string $preset = 'card'): string
+    {
+        return self::resolveUrl($sourceUrl, $preset, false);
+    }
+
+    public static function cachedCardUrl(?string $sourceUrl): ?string
+    {
+        $url = self::resolveUrl($sourceUrl, 'card', true);
+
+        return $url === trim((string) $sourceUrl) ? null : $url;
+    }
+
+    private static function resolveUrl(?string $sourceUrl, string $preset, bool $cacheOnly): string
     {
         $raw = trim((string) $sourceUrl);
         if ($raw === '' || ! isset(self::PRESETS[$preset])) {
@@ -62,6 +71,10 @@ class ImageProxyService
         $path = public_path(ltrim($relPath, '/'));
         if (is_file($path) && @filesize($path) > 0) {
             return $relPath;
+        }
+
+        if ($cacheOnly) {
+            return $raw;
         }
 
         if (app()->runningUnitTests()) {
