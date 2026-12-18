@@ -1,5 +1,6 @@
 @php
     $headerQuery = \App\Services\Catalog\CatalogFilters::searchQuery(request());
+    $productHeader = request()->routeIs('feed-product.show', '*.feed-product.show');
     $headerCategories = app(\App\Services\FeedCategoryTiles::class)->get();
 @endphp
 
@@ -45,14 +46,28 @@
     <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 w-full">
 
         <!-- МОБИЛЬНАЯ ШАПКА (< lg): 2 строки -->
-        <div class="flex lg:hidden flex-col gap-3 pt-3.5 pb-3">
+        <div class="flex lg:hidden flex-col gap-3 pt-3.5 pb-3"
+             @if($productHeader)
+                 x-data="{ productSearchOpen: false }"
+                 @keydown.escape="productSearchOpen = false"
+             @endif>
             <!-- Строка 1: логотип слева, удобные touch-таргеты (40px) с увеличенным шагом справа -->
             <div class="flex items-center justify-between gap-2">
                 <a href="{{ route('home') }}" class="text-[22px] min-[390px]:text-[28px] sm:text-[26px] leading-none font-bold tracking-tight text-[#1d1d1f] shrink-0">
                     exereto
                 </a>
 
-                <div class="flex items-center gap-1 min-[390px]:gap-2 sm:gap-2.5 shrink-0">
+                <div class="flex items-center gap-1 min-[390px]:gap-2 sm:gap-2.5 shrink-0 {{ $productHeader ? 'pdp-header-actions' : '' }}">
+                    @if($productHeader)
+                        <button type="button" class="w-9 h-10 flex items-center justify-center"
+                                aria-label="{{ __('Поиск') }}" aria-controls="product-mobile-search"
+                                :aria-expanded="productSearchOpen.toString()"
+                                @click="productSearchOpen = !productSearchOpen">
+                            <svg width="21" height="21" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                                <path stroke-linecap="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                            </svg>
+                        </button>
+                    @endif
                     <a href="{{ route('favorites.index') }}"
                        x-data
                        aria-label="{{ __('Избранное') }}"
@@ -126,6 +141,9 @@
 
             <!-- Строка 2: полноширинная форма поиска повышенной высоты (52px) + Категории -->
             <div data-search-trigger="mobile"
+                 @if($productHeader)
+                     id="product-mobile-search" x-cloak x-show="productSearchOpen"
+                 @endif
                  class="w-full rounded-full bg-white shadow-[0_2px_14px_rgba(0,0,0,0.06)] border border-black/[0.07]">
                 <div class="flex items-center gap-2 pl-4 pr-2 h-[52px]">
                     <button type="button"

@@ -19,6 +19,14 @@
 
 @push('styles')
 <style>
+    @media (max-width: 430px) {
+        .pdp-header-actions { gap: 0; }
+        .pdp-header-actions > a:not([aria-label]), .pdp-header-actions > button { padding-inline: 5px; }
+    }
+    @media (max-width: 374px) {
+        header a:has(+ .pdp-header-actions) { font-size: 19px; }
+        .pdp-header-actions > a:not([aria-label]) { font-size: 12px; padding-inline: 3px; }
+    }
     @media (max-width: 639px) {
         .apple-pdp {
             --buy-blue: #3066cb;
@@ -47,7 +55,12 @@
             border-radius: 0;
             background: transparent;
         }
-        .pdp-stage [data-pswp-gallery] { padding: 0; }
+        .pdp-stage [data-pswp-gallery] { padding: 0; touch-action: pan-y pinch-zoom; }
+        .pdp-stage > button.absolute {
+            color: #242428;
+            background: rgb(255 255 255 / 70%);
+            margin-inline: 8px;
+        }
         .pdp-stage img { width: 100%; height: auto; }
         .pdp-stage img.is-portrait { width: auto; height: 100%; }
         .pdp-stage img.is-square { border-radius: 0; }
@@ -57,6 +70,8 @@
         .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
         .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
         .pdp-photo-price {
+            color: #151518;
+            text-shadow: 0 0 3px white, 0 0 10px white;
             position: absolute;
             right: 6%;
             bottom: 7%;
@@ -67,7 +82,11 @@
             line-height: 1.15;
             pointer-events: none;
         }
-        .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; color: #65656b; }
+        .pdp-photo-price.is-dark-photo {
+            color: white;
+            text-shadow: 0 1px 3px #000, 0 0 12px #0009;
+        }
+        .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; }
         .pdp-dots { position: absolute; bottom: 2%; display: flex; align-items: center; }
         .pdp-dots button { display: grid; place-items: center; width: 18px; height: 28px; }
         .pdp-dots button::before { content: ''; width: 5px; height: 5px; background: #c9cacc; border-radius: 50%; }
@@ -137,9 +156,49 @@
                  showFrom: @js($hasMultiStore && count(array_unique(array_column($storeOffers, 'price_eur_formatted'))) > 1),
                  images: @js($images),
                  coverAvailable: @js($mobileCover !== null),
+                 darkPhoto: false,
+                 swipeStart: null,
+                 startSwipe(event) {
+                     const touch = event.touches[0];
+                     this.swipeStart = this.images.length > 1 && event.touches.length === 1
+                         ? { x: touch.clientX, y: touch.clientY } : null;
+                 },
+                 finishSwipe(event) {
+                     const start = this.swipeStart;
+                     this.swipeStart = null;
+                     if (!start || event.touches.length) return;
+                     const touch = event.changedTouches[0];
+                     const dx = touch.clientX - start.x;
+                     const dy = touch.clientY - start.y;
+                     if (Math.abs(dx) < 36 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+                     if (event.cancelable) event.preventDefault();
+                     dx < 0 ? this.next() : this.prev();
+                 },
                  fitPhoto(img) {
                      img.classList.toggle('is-portrait', img.naturalHeight > img.naturalWidth);
                      img.classList.toggle('is-square', img.naturalWidth === img.naturalHeight);
+                     this.darkPhoto = false;
+                     if (!img.naturalWidth || !matchMedia('(max-width: 639px)').matches) return;
+                     const canvas = document.createElement('canvas');
+                     canvas.width = canvas.height = 32;
+                     const context = canvas.getContext('2d');
+                     if (!context) return;
+                     const scale = 32 / Math.max(img.naturalWidth, img.naturalHeight);
+                     const w = img.naturalWidth * scale;
+                     const h = img.naturalHeight * scale;
+                     context.fillStyle = '#f5f5f7';
+                     context.fillRect(0, 0, 32, 32);
+                     context.drawImage(img, (32-w)/2, (32-h)/2, w, h);
+                     try {
+                         const pixels = context.getImageData(22, 27, 8, 3).data;
+                         let light = 0;
+                         for (let i = 0; i < pixels.length; i += 4) {
+                             light += pixels[i] * .2126 + pixels[i+1] * .7152 + pixels[i+2] * .0722;
+                         }
+                         this.darkPhoto = light / (pixels.length / 4) < 130;
+                     } catch (error) {
+                         if (error.name !== 'SecurityError') throw error;
+                     }
                  },
                  prev() {
                      if (this.images.length < 2) return;
@@ -258,6 +317,9 @@
                         <button type="button"
                                 data-pswp-gallery="{{ $galleryJson }}"
                                 :data-pswp-index="activeIndex"
+                                @touchstart.passive="startSwipe($event)"
+                                @touchcancel="swipeStart = null"
+                                @touchend="finishSwipe($event)"
                                 data-pswp-alt="{{ $imageAlt }}"
                                 class="w-full h-full flex items-center justify-center px-8 sm:px-10 py-2 cursor-zoom-in focus:outline-none"
                                 aria-label="{{ __('Увеличить фото') }}">
@@ -290,7 +352,7 @@
                     @endif
                 </div>
 
-                <div class="pdp-photo-price sm:hidden">
+                <div class="pdp-photo-price sm:hidden" :class="{ 'is-dark-photo': darkPhoto }">
                     <small x-show="showFrom" x-cloak>{{ __('от') }}</small>
                     <span x-text="photoPrice">{{ $photoPrice }}</span>
                     @if(!$hasMultiStore && $product->old_price)
