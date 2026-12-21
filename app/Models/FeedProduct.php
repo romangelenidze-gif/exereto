@@ -99,6 +99,16 @@ class FeedProduct extends Model
 
     public function toSearchableArray(): array
     {
+        $cache = [];
+
+        return $this->searchDocument($cache);
+    }
+
+    /**
+     * @param  array{categories?:array<string,string>,colors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
+     */
+    public function searchDocument(array &$cache): array
+    {
         $dict = self::getTranslationDictionary();
 
         $rawName = trim((string) $this->name);
@@ -107,29 +117,10 @@ class FeedProduct extends Model
         $titleRu = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ru', $dict);
         $titleKa = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ka', $dict);
 
-        $catKeywords = [];
-        foreach (explode(',', (string) $this->category_path) as $seg) {
-            $seg = trim($seg);
-            if ($seg === '') {
-                continue;
-            }
-            $catKeywords[] = $seg;
-            $catKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($seg, 'en', $dict);
-            $catKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($seg, 'ru', $dict);
-            $catKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($seg, 'ka', $dict);
-        }
-
-        $colorKeywords = [];
-        foreach (preg_split('/\s*[\/,]\s*/u', (string) $this->colour) ?: [] as $colPart) {
-            $colPart = trim($colPart);
-            if ($colPart === '') {
-                continue;
-            }
-            $colorKeywords[] = $colPart;
-            $colorKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($colPart, 'en', $dict);
-            $colorKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($colPart, 'ru', $dict);
-            $colorKeywords[] = FeedEntityLocalizer::translateTextWithDictionary($colPart, 'ka', $dict);
-        }
+        $path = (string) $this->category_path;
+        $colour = (string) $this->colour;
+        $catKeywords = $cache['categories'][$path] ??= self::searchKeywords(explode(',', $path), $dict);
+        $colorKeywords = $cache['colors'][$colour] ??= self::searchKeywords(preg_split('/\s*[\/,]\s*/u', $colour) ?: [], $dict);
 
         $genderKeywords = match ($this->gender) {
             'men' => 'men мужские мужская мужской для мужчин მამაკაცის ανδρικα',
@@ -147,7 +138,8 @@ class FeedProduct extends Model
 
         $groupKey = $this->feed.':'.$modelBase;
 
-        [$tileSlugs, $subKeys] = $this->resolveTilesAndSubKeys();
+        $tileKey = serialize([$path, $this->category_top, $this->gender, (int) $this->discount_percent > 0]);
+        [$tileSlugs, $subKeys] = $cache['tiles'][$tileKey] ??= $this->resolveTilesAndSubKeys();
 
         $colourMain = ColorNormalizer::normalize($this->colour) ?? '';
 
@@ -163,8 +155,8 @@ class FeedProduct extends Model
             'title_en' => $titleEn,
             'title_ru' => $titleRu,
             'title_ka' => $titleKa,
-            'category_keywords' => implode(' ', array_unique($catKeywords)),
-            'color_keywords' => implode(' ', array_unique($colorKeywords)),
+            'category_keywords' => $catKeywords,
+            'color_keywords' => $colorKeywords,
             'gender_keywords' => $genderKeywords,
             'search_text' => FeedText::normalize((string) $this->search_text),
             'category_top' => (string) ($this->category_top ?? ''),
@@ -240,6 +232,24 @@ class FeedProduct extends Model
         }
 
         return [$tileSlugs, $subKeys];
+    }
+
+    /** @param  list<string>  $parts */
+    private static function searchKeywords(array $parts, array $dict): string
+    {
+        $keywords = [];
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part === '') {
+                continue;
+            }
+            $keywords[] = $part;
+            foreach (['en', 'ru', 'ka'] as $locale) {
+                $keywords[] = FeedEntityLocalizer::translateTextWithDictionary($part, $locale, $dict);
+            }
+        }
+
+        return implode(' ', array_unique($keywords));
     }
 
     private function matchesWhereClause(array $where, string $pathLower, string $topLower, string $gender, int $discount): bool

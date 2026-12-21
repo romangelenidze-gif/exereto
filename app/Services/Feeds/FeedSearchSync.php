@@ -51,8 +51,9 @@ class FeedSearchSync
             $tasks = [];
             $batchSize = $this->batchSize();
             foreach ($this->activeBatches($feed, visibleOnly: true) as $products) {
+                $documentCache = [];
                 foreach ($products as $product) {
-                    $document = $product->toSearchableArray();
+                    $document = $product->searchDocument($documentCache);
                     $status = $snapshot->compare($document);
                     $stats[$status]++;
                     if ($preview || $status === 'unchanged') {

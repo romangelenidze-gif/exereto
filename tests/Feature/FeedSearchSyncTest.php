@@ -223,6 +223,26 @@ class FeedSearchSyncTest extends TestCase
         ));
     }
 
+    public function test_batch_reuses_keywords_and_tiles_without_mixing_products(): void
+    {
+        $cache = [];
+        foreach ([
+            ['colour' => 'Black / White'],
+            ['colour' => 'Black / White', 'price' => 28, 'sizes' => '["L"]'],
+            ['colour' => 'Blue', 'gender' => 'kids'],
+            ['colour' => 'Blue', 'gender' => 'kids', 'discount_percent' => 25],
+            ['category_path' => 'Beauty, Shampoo', 'category_top' => 'Beauty'],
+        ] as $i => $fields) {
+            $expected = $this->product($i + 1, $fields);
+            $product = FeedProduct::query()->findOrFail($i + 1);
+            $this->assertSame($expected, $product->searchDocument($cache));
+        }
+        $this->assertCount(2, $cache['categories']);
+        $this->assertCount(3, $cache['colors']);
+        $this->assertCount(4, $cache['tiles']);
+        $this->assertSame('Black White', $cache['colors']['Black / White']);
+    }
+
     public function test_matching_index_skips_writes_and_keeps_translation_fallbacks(): void
     {
         DB::table('entity_translations')->insert([
