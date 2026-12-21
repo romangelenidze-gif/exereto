@@ -3,6 +3,7 @@ import '../css/micro-animations.css';
 import { registerFavoritesStore } from './alpine/favoritesStore';
 import { priceHistoryModal } from './alpine/priceHistoryModal';
 import { alertChannelsCard } from './alpine/alertChannelsCard';
+import { catalogListing } from './alpine/catalogListing';
 
 // Вычисление ширины скроллбара для десктопа без Forced Reflow на первом рендере
 let scrollbarRaf = null;
@@ -202,6 +203,7 @@ window.addEventListener('popstate', (event) => {
 window.trackDrawer = trackDrawer;
 Alpine.data('priceHistoryModal', priceHistoryModal);
 Alpine.data('alertChannelsCard', alertChannelsCard);
+Alpine.data('catalogListing', catalogListing);
 
 window.Alpine = Alpine;
 import './alpine/favoriteButton';

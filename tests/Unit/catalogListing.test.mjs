@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { catalogListing } from '../../resources/js/alpine/catalogListing.js';
+
+function listing() {
+    globalThis.window = { location: new URL('https://example.test/ru/brand/adidas?size=42') };
+    return catalogListing({ desktopFiltersOpen: false, currentPage: 1, lastPage: 3, totalItems: 3, shownCount: 1 });
+}
+
+test('removing an absent facet preserves other filters and drops pagination', () => {
+    const catalog = listing();
+    catalog.$refs = { filterForm: { elements: [] } };
+    window.location.search = '?brands[0]=Nike&brands[]=Guess&stores[]=Nike&size=42&page=3';
+    catalog.fetchAndSwap = url => {
+        const next = new URL(url, window.location);
+        assert.deepEqual([...next.searchParams], [['brands[]', 'Guess'], ['stores[]', 'Nike'], ['size', '42']]);
+    };
+    catalog.removeBrand('Nike');
+});
+
+test('numeric size can be deselected from a string input', () => {
+    const catalog = listing();
+    const size = { name: 'size', value: '42' };
+    catalog.$refs = { filterForm: { elements: [size] } };
+    catalog.submitFilters = () => {};
+    catalog.toggleSize(42);
+    assert.equal(size.value, '');
+});
+
+test('filter changes discard a late page even when fetch ignores cancellation', async () => {
+    const catalog = listing();
+    let finish;
+    let writes = 0;
+    const grid = { children: [], insertAdjacentHTML() { writes++; } };
+    globalThis.document = { querySelectorAll: () => [], getElementById: () => grid };
+    globalThis.fetch = () => new Promise(resolve => { finish = resolve; });
+    const pending = catalog.loadMore(true);
+    const finishPage = finish;
+    const signal = catalog.pageAbortCtrl.signal;
+    const swap = catalog.fetchAndSwap('/ru/brand/adidas?size=43');
+    assert.equal(signal.aborted, true);
+    finishPage({ ok: true, json: async () => ({ html: 'old', pagination: { current_page: 2 } }) });
+    await pending;
+    assert.equal(writes, 0);
+    assert.equal(catalog.currentPage, 1);
+    assert.equal(catalog.loadingMore, false);
+    catalog.destroy();
+    finish({ ok: true, text: async () => '' });
+    await swap;
+});
+
+test('only the latest brand department updates the grid, sidebar and browser history', async () => {
+    const catalog = listing();
+    const history = [];
+    window.history = { pushState: (_, __, url) => history.push(url) };
+    const page = department => {
+        const grid = {
+            dataset: { currentPage: '1', lastPage: '2', totalItems: '4', shownCount: '2' },
+            innerHTML: department || 'all',
+            querySelectorAll: () => [],
+            getBoundingClientRect: () => ({ top: 0 }),
+        };
+        const brand = { dataset: { department }, getAttribute: () => department, setAttribute() {} };
+        return {
+            querySelectorAll: () => [],
+            getElementById: id => ({ 'catalog-grid-slot': grid, 'brand-showcase-slot': brand })[id],
+        };
+    };
+    globalThis.document = page('');
+    globalThis.DOMParser = class { parseFromString(text) { return page(text); } };
+    globalThis.requestAnimationFrame = callback => callback();
+    let finishFirst;
+    globalThis.fetch = () => new Promise(resolve => { finishFirst = resolve; });
+    const first = catalog.fetchAndSwap('shoes');
+    globalThis.fetch = async url => ({ ok: true, text: async () => url });
+    await catalog.fetchAndSwap('clothing');
+    finishFirst({ ok: true, text: async () => 'shoes' });
+    await first;
+    assert.equal(document.getElementById('catalog-grid-slot').innerHTML, 'clothing');
+    assert.equal(catalog.desktopFiltersOpen, true);
+    assert.equal(catalog.totalItems, 4);
+    await catalog.fetchAndSwap('', false);
+    assert.equal(catalog.desktopFiltersOpen, false);
+    assert.deepEqual(history, ['clothing']);
+});
+
+test('page retry keeps size and inserts the requested page exactly once', async () => {
+    const catalog = listing();
+    const grid = { children: ['first'], insertAdjacentHTML(where, html) { this.children.push(html); } };
+    globalThis.document = { getElementById: () => grid };
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    await catalog.loadMore(true);
+    assert.equal(catalog.currentPage, 1);
+    assert.equal(catalog.autoLoadsLeft, 0);
+    const requests = [];
+    globalThis.fetch = async url => {
+        requests.push(url);
+        return { ok: true, json: async () => ({ html: 'second', pagination: { current_page: 2, last_page: 2, total: 2 } }) };
+    };
+    await Promise.all([catalog.loadMore(), catalog.loadMore()]);
+    assert.deepEqual(requests, ['/ru/brand/adidas?size=42&page=2']);
+    assert.deepEqual(grid.children, ['first', 'second']);
+    assert.equal(catalog.shownCount, 2);
+    assert.equal(catalog.currentPage, 2);
+});
