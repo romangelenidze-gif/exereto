@@ -5,8 +5,13 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedDeduplicator;
+use App\Services\Feeds\FeedSearchSync;
+use App\Services\Feeds\FeedText;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Meilisearch\Client;
+use Meilisearch\Contracts\DocumentsResults;
+use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
 
 class FeedPipelineIntegrityTest extends TestCase
@@ -189,6 +194,53 @@ class FeedPipelineIntegrityTest extends TestCase
         $remaining = FeedProduct::query()->sole()->search_text;
         $this->assertStringNotContainsString($small['gtin'], $remaining);
         $this->assertStringContainsString($large['gtin'], $remaining);
+    }
+
+    public function test_search_index_updates_legacy_variant_text_once_then_ignores_reordered_imports(): void
+    {
+        $index = $this->createMock(Indexes::class);
+        $client = $this->createMock(Client::class);
+        $client->method('index')->willReturn($index);
+        $this->app->instance(Client::class, $client);
+        $document = [];
+        $index->method('getDocuments')->willReturnCallback(static function () use (&$document): DocumentsResults {
+            return new DocumentsResults(['offset' => 0, 'limit' => 500, 'total' => 1, 'results' => [$document]]);
+        });
+        $sync = app(FeedSearchSync::class);
+        foreach (['notos', 'modivo', 'epapoutsia'] as $feed) {
+            config(["feed_rules.stores.{$feed}" => []]);
+            $small = ['size' => '40'] + $this->variant('SHOES01-40', '90');
+            $large = ['size' => '41'] + $this->variant('SHOES01-41', '80');
+            $large['image_url'] = $small['image_url'];
+            $this->importRows($feed, [$small, $large]);
+            $current = FeedProduct::query()->where('feed', $feed)->sole()->toSearchableArray();
+            $last = AwinFeedImporter::mapRow($large, $feed, config("feeds.feeds.{$feed}"), now()->toDateTimeString());
+            $document = ['search_text' => FeedText::normalize($last['search_text'])] + $current;
+            $this->assertSame(1, $sync->preview($feed)['changed'], $feed);
+            $document = $current;
+            $this->importRows($feed, [$large, $small]);
+            $this->assertSame(1, $sync->preview($feed)['unchanged'], $feed);
+            $large['price'] = '75';
+            $this->importRows($feed, [$large, $small]);
+            $this->assertSame(1, $sync->preview($feed)['changed'], $feed);
+        }
+    }
+
+    public function test_search_text_diagnostic_isolates_row_order_and_format_without_reimporting(): void
+    {
+        $rows = [['size' => '40'] + $this->variant('SHOES01-40'), ['size' => '41'] + $this->variant('SHOES01-41')];
+        $this->importRows('notos', $rows);
+        config(['feeds.feeds.notos.url' => $this->tmpCsv]);
+        $this->artisan('feeds:compare-search-text notos')
+            ->expectsOutputToContain('"common":1,"keyChanges":0,"legacy":1,"current":0,"changedFormat":1')
+            ->assertSuccessful();
+        $this->artisan('feeds:compare-search-text notos')
+            ->expectsOutputToContain('"matched":1,"dbOldOnly":0,"dbNewOnly":1,"dbNeither":0,"dbMissing":0')
+            ->assertSuccessful();
+        DB::table('feed_products')->update(['search_text' => 'different']);
+        $this->artisan('feeds:compare-search-text notos')->expectsOutputToContain('"dbNeither":1')->assertSuccessful();
+        $this->assertSame('different', FeedProduct::query()->sole()->search_text);
+        $this->artisan('feeds:compare-search-text adidas')->assertExitCode(2);
     }
 
     public function test_visual_merge_keeps_first_sku_and_equal_price_link_but_enriches_sizes_and_gallery(): void
