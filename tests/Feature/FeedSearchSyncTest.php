@@ -10,6 +10,7 @@ use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedSearchSync;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Meilisearch\Client;
 use Meilisearch\Contracts\DocumentsQuery;
 use Meilisearch\Contracts\DocumentsResults;
@@ -149,7 +150,7 @@ class FeedSearchSyncTest extends TestCase
         $this->product(34, ['is_active' => false]);
         $this->product(35, ['feed' => 'other']);
         $this->index->expects($this->exactly(2))->method('getDocuments')->willReturn(
-            $this->page([$hidden, ['price' => 31.99] + $offer, $same], 0, 5),
+            $this->page([['price' => 31.99] + $offer, $hidden, $same], 0, 5),
             $this->page([['in_stock' => true] + $outOfStock, $inactive], 3, 5)
         );
         $batches = [];
@@ -177,7 +178,20 @@ class FeedSearchSyncTest extends TestCase
                 return ['status' => 'succeeded'];
             }
         );
+        Log::spy();
         app(FeedSearchSync::class)->sync('demo');
+        Log::shouldHaveReceived('info')->once()->with('Feed search sync', \Mockery::on(static function (array $stats): bool {
+            self::assertSame(2, $stats['changed']);
+            self::assertSame(['stride' => 100, 'compared' => 1, 'changed' => 1, 'fields' => ['price' => 1]], $stats['sample']);
+            $sum = 0;
+            foreach (['read_ms', 'prepare_ms', 'submit_ms', 'wait_ms', 'remove_ms'] as $phase) {
+                self::assertGreaterThanOrEqual(0, $stats[$phase]);
+                $sum += $stats[$phase];
+            }
+            self::assertEqualsWithDelta($stats['total_ms'], $sum, 2);
+
+            return true;
+        }));
         $this->assertSame([[$offer, $outOfStock], [$new]], $batches);
         $this->assertSame([1, 2, 3], $verified);
         $this->assertTrue($offer['has_multiple_offers']);

@@ -2,7 +2,7 @@
 
 namespace App\Services\Feeds;
 
-/** Optional preview diagnostics. Never used to decide whether to write a product. */
+/** Field diagnostics never determine whether to write a product. */
 final class FeedSearchDifferences
 {
     // Each field uses a presence byte followed by the 64-bit xxh3 digest.
@@ -19,8 +19,21 @@ final class FeedSearchDifferences
     /** @var array<string, array{different:int,missing:int,extra:int}> */
     private array $counts = [];
 
+    private int $seen = 0;
+
+    private int $compared = 0;
+
+    private int $changed = 0;
+
+    /** @param  positive-int  $stride */
+    public function __construct(private readonly int $stride = 1) {}
+
     public function remember(array $document): void
     {
+        if ($this->seen++ % $this->stride !== 0) {
+            return;
+        }
+
         $packed = '';
         foreach (array_keys($document) as $field) {
             $this->offsets[$field] ??= count($this->offsets) * self::FIELD_BYTES;
@@ -35,12 +48,18 @@ final class FeedSearchDifferences
 
     public function compare(array $document, bool $changed): void
     {
+        if (! isset($this->indexed[$document['id']])) {
+            return;
+        }
+
+        $this->compared++;
         $packed = $this->indexed[$document['id']];
         unset($this->indexed[$document['id']]);
         if (! $changed) {
             return;
         }
 
+        $this->changed++;
         foreach ($document as $field => $value) {
             $offset = $this->offsets[$field] ?? null;
             if ($offset === null || ($packed[$offset] ?? null) !== "\x01") {
@@ -73,5 +92,24 @@ final class FeedSearchDifferences
         ksort($this->counts);
 
         return $this->counts;
+    }
+
+    /** @return array{stride:int, compared:int, changed:int, fields:array<string,int>} */
+    public function summary(): array
+    {
+        $fields = [];
+        foreach ($this->counts as $field => $counts) {
+            if (preg_match('/^[a-zA-Z0-9_]{1,64}$/D', (string) $field)) {
+                $fields[$field] = array_sum($counts);
+            }
+        }
+        arsort($fields);
+
+        return [
+            'stride' => $this->stride,
+            'compared' => $this->compared,
+            'changed' => $this->changed,
+            'fields' => array_slice($fields, 0, 8, true),
+        ];
     }
 }

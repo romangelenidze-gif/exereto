@@ -23,26 +23,29 @@ class FeedSearchSync
             return;
         }
 
-        $stats = $this->reconcile($feed, preview: false);
-        Log::info('Feed search sync', ['feed' => $feed] + $stats);
+        $sample = new FeedSearchDifferences(stride: 100);
+        $stats = $this->reconcile($feed, preview: false, differences: $sample);
+        Log::info('Feed search sync', ['feed' => $feed] + $stats + ['sample' => $sample->summary()]);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     public function preview(string $feed, ?FeedSearchDifferences $differences = null): array
     {
         return $this->reconcile($feed, preview: true, differences: $differences);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     private function reconcile(string $feed, bool $preview, ?FeedSearchDifferences $differences = null): array
     {
         $started = hrtime(true);
         $index = app(CatalogIndex::class);
         try {
             $snapshot = new FeedIndexSnapshot($feed, $index, $differences);
+            $readEnd = hrtime(true);
+            $submitNs = 0;
             $stats = [
                 'created' => 0, 'changed' => 0, 'unchanged' => 0,
-                'read_ms' => (int) round((hrtime(true) - $started) / 1e6),
+                'read_ms' => (int) round(($readEnd - $started) / 1e6),
             ];
             $batch = [];
             $tasks = [];
@@ -57,7 +60,9 @@ class FeedSearchSync
                     }
                     $batch[] = $document;
                     if (count($batch) === $batchSize) {
+                        $submitStart = hrtime(true);
                         $tasks[] = $index->replace($batch);
+                        $submitNs += hrtime(true) - $submitStart;
                         $batch = [];
                     }
                 }
@@ -65,12 +70,16 @@ class FeedSearchSync
 
             // Confirm all replacements before removing any previously visible products.
             if ($batch !== []) {
+                $submitStart = hrtime(true);
                 $tasks[] = $index->replace($batch);
+                $submitNs += hrtime(true) - $submitStart;
             }
+            $waitStart = hrtime(true);
             foreach ($tasks as $task) {
                 $index->waitForSuccess($task);
             }
 
+            $removeStart = hrtime(true);
             $remove = $snapshot->removalIds();
             if (! $preview) {
                 foreach (array_chunk($remove, self::ID_WINDOW) as $ids) {
@@ -78,9 +87,15 @@ class FeedSearchSync
                 }
             }
 
+            $finished = hrtime(true);
+
             return $stats + [
                 'removed' => count($remove),
-                'total_ms' => (int) round((hrtime(true) - $started) / 1e6),
+                'prepare_ms' => (int) round(($waitStart - $readEnd - $submitNs) / 1e6),
+                'submit_ms' => (int) round($submitNs / 1e6),
+                'wait_ms' => (int) round(($removeStart - $waitStart) / 1e6),
+                'remove_ms' => (int) round(($finished - $removeStart) / 1e6),
+                'total_ms' => (int) round(($finished - $started) / 1e6),
             ];
         } catch (ExceptionInterface|ClientExceptionInterface $e) {
             throw new CatalogIndexSyncFailed('Meilisearch feed sync failed: '.$e::class);
