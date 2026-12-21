@@ -36,15 +36,7 @@
                     $hasMobileBanner = $hasBanner && \Illuminate\Support\Facades\File::isFile(public_path($mobileBanner));
                 @endphp
                 <div class="relative -mx-4 sm:-mx-6 lg:mx-0"
-                     x-data="{
-                        dragging: false, dragged: false, lastDragAt: 0, startX: 0, startScroll: 0, canLeft: false, canRight: false,
-                        init() { this.$nextTick(() => this.updateArrows()); },
-                        updateArrows() { const el = this.$refs.track; if (!el) return; this.canLeft = el.scrollLeft > 4; this.canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4; },
-                        scrollCards(dir) { const el = this.$refs.track; if (!el) return; el.scrollBy({ left: dir * Math.max(320, el.clientWidth * 0.75), behavior: 'smooth' }); },
-                        startDrag(e) { if (e.button !== 0) return; if (e.target && e.target.closest('button, input, select, textarea')) return; const el = this.$refs.track; if (!el) return; e.preventDefault(); this.dragging = true; this.dragged = false; this.startX = e.clientX; this.startScroll = el.scrollLeft; },
-                        moveDrag(e) { if (!this.dragging) return; if (e.buttons === 0) { this.endDrag(); return; } const el = this.$refs.track; if (!el) return; const dx = e.clientX - this.startX; if (Math.abs(dx) > 6) this.dragged = true; if (this.dragged) el.scrollLeft = this.startScroll - dx; },
-                        endDrag() { if (!this.dragging) return; this.dragging = false; if (this.dragged) { this.lastDragAt = Date.now(); setTimeout(() => { this.dragged = false; }, 120); } }
-                     }"
+                     x-data="homeCarousel('products')"
                      @mousemove.window="moveDrag($event)"
                      @mouseup.window="endDrag()"
                      @blur.window="endDrag()"
@@ -52,7 +44,7 @@
                     <button type="button" x-show="canLeft" x-cloak @click="scrollCards(-1)" aria-label="Previous" class="home-brands-nav home-brands-nav--left hidden lg:flex">
                         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
                     </button>
-                    <div x-ref="track" @mousedown="startDrag($event)" @dragstart.prevent @click.capture="if (dragged || (Date.now() - lastDragAt < 180)) { $event.preventDefault(); $event.stopPropagation(); }" @scroll.passive="updateArrows()" :class="{ 'is-dragging': dragging && dragged }" class="home-showcase-track">
+                    <div x-ref="track" @mousedown="startDrag($event)" @dragstart.prevent @click.capture="guardClick($event)" @scroll.passive="updateArrows()" :class="{ 'is-dragging': dragging && dragged }" class="home-showcase-track">
                         @if($hasBanner)
                             <div @class(['home-showcase-card-slot relative', 'hidden lg:block' => !$hasMobileBanner])>
                                 <a href="{{ $block['url'] }}" @click="loading = true"

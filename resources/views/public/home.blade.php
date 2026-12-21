@@ -176,57 +176,10 @@
                 </div>
 
                 <div class="home-brands-band"
-                     x-data="{
-                        dragging: false,
-                        dragged: false,
-                        startX: 0,
-                        startScroll: 0,
-                        canLeft: false,
-                        canRight: false,
-                        init() {
-                            this.$nextTick(() => this.updateArrows());
-                        },
-                        updateArrows() {
-                            const el = this.$refs.track;
-                            if (!el) return;
-                            this.canLeft = el.scrollLeft > 4;
-                            this.canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-                        },
-                        scrollCards(dir) {
-                            const el = this.$refs.track;
-                            if (!el) return;
-                            const [first, second] = el.children;
-                            if (!second) return;
-                            const step = second.offsetLeft - first.offsetLeft;
-                            el.scrollBy({ left: dir * step * 2, behavior: 'smooth' });
-                        },
-                        startDrag(e) {
-                            if (e.button !== 0) return;
-                            const el = this.$refs.track;
-                            if (!el) return;
-                            this.dragging = true;
-                            this.dragged = false;
-                            this.startX = e.clientX;
-                            this.startScroll = el.scrollLeft;
-                        },
-                        moveDrag(e) {
-                            if (!this.dragging) return;
-                            const el = this.$refs.track;
-                            if (!el) return;
-                            const dx = e.clientX - this.startX;
-                            if (Math.abs(dx) > 5) this.dragged = true;
-                            el.scrollLeft = this.startScroll - dx;
-                        },
-                        endDrag() {
-                            if (!this.dragging) return;
-                            this.dragging = false;
-                            if (this.dragged) {
-                                setTimeout(() => { this.dragged = false; }, 0);
-                            }
-                        }
-                     }"
+                     x-data="homeCarousel('brands')"
                      @mousemove.window="moveDrag($event)"
                      @mouseup.window="endDrag()"
+                     @blur.window="endDrag()"
                      @resize.window.debounce.150ms="updateArrows()"
                 >
                     <button type="button"
@@ -242,6 +195,7 @@
 
                     <div x-ref="track"
                          @mousedown="startDrag($event)"
+                         @click.capture="guardClick($event)"
                          @scroll.passive="updateArrows()"
                          :class="{ 'is-dragging': dragging }"
                          class="home-brands-track">
@@ -251,7 +205,7 @@
                         @endphp
                             <a href="{{ $brand['url'] }}"
                                draggable="false"
-                               @click="if (dragged) { $event.preventDefault(); return; } loading = true"
+                               @click="loading = true"
                                class="home-brand-card {{ $isDark ? 'home-brand-card--dark' : 'home-brand-card--light' }}">
                                 @if(!empty($brand['image']))
                                     <img src="{{ asset(ltrim($brand['image'], '/')) }}"
@@ -269,7 +223,7 @@
                         @endforeach
 
                         <button type="button"
-                                @click="if (dragged) { return; } $dispatch('open-brands')"
+                                @click="$dispatch('open-brands')"
                                 class="home-brand-card home-brand-card--all group cursor-pointer">
                             <span class="home-brand-card__alphabet">
                                 <span>A</span>
@@ -311,33 +265,7 @@
         <!-- 4. НИЖНИЕ ТЕМАТИЧЕСКИЕ СЕКЦИИ (ЛЕНИВАЯ ПОДГРУЗКА ПРИ ПРОКРУТКЕ) -->
         @if(!empty($thematicUrl))
             <div class="space-y-6 lg:space-y-11"
-                 x-data="{
-                    html: '',
-                    loaded: false,
-                    loadingBlocks: false,
-                    init() {
-                        const load = () => {
-                            if (this.loaded || this.loadingBlocks) return;
-                            this.loadingBlocks = true;
-                            fetch(@js($thematicUrl), { headers: { 'Accept': 'text/html' }, credentials: 'same-origin' })
-                                .then((r) => r.ok ? r.text() : '')
-                                .then((txt) => { this.html = txt; this.loaded = true; })
-                                .catch(() => { this.loaded = true; })
-                                .finally(() => { this.loadingBlocks = false; });
-                        };
-                        if ('IntersectionObserver' in window) {
-                            const io = new IntersectionObserver((entries) => {
-                                if (entries.some((e) => e.isIntersecting)) {
-                                    io.disconnect();
-                                    load();
-                                }
-                            }, { rootMargin: '500px 0px' });
-                            io.observe(this.$el);
-                        } else {
-                            load();
-                        }
-                    }
-                 }">
+                 x-data="homeSections(@js($thematicUrl))">
                 <div x-show="!loaded" class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
                     <div class="h-7 w-48 rounded-lg bg-black/[0.06] animate-pulse"></div>
                     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 lg:gap-4">
