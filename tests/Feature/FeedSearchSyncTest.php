@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\CatalogIndexSyncFailed;
+use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedSearchSync;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +56,35 @@ class FeedSearchSyncTest extends TestCase
         return new DocumentsResults([
             'offset' => $offset, 'limit' => 500, 'total' => $total ?? count($rows), 'results' => $rows,
         ]);
+    }
+
+    public function test_size_filters_only_include_available_sizes_and_keep_other_store_stock(): void
+    {
+        config(['home_categories.feeds' => ['demo']]);
+        $sizes = '[{"size":"M","stock":0},{"size":"L","stock":2,"ean":"XL"},{"label":"S","stock":null},42]';
+        $single = $this->product(1, ['sizes' => $sizes]);
+        $group = $this->product(2, ['sizes' => $sizes, 'group_sizes' => '["M","L"]']);
+        $sold = $this->product(3, ['sizes' => $sizes, 'in_stock' => false]);
+
+        $this->assertSame(['L', 'S', 42], $single['sizes_list']);
+        $this->assertSame(['M', 'L', 'S', 42], $group['sizes_list']);
+        $this->assertSame([], $sold['sizes_list']);
+
+        $tiles = app(FeedCategoryTiles::class);
+        foreach (['M' => [2], 'L' => [1, 2], 'S' => [1, 2], '42' => [1, 2], 'XL' => [], '%' => []] as $size => $ids) {
+            $query = $tiles->applyUserFilters($tiles->baseActiveQuery(), ['size' => (string) $size]);
+            $this->assertSame($ids, $query->orderBy('id')->pluck('id')->all(), (string) $size);
+        }
+    }
+
+    public function test_zero_size_is_a_filter_and_has_a_separate_cache_key(): void
+    {
+        $filters = ['size' => '0'];
+        $this->assertSame($filters, app(FeedCategoryTiles::class)->normalizeFiltersForCache($filters));
+        $this->assertStringContainsString('sizes_list = "0"', CatalogIndexQuery::search('', [], false)->filter($filters));
+        $this->product(1, ['sizes' => '["0"]']);
+        $this->product(2, ['sizes' => '["10"]']);
+        $this->assertSame([1], app(FeedCategoryTiles::class)->applyUserFilters(FeedProduct::query(), $filters)->pluck('id')->all());
     }
 
     public function test_preview_counts_changes_and_never_mutates_index_or_sql(): void

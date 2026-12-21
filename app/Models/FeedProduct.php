@@ -276,40 +276,16 @@ class FeedProduct extends Model
     }
 
     /**
-     * @return array<int, string>
-     */
-    public function extractSizeLabels(): array
-    {
-        $raw = $this->sizes;
-        $arr = is_string($raw) ? json_decode($raw, true) : (array) $raw;
-        if (! is_array($arr)) {
-            return [];
-        }
-
-        $labels = [];
-        foreach ($arr as $s) {
-            $val = is_array($s)
-                ? ($s['size'] ?? $s['name'] ?? $s['value'] ?? $s['label'] ?? null)
-                : $s;
-
-            if (is_scalar($val)) {
-                $str = SpecNormalizer::normalizeClothingSize((string) $val);
-                if ($str !== null && $str !== '' && mb_strlen($str) <= 16) {
-                    $labels[$str] = true;
-                }
-            }
-        }
-
-        return array_keys($labels);
-    }
-
-    /**
      * Размеры для индекса Meilisearch: UNION размеров всех магазинов группы (group_sizes) + свои размеры.
      *
      * @return array<int, string>
      */
     public function extractSearchableSizeLabels(): array
     {
+        if (! $this->in_stock) {
+            return [];
+        }
+
         $labels = [];
         $groupRaw = $this->group_sizes;
         $groupArr = is_string($groupRaw) ? json_decode($groupRaw, true) : (array) $groupRaw;
@@ -322,7 +298,7 @@ class FeedProduct extends Model
             }
         }
 
-        foreach ($this->extractSizeLabels() as $sz) {
+        foreach ($this->extractInStockSizeLabels() as $sz) {
             $labels[$sz] = true;
         }
 

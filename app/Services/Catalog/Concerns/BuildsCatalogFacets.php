@@ -196,7 +196,7 @@ trait BuildsCatalogFacets
             if ($profile['show_gender'] || ! empty($filters['genders'])) {
                 $fields['genders'] = 'gender';
             }
-            if ($profile['show_size'] || ! empty($filters['size'])) {
+            if ($profile['show_size'] || ($filters['size'] ?? '') !== '') {
                 $fields['size'] = 'sizes_list';
             }
             if (! empty($profile['show_context_groups']) || ! empty($filters['tags'])) {
@@ -456,7 +456,7 @@ trait BuildsCatalogFacets
         arsort($colors);
         $colors = array_slice($colors, 0, 19, true);
 
-        $sizes = $profile['show_size'] || ! empty($filters['size'])
+        $sizes = $profile['show_size'] || ($filters['size'] ?? '') !== ''
             ? $this->filterAndSortSizes($sizeDist, (string) ($profile['size_mode'] ?? 'all'), $filters['size'] ?? null)
             : [];
 

@@ -133,8 +133,8 @@ trait BuildsCatalogQueries
             $q->whereIn('gender', (array) $filters['genders']);
         }
 
-        if ($except !== 'size' && ! empty($filters['size'])) {
-            $q->where('sizes', 'like', '%"'.addslashes((string) $filters['size']).'"%');
+        if ($except !== 'size' && ($filters['size'] ?? '') !== '') {
+            $this->filterAvailableSize($q, (string) $filters['size']);
         }
 
         if ($except !== 'color' && ! empty($filters['color'])) {
@@ -149,6 +149,46 @@ trait BuildsCatalogQueries
         }
 
         return $q;
+    }
+
+    private function filterAvailableSize(Builder $query, string $size): void
+    {
+        if ($query->getConnection()->getDriverName() === 'sqlite') {
+            $query->whereRaw(<<<'SQL'
+                EXISTS (
+                    SELECT 1 FROM (
+                        SELECT type, value FROM json_each(feed_products.sizes)
+                        UNION ALL
+                        SELECT type, value FROM json_each(feed_products.group_sizes)
+                    ) AS entry
+                    WHERE CASE WHEN entry.type = 'object' THEN
+                        CAST(COALESCE(json_extract(value, '$.stock'), 1) AS INTEGER) > 0
+                        AND TRIM(COALESCE(json_extract(value, '$.size'), json_extract(value, '$.name'),
+                            json_extract(value, '$.value'), json_extract(value, '$.label'))) = ?
+                    ELSE TRIM(value) = ? END
+                )
+                SQL, [$size, $size]);
+
+            return;
+        }
+
+        $query->whereRaw(<<<'SQL'
+            EXISTS (
+                SELECT 1 FROM JSON_TABLE(
+                    JSON_MERGE_PRESERVE(COALESCE(feed_products.sizes, '[]'), COALESCE(feed_products.group_sizes, '[]')),
+                    '$[*]' COLUMNS (
+                        scalar_label VARCHAR(255) PATH '$' NULL ON ERROR,
+                        size_label VARCHAR(255) PATH '$.size',
+                        name_label VARCHAR(255) PATH '$.name',
+                        value_label VARCHAR(255) PATH '$.value',
+                        label VARCHAR(255) PATH '$.label',
+                        stock INT PATH '$.stock'
+                    )
+                ) AS entry
+                WHERE COALESCE(entry.stock, 1) > 0
+                  AND BINARY TRIM(COALESCE(size_label, name_label, value_label, entry.label, scalar_label)) = ?
+            )
+            SQL, [$size]);
     }
 
     /**
@@ -187,7 +227,7 @@ trait BuildsCatalogQueries
                 $out['genders'] = $g;
             }
         }
-        if (! empty($filters['size'])) {
+        if (($filters['size'] ?? '') !== '') {
             $out['size'] = trim((string) $filters['size']);
         }
         if (! empty($filters['color'])) {

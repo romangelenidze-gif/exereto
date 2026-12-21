@@ -95,7 +95,7 @@ final readonly class CatalogIndexQuery
             $clauses[] = self::meiliIn('gender', (array) $filters['genders']);
         }
 
-        if ($except !== 'size' && ! empty($filters['size'])) {
+        if ($except !== 'size' && ($filters['size'] ?? '') !== '') {
             $clauses[] = 'sizes_list = '.self::meiliQuote((string) $filters['size']);
         }
 
