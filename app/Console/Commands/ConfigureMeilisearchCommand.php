@@ -70,6 +70,7 @@ class ConfigureMeilisearchCommand extends Command
                 'search_text',
             ],
             'filterableAttributes' => [
+                'id',
                 'has_multiple_offers',
                 'is_active',
                 'in_stock',

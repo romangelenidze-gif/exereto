@@ -6,6 +6,7 @@ use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Feeds\FeedText;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
@@ -108,13 +109,24 @@ trait BuildsCatalogQueries
     {
         $q = clone $query;
 
-        if ($except !== 'price') {
-            if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
-                $q->where('price', '>=', (float) $filters['min_price']);
+        if ($except !== 'price' && (($filters['min_price'] ?? 0) > 0 || ($filters['max_price'] ?? 0) > 0)) {
+            if ($except !== 'size') {
+                $filters = $this->withSizePriceExceptions($filters);
             }
-            if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
-                $q->where('price', '<=', (float) $filters['max_price']);
-            }
+            $q->where(function (Builder $prices) use ($filters): void {
+                if (($filters['min_price'] ?? 0) > 0) {
+                    $prices->where('price', '>=', (float) $filters['min_price']);
+                }
+                if (($filters['max_price'] ?? 0) > 0) {
+                    $prices->where('price', '<=', (float) $filters['max_price']);
+                }
+                if (! empty($filters['exclude_ids'])) {
+                    $prices->whereIntegerNotInRaw('id', $filters['exclude_ids']);
+                }
+                if (! empty($filters['include_ids'])) {
+                    $prices->orWhereIntegerInRaw('id', $filters['include_ids']);
+                }
+            });
         }
 
         if ($except !== 'discount' && ! empty($filters['discount'])) {
@@ -146,9 +158,64 @@ trait BuildsCatalogQueries
             $ctx['user_filters'] = $filters;
             $ctx['except'] = $except;
             $this->meiliContexts[$q] = $ctx;
+        } elseif (($filters['size'] ?? '') !== '') {
+            $this->meiliContexts[$q] = ['sql_only' => true, 'user_filters' => $filters];
         }
 
         return $q;
+    }
+
+    private function withSizePriceExceptions(array $filters): array
+    {
+        $size = trim((string) ($filters['size'] ?? ''));
+        $min = max(0, (float) ($filters['min_price'] ?? 0));
+        $max = (float) ($filters['max_price'] ?? 0);
+        if ($size === '' || ($min <= 0 && $max <= 0)) {
+            return $filters;
+        }
+
+        $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
+        foreach ($this->sizePriceOverrides($size) as $id => [$base, $price]) {
+            if ($matches($base) !== $matches($price)) {
+                $filters[$matches($price) ? 'include_ids' : 'exclude_ids'][] = $id;
+            }
+        }
+
+        return $filters;
+    }
+
+    /** @return array<int, array{float, float, int}> Leader ID => [base price, size price, matching offer ID]. */
+    private function sizePriceOverrides(string $size): array
+    {
+        $key = 'catalog.size_prices.v1.'.$this->catalogVersion();
+        $prices = Cache::memo()->remember($key, now()->addHours(self::CACHE_HOURS), $this->buildSizePriceOverrides(...));
+
+        return $prices[$size] ?? [];
+    }
+
+    /** @return array<string|int, array<int, array{float, float, int}>> */
+    private function buildSizePriceOverrides(): array
+    {
+        $offers = FeedProduct::query()->from('feed_products as offer')
+            ->join('feed_products as leader', 'leader.offer_group_key', '=', 'offer.offer_group_key')
+            ->whereNotNull('offer.offer_group_key')->where('offer.offer_group_key', '!=', '')
+            ->where('leader.cascade_hidden', false)->where('leader.is_active', true)->where('leader.in_stock', true)
+            ->where('offer.cascade_hidden', true)->where('offer.is_active', true)->where('offer.in_stock', true)
+            ->whereNotNull('offer.sizes')->whereNotNull('leader.group_sizes')
+            ->select(['offer.id', 'offer.in_stock', 'offer.sizes', 'offer.price', 'leader.id as leader_id',
+                'leader.price as base_price', 'leader.sizes as leader_sizes']);
+        $prices = [];
+        foreach ($offers->cursor() as $offer) {
+            $leader = (new FeedProduct)->setRawAttributes(['in_stock' => true, 'sizes' => $offer->leader_sizes]);
+            foreach (array_diff($offer->extractInStockSizeLabels(), $leader->extractInStockSizeLabels()) as $label) {
+                $id = (int) $offer->leader_id;
+                if ($offer->price < ($prices[$label][$id][1] ?? INF)) {
+                    $prices[$label][$id] = [(float) $offer->base_price, $offer->price, (int) $offer->id];
+                }
+            }
+        }
+
+        return $prices;
     }
 
     private function filterAvailableSize(Builder $query, string $size): void

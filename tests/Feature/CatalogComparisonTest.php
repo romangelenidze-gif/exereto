@@ -38,6 +38,64 @@ class CatalogComparisonTest extends TestCase
         ]);
     }
 
+    private function sizeOffers(): int
+    {
+        $leader = $this->product('SMALL', ['sizes' => '["40"]', 'price' => 70, 'offer_min_price' => 70, 'group_sizes' => '["40","42"]']);
+        $other = ['cascade_hidden' => true, 'offer_group_key' => 'ean:SMALL', 'offer_min_price' => 70];
+        $this->product('LARGE', $other + ['feed' => 'notos', 'sizes' => '["42"]', 'price' => 95]);
+        $this->product('SOLD', $other + ['feed' => 'modivo', 'sizes' => '[{"size":"42","stock":0}]', 'price' => 75]);
+        $this->product('OUT', $other + ['feed' => 'answear', 'sizes' => '["42"]', 'in_stock' => false, 'price' => 74]);
+
+        return $leader;
+    }
+
+    public function test_sql_filters_and_card_use_the_best_available_price_for_the_selected_size(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->sizeOffers();
+        $this->getJson('/product-search?size=42&max_price=80')->assertOk()->assertJsonPath('pagination.total', 0);
+        $this->getJson('/product-search?size=40&max_price=80')->assertOk()->assertJsonPath('pagination.total', 1);
+        $this->getJson('/product-search?max_price=80')->assertOk()->assertJsonPath('pagination.total', 1);
+        $result = $this->get('/product-search?size=42&min_price=95&max_price=95')->assertOk()->viewData('products');
+        $this->assertCount(1, $result);
+        $this->assertSame(95.0, $result[0]['price']);
+        $this->assertSame(95.0, $result[0]['offer_min_price']);
+        $this->assertStringContainsString('/product/adidas/SMALL', $result[0]['detail_url']);
+        $this->assertStringContainsString('/LARGE', $result[0]['product_url']);
+    }
+
+    public function test_size_price_corrections_apply_to_index_results_before_pagination(): void
+    {
+        $id = $this->sizeOffers();
+        $calls = [];
+        $this->index->expects($this->exactly(2))->method('search')->willReturnCallback(
+            static function (string $text, array $params) use (&$calls): array {
+                $calls[] = $params['filter'];
+
+                return ['hits' => [], 'totalHits' => 0];
+            }
+        );
+        $this->getJson('/product-search?size=42&max_price=80')->assertOk();
+        $this->getJson('/product-search?size=42&min_price=90&max_price=100')->assertOk();
+        $this->assertStringContainsString("price <= 80 AND id NOT IN [{$id}]", $calls[0]);
+        $this->assertStringContainsString("((price >= 90 AND price <= 100) OR id IN [{$id}])", $calls[1]);
+        $this->assertStringContainsString('sizes_list = "42"', $calls[1]);
+    }
+
+    public function test_size_price_preparation_preserves_other_filters_and_does_not_replace_documents(): void
+    {
+        $client = $this->createMock(Client::class);
+        $client->method('index')->willReturn($this->index);
+        $this->app->instance(Client::class, $client);
+        $this->index->method('getFilterableAttributes')->willReturn(['custom', 'brand']);
+        $this->index->expects($this->never())->method('updateDocuments');
+        $this->index->expects($this->once())->method('updateFilterableAttributes')
+            ->with(['custom', 'brand', 'id'])->willReturn(['taskUid' => 7]);
+        $client->expects($this->once())->method('waitForTask')->willReturn(['status' => 'succeeded']);
+        $this->artisan('catalog:prepare-comparison --size-prices')->expectsOutputToContain('Missing')->assertSuccessful();
+        $this->artisan('catalog:prepare-comparison --size-prices --apply')->assertSuccessful();
+    }
+
     public function test_brand_listing_and_facets_share_comparison_filter_and_isolate_regular_cache(): void
     {
         $group = $this->product('GROUP');

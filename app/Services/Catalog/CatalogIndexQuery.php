@@ -77,6 +77,14 @@ final readonly class CatalogIndexQuery
             if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
                 $clauses[] = 'price <= '.(float) $filters['max_price'];
             }
+            if ($except !== 'size' && $clauses !== []) {
+                if (! empty($filters['exclude_ids'])) {
+                    $clauses[] = 'id NOT IN ['.implode(',', array_map('intval', $filters['exclude_ids'])).']';
+                }
+                if (! empty($filters['include_ids'])) {
+                    $clauses = ['(('.implode(' AND ', $clauses).') OR id IN ['.implode(',', array_map('intval', $filters['include_ids'])).'])'];
+                }
+            }
         }
 
         if ($except !== 'discount' && ! empty($filters['discount'])) {

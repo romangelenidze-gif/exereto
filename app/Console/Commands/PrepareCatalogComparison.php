@@ -10,7 +10,8 @@ use RuntimeException;
 
 class PrepareCatalogComparison extends Command
 {
-    protected $signature = 'catalog:prepare-comparison {--apply : Update comparable documents and enable the filter}';
+    protected $signature = 'catalog:prepare-comparison {--apply : Update comparable documents and enable the filter}
+        {--size-prices : Only prepare filtering by product ID for size-specific prices}';
 
     protected $description = 'Preview or backfill the comparison filter on the existing product index';
 
@@ -24,6 +25,19 @@ class PrepareCatalogComparison extends Command
 
         $index = $client->index((new FeedProduct)->searchableAs());
         $attributes = $index->getFilterableAttributes();
+        if ($this->option('size-prices')) {
+            if (! in_array('id', $attributes, true)) {
+                if (! $this->option('apply')) {
+                    $this->info('Missing product ID filter.');
+
+                    return self::SUCCESS;
+                }
+                $this->waitForSuccess($client, $index->updateFilterableAttributes([...$attributes, 'id']));
+            }
+            $this->info('Product ID filter ready.');
+
+            return self::SUCCESS;
+        }
         $enabled = in_array('has_multiple_offers', $attributes, true);
         $products = FeedProduct::query()->visible()->comparable();
         $count = (clone $products)->count();

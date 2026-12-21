@@ -55,7 +55,8 @@ trait PaginatesCatalog
         if ($shared !== null) {
             [$rows, $total, $expires] = $shared;
         } else {
-            $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase]);
+            $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
+                && empty($this->meiliContexts[$filteredBase]['sql_only']);
             $result = $useMeili
                 ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage)
                 : null;
@@ -68,12 +69,32 @@ trait PaginatesCatalog
             }
         }
 
+        $size = (string) ($this->meiliContexts[$filteredBase]['user_filters']['size'] ?? '');
+        $matchingOffers = [];
+        $overrides = [];
+        if ($size !== '' && $rows !== []) {
+            $overrides = array_intersect_key($this->sizePriceOverrides($size), array_flip(array_column($rows, 'id')));
+            if ($overrides !== []) {
+                $matchingOffers = FeedProduct::query()->active()->where('in_stock', true)
+                    ->whereKey(array_column($overrides, 2))->get(FeedProduct::CARD_COLUMNS)->keyBy('id');
+            }
+        }
+
         $cards = [];
         foreach (FeedProduct::hydrate($rows) as $product) {
+            $offer = $matchingOffers[$overrides[$product->id][2] ?? 0] ?? null;
+            if ($offer && $offer->offer_group_key !== $product->offer_group_key) {
+                $offer = null;
+            }
+            if ($offer) {
+                $product->price = $product->offer_min_price = $product->group_min_price = $offer->price;
+                $product->old_price = $offer->old_price;
+                $product->discount_percent = $offer->discount_percent;
+            }
             $formatted = '€'.number_format($product->price, 2, '.', ' ');
-            $cards[] = $product->toCard() + [
+            $cards[] = ($offer ? ['product_url' => $offer->outboundUrl()] : []) + $product->toCard() + [
                 'original_title' => $product->name,
-                'merchant' => (string) config("feeds.feeds.{$product->feed}.store_name", $product->brand ?: $product->feed),
+                'merchant' => (string) config('feeds.feeds.'.($offer ?? $product)->feed.'.store_name', $product->brand ?: $product->feed),
                 'price_from' => $product->price,
                 'price_formatted' => $formatted,
                 'price_note' => $formatted,

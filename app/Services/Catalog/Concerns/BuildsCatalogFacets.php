@@ -203,6 +203,7 @@ trait BuildsCatalogFacets
                 $fields['tags'] = 'spec_tags';
             }
 
+            $filters = $this->withSizePriceExceptions($filters);
             $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
