@@ -20,6 +20,11 @@ class FeedCategoryTiles
 
     private const CACHE_HOURS = 30;
 
+    public const KIDS_DEPARTMENTS = [
+        'kids-clothing' => 'clothing',
+        'kids-shoes' => 'shoes',
+    ];
+
     /** Картинки департаментов L1 / хабов (если лежат в public/images/categories/) */
     private const CATEGORY_IMAGES = [
         'clothing' => 'womens-jackets.webp',
@@ -54,6 +59,7 @@ class FeedCategoryTiles
 
     /** Подборка ключевых L2 для виртуального хаба «Детям» */
     private const KIDS_SUB_SLUGS = [
+        'clothing', 'shoes',
         'sneakers', 'boots', 'sandals', 'jackets', 'hoodies', 't-shirts',
         'dresses', 'pants', 'tracksuits', 'toys', 'baby-mom', 'backpacks',
     ];
@@ -115,6 +121,12 @@ class FeedCategoryTiles
         }
 
         unset($slugs['childrens-fashion']);
+        foreach (self::KIDS_DEPARTMENTS as $landing => $department) {
+            $tile = $this->tile($department);
+            if ($tile && $this->productsQuery($tile)->where('cascade_hidden', false)->where('gender', 'kids')->exists()) {
+                $slugs[$landing] = true;
+            }
+        }
         foreach (['kids', 'sales-offers'] as $slug) {
             $tile = $this->tile($slug);
             if ($tile && $this->productsQuery($tile)->where('cascade_hidden', false)->exists()) {

@@ -59,6 +59,22 @@ final readonly class CatalogFilters
         return new self([...$this->display, 'brands' => []], [...$this->filters, 'brands' => $names], $this->page, $this->perPage);
     }
 
+    public function forKids(): self
+    {
+        return new self([...$this->display, 'genders' => []], [...$this->filters, 'genders' => ['kids']], $this->page, $this->perPage);
+    }
+
+    public function tileQuery(): array
+    {
+        $query = Arr::except($this->display, ['sub']);
+        $query['genders'] = $this->filters['genders'];
+        if ($query['sort'] === 'relevance') {
+            unset($query['sort']);
+        }
+
+        return array_filter($query, static fn (mixed $value): bool => ! in_array($value, [null, false, '', []], true));
+    }
+
     public function hasConstraints(): bool
     {
         foreach (Arr::except($this->filters, ['sort']) as $value) {

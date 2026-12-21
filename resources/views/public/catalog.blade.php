@@ -209,7 +209,7 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         };
 
         requestAnimationFrame(() => {
-            swapIfFound('brand-showcase-slot', 'data-department');
+            swapIfFound('brand-showcase-slot', 'data-links');
             swapIfFound('catalog-count-slot', null);
             swapIfFound('catalog-subcategories-slot', 'data-sub-sig');
             swapIfFound('catalog-toolbar-slot', null);
@@ -478,7 +478,7 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         }
      }"
      @pageshow.window="loading = false; filtering = false"
-     @popstate.window="fetchAndSwap(window.location.pathname + window.location.search, false)"
+     @popstate.window="if (!$event.drawerNavigation) fetchAndSwap(window.location.pathname + window.location.search, false)"
      @click="interceptCatalogClick($event)"
 >
     <!-- Оверлей загрузки -->

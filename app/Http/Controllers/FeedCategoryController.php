@@ -32,12 +32,18 @@ class FeedCategoryController extends Controller
             abort_unless(is_string($number) && ctype_digit($number) && (int) $number > 0, 404);
         }
 
-        $tile = $tiles->tile($slug);
+        $department = FeedCategoryTiles::KIDS_DEPARTMENTS[$slug] ?? null;
+        $tile = $tiles->tile($department ?? $slug);
         if ($tile === null) {
             abort(404);
         }
 
         $params = CatalogFilters::fromRequest($request, $currency, category: true);
+        $hasConstraints = $params->hasConstraints();
+        if ($department !== null) {
+            $params = $params->forKids();
+            $tile['label'] = $department === 'clothing' ? __('Детская одежда') : __('Детская обувь');
+        }
         abort_if($params->page > intdiv(PHP_INT_MAX - 1, $params->perPage), 404);
         $page = $listing->category($tile, $params);
         if ($request->expectsJson()) {
@@ -49,13 +55,13 @@ class FeedCategoryController extends Controller
         $filters = $params->filters;
         $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;
         $categoryUrl = route('feed-category.show', ['slug' => $canonicalSlug]);
-        $indexable = $page->pagination['total'] > 0 && ! $params->hasConstraints() && $filters['sort'] === 'relevance';
+        $indexable = $page->pagination['total'] > 0 && ! $hasConstraints && $filters['sort'] === 'relevance';
         $canonical = $categoryUrl;
         if ($indexable && $params->page > 1) {
             $canonical .= '?page='.$params->page;
         }
         $activeCategoryAlert = null;
-        if (auth()->check()) {
+        if ($department === null && auth()->check()) {
             try {
                 if (Schema::hasTable('user_category_alerts')) {
                     $activeCategoryAlert = UserCategoryAlert::query()
@@ -69,29 +75,39 @@ class FeedCategoryController extends Controller
         }
 
         $filterQuery = Arr::only($request->query(), array_keys($filters));
+        $facets = $tiles->buildFacets($tile, $filters);
+        $breadcrumbs = $tiles->buildBreadcrumbs($tile, $filters['genders']);
+        if ($department !== null) {
+            unset($facets['genders'], $filterQuery['genders']);
+            $breadcrumbs = [
+                $breadcrumbs[0],
+                ['label' => __('Детские товары'), 'url' => route('feed-category.show', ['slug' => 'kids'])],
+                ['label' => $tile['label'], 'url' => null],
+            ];
+        }
 
         return view('public.catalog', [
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
             'categoryBrands' => $this->visibleBrands($page->products),
-            'relatedCategories' => $tiles->relatedCategories($tile),
+            'relatedCategories' => $department === null ? $tiles->relatedCategories($tile) : [],
             'discountToggleUrl' => url()->query($categoryUrl, [
                 ...$filterQuery,
                 'discount' => $filters['discount'] ? null : 1,
             ]),
             ...$page->paginationLinks($categoryUrl, $filterQuery),
             'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
-            'categorySlug' => (string) $tile['slug'],
+            'categorySlug' => $department === null ? (string) $tile['slug'] : null,
             'activeCategoryAlert' => $activeCategoryAlert,
             'searchQuery' => '',
             'formAction' => $categoryUrl,
             'resetUrl' => $categoryUrl,
             'pageTitle' => (string) $tile['label'],
-            'breadcrumbs' => $tiles->buildBreadcrumbs($tile, $filters['genders']),
+            'breadcrumbs' => $breadcrumbs,
             'allCategories' => $tiles->get(),
-            'subcategories' => $tiles->buildSubcategories($tile, null, $filters),
+            'subcategories' => $tiles->buildSubcategories($tile, null, $params->tileQuery()),
             'activeSubIndex' => $filters['sub'],
-            'facets' => $tiles->buildFacets($tile, $filters),
+            'facets' => $facets,
             'products' => $page->products,
             'pagination' => $page->pagination,
             'filters' => $params->display,

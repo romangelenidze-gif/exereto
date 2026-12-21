@@ -1,4 +1,5 @@
-<div id="brand-showcase-slot" data-department="{{ $brandCategory['slug'] ?? '' }}">
+<div id="brand-showcase-slot" data-department="{{ $brandCategory['slug'] ?? '' }}"
+     data-links="{{ md5(serialize([$brandCategory['slug'] ?? '', array_column($brandTiles, 'url')])) }}">
     <div class="brand-masthead">
         <div class="brand-intro min-w-0">
             @if($brandCategory)

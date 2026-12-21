@@ -71,8 +71,8 @@
 
     <button type="button"
             @click="open = true"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.06] text-[12.5px] font-semibold text-[#1d1d1f] transition-colors cursor-pointer">
-        <svg class="w-3.5 h-3.5 text-[#515154]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d9f9b9] hover:bg-[#c3f491] border border-[#a7de77] text-[13px] font-semibold text-[#244815] transition-colors cursor-pointer">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <rect x="3" y="13" width="4" height="8" rx="1.2" />
             <rect x="10" y="8" width="4" height="13" rx="1.2" />
             <rect x="17" y="4" width="4" height="17" rx="1.2" />

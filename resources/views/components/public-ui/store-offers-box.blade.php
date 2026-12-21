@@ -148,7 +148,7 @@
                 <button type="button"
                         x-show="selectedSize"
                         x-cloak
-                        @click="selectedSize = null"
+                        @click="toggleSize(null)"
                         class="text-[#0066cc] hover:underline font-medium cursor-pointer"
                         x-text="t.clear_size"></button>
             </div>

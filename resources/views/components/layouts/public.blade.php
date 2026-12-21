@@ -108,6 +108,7 @@
 </head>
 <body class="flex flex-col min-h-full text-[#1d1d1f] antialiased font-sans bg-[#f5f5f7]"
       x-data="{ mobileNavOpen: false, searchOpen: false, categoriesDrawerOpen: false, localeSheetOpen: false }"
+      x-init="window.trackDrawer('categories', callback => $watch('categoriesDrawerOpen', callback), value => categoriesDrawerOpen = value)"
       @open-categories.window="searchOpen = false; localeSheetOpen = false; categoriesDrawerOpen = true"
       @open-search.window="categoriesDrawerOpen = false; localeSheetOpen = false; searchOpen = true"
 >
@@ -178,6 +179,8 @@
     <x-layouts.footer />
 
     <x-public-ui.favorites-store />
-    <x-public-ui.messenger-sidebar />
+    @if(request()->routeIs('feed-product.show', '*.feed-product.show'))
+        <x-public-ui.messenger-sidebar />
+    @endif
 </body>
 </html>

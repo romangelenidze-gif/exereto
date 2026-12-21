@@ -74,7 +74,7 @@ trait BuildsCategoryTree
                     'count' => (int) $dept['count'],
                     'img' => $dept['img'],
                     'image' => $this->resolveCustomCover((string) ($dept['slug'] ?? '')) ?? ($dept['image'] ?? (! empty($dept['img']) ? '/images/categories/'.$dept['img'] : null)),
-                    'url' => route('feed-category.show', array_merge(['slug' => $dept['slug']], $genderQuery)),
+                    'url' => $this->departmentUrl($dept['slug'], $genderQuery),
                     'children' => $children,
                 ];
             }
@@ -369,11 +369,24 @@ trait BuildsCategoryTree
                 'label' => $this->pickLocalizedLabel($node, $locale),
                 'url' => $i === $lastIdx
                     ? null
-                    : route('feed-category.show', array_merge(['slug' => $node['slug']], $genderQuery)),
+                    : $this->departmentUrl($node['slug'], $genderQuery),
             ];
         }
 
         return $crumbs;
+    }
+
+    private function departmentUrl(string $slug, array $query): string
+    {
+        if (($query['genders'] ?? []) === ['kids']) {
+            $landing = array_search($slug, self::KIDS_DEPARTMENTS, true);
+            if ($landing !== false) {
+                $slug = $landing;
+                unset($query['genders']);
+            }
+        }
+
+        return route('feed-category.show', ['slug' => $slug, ...$query]);
     }
 
     /**
@@ -390,9 +403,10 @@ trait BuildsCategoryTree
             $genders = array_values(array_filter((array) ($activeFilters['genders'] ?? [])));
             sort($genders);
             $genderSuffix = $genders !== [] ? implode('_', $genders) : 'all';
-            $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}";
+            $kidsOnly = $genders === ['kids'] || ($tile['virtual_type'] ?? '') === 'kids';
+            $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}".($kidsOnly ? '.kids' : '');
 
-            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders) {
+            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders, $kidsOnly) {
                 $catMap = $this->loadCategoriesMap();
                 $candidateNodes = [];
                 $extraClauses = [];
@@ -459,7 +473,7 @@ trait BuildsCategoryTree
 
                         $sampleImage = null;
                         $customSubImg = trim((string) ($catMap['by_slug'][$nSlug]['custom_image_url'] ?? ''));
-                        if ($customSubImg !== '') {
+                        if (! $kidsOnly && $customSubImg !== '') {
                             $sampleImage = $customSubImg;
                         }
 
@@ -467,7 +481,7 @@ trait BuildsCategoryTree
                             $sampleImage = '/images/categories/'.$menMap[$nSlug];
                         }
 
-                        if ($sampleImage === null) {
+                        if (! $kidsOnly && $sampleImage === null) {
                             $imgFile = self::CATEGORY_IMAGES[$nSlug] ?? ($nSlug.'.webp');
                             if (is_file(public_path('images/categories/'.$imgFile))) {
                                 $sampleImage = '/images/categories/'.$imgFile;
@@ -508,7 +522,7 @@ trait BuildsCategoryTree
                 }
             });
 
-            $queryParams = [];
+            $queryParams = $activeFilters;
             if (($tile['virtual_type'] ?? '') === 'sales') {
                 $queryParams['discount'] = 1;
             } elseif (($tile['virtual_type'] ?? '') === 'kids') {
@@ -522,8 +536,8 @@ trait BuildsCategoryTree
                 'slug' => $item['slug'],
                 'label' => $this->pickLocalizedLabel($item, $locale),
                 'count' => (int) $item['count'],
-                'image' => $this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image'],
-                'url' => route('feed-category.show', array_merge(['slug' => $item['slug']], $queryParams)),
+                'image' => $kidsOnly ? $item['image'] : ($this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image']),
+                'url' => $this->departmentUrl($item['slug'], $queryParams),
             ], $raw);
         }
 

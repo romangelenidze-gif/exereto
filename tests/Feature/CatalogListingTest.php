@@ -41,6 +41,56 @@ class CatalogListingTest extends TestCase
         ]);
     }
 
+    public function test_kids_departments_exclude_toys_and_adult_products_even_with_a_conflicting_filter(): void
+    {
+        foreach (['clothing', 'shoes', 'toys'] as $slug) {
+            $id = DB::table('categories')->insertGetId([
+                'slug' => $slug, 'name_en' => $slug, 'name_ru' => $slug, 'name_ka' => $slug,
+            ]);
+            $this->product('child-'.$slug, 20, ['gender' => 'kids', 'category_id' => $id]);
+            $this->product('adult-'.$slug, 30, ['category_id' => $id]);
+        }
+
+        foreach (['clothing', 'shoes'] as $slug) {
+            $path = '/ru/category/kids-'.$slug;
+            $this->get($path)->assertOk()->assertViewHas('categoryCanonical', url($path))
+                ->assertViewHas('categoryRobots', 'index, follow')
+                ->assertDontSee('id="ex-messenger-links"', false);
+            $this->getJson($path.'?genders[]=men')->assertOk()->assertJsonPath('pagination.total', 1)
+                ->assertSee('child-'.$slug);
+        }
+    }
+
+    public function test_cached_kids_tiles_keep_each_visitors_own_store_and_brand(): void
+    {
+        DB::table('categories')->insert(['slug' => 'clothing', 'name_en' => 'Clothing', 'name_ru' => 'Одежда', 'name_ka' => 'ტანსაცმელი']);
+        config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test']);
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturn([
+            'facetDistribution' => ['category_slugs' => ['clothing' => 3]],
+            'hits' => [['image_url' => 'https://example.test/kids.jpg', 'gender' => 'kids']],
+        ]);
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        foreach (['adidas' => 'Adidas', 'notos' => 'Nike'] as $store => $brand) {
+            $items = $tiles->buildSubcategories($tiles->tile('kids'), null, ['stores' => [$store], 'brands' => [$brand]]);
+            $this->assertSame(url('/category/kids-clothing').'?stores%5B0%5D='.$store.'&brands%5B0%5D='.$brand, $items[0]['url']);
+            $this->assertSame('https://example.test/kids.jpg', $items[0]['image']);
+        }
+    }
+
+    public function test_search_tiles_preserve_selected_filters_and_drop_tracking_parameters(): void
+    {
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['getForBrand'])->getMock();
+        $tiles->method('getForBrand')->willReturn(collect([[
+            'label' => 'Shoes', 'url' => url('/category/shoes?brands%5B0%5D=Adidas'),
+        ]]));
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $page = $this->get('/product-search?q=Adidas&stores[]=adidas&size=42&discount=1&sort=price_asc&utm_source=x')->assertOk();
+        parse_str(parse_url($page->viewData('subcategories')[0]['url'], PHP_URL_QUERY), $query);
+        $this->assertSame(['brands' => ['Adidas'], 'stores' => ['adidas'], 'size' => '42', 'discount' => '1', 'sort' => 'price_asc'], $query);
+    }
+
     public function test_legacy_language_links_redirect_only_to_supported_homepages(): void
     {
         foreach (['en' => '/', 'ru' => '/ru', 'ka' => '/ka'] as $locale => $path) {

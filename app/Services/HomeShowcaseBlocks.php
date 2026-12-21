@@ -74,9 +74,7 @@ class HomeShowcaseBlocks
         $salesUrl = $tilesCol->firstWhere('slug', 'sales-offers')
             ? route($categoryRoute, ['slug' => 'sales-offers'])
             : $catalogUrl;
-        $kidsUrl = $tilesCol->firstWhere('slug', 'kids')
-            ? route($categoryRoute, ['slug' => 'kids'])
-            : route($searchRoute, ['genders' => ['kids']]);
+        $kidsUrl = route($categoryRoute, ['slug' => 'kids-clothing']);
         $toysUrl = $tilesCol->firstWhere('slug', 'toys')
             ? route($categoryRoute, ['slug' => 'toys'])
             : $catalogUrl;
@@ -99,15 +97,6 @@ class HomeShowcaseBlocks
                 ->where('in_stock', 1)
                 ->where('cascade_hidden', 0)
                 ->where('discount_percent', '>', 0)
-                ->count();
-        }
-        $kidsTotal = $tileCount('kids');
-        if ($kidsTotal <= 0 && ! empty($sections['kids_fashion'])) {
-            $kidsTotal = (int) DB::table('feed_products')
-                ->where('is_active', 1)
-                ->where('in_stock', 1)
-                ->where('cascade_hidden', 0)
-                ->where('gender', 'kids')
                 ->count();
         }
         $toysTotal = $tileCount('toys');
@@ -147,7 +136,7 @@ class HomeShowcaseBlocks
                 'layout' => 'strip',
                 'title' => __('Детская мода'),
                 'subtitle' => __('Популярная детская одежда и обувь от проверенных брендов'),
-                'cta' => $formatCta($kidsTotal),
+                'cta' => __('Детская одежда'),
                 'url' => $kidsUrl,
             ],
             'toys' => [

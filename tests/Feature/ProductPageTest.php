@@ -73,6 +73,7 @@ class ProductPageTest extends TestCase
         ]);
         foreach (['', '/ru', '/ka'] as $prefix) {
             $page = $this->get($prefix.'/product/notos/PHOTO')->assertOk();
+            $page->assertSee('id="ex-messenger-links"', false)->assertSee('collapsed: true', false);
             $schema = $page->viewData('productJsonLd');
             $this->assertSame([$zoom, 'https://store.example/side.jpg'], $schema['image']);
             $this->assertStringContainsString('250 ml', $schema['name']);

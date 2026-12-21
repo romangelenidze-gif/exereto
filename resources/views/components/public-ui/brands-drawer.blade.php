@@ -26,6 +26,10 @@
             alphaStartX: 0,
             alphaScrollLeft: 0,
             init() {
+                window.trackDrawer('brands', callback => this.$watch('open', callback), value => {
+                    if (value) this.openDrawer();
+                    else this.closeDrawer();
+                });
                 if (this.brands.length > 0) {
                     this.buildLetters();
                 }

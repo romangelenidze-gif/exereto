@@ -54,6 +54,7 @@ class ProductSearchController extends Controller
             ? $tiles->getForBrand($query, $filters['genders'])
             : $allCategories;
 
+        $tileQuery = $params->tileQuery();
         $subcategories = $sourceTiles->values()->map(fn ($cat, $idx) => [
             'index' => $idx,
             'label' => $cat['label'],
@@ -63,7 +64,7 @@ class ProductSearchController extends Controller
                 : (! empty($cat['img']) && file_exists(public_path('images/categories/'.$cat['img']))
                     ? asset('images/categories/'.$cat['img'])
                     : null),
-            'url' => $cat['url'],
+            'url' => url()->query($cat['url'], $tileQuery),
         ])->all();
 
         $resetParams = array_filter([

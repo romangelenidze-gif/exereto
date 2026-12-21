@@ -49,7 +49,7 @@ class BrandController extends Controller
             'brandTiles' => $tiles->getForBrand($names[0], exactNames: $names)
                 ->map(fn (array $department): array => [
                     ...$department,
-                    'url' => url()->query($url, ['category' => $department['slug']]),
+                    'url' => url()->query($url, [...$query, 'category' => $department['slug']]),
                     'active' => $department['slug'] === $category,
                 ])->all(),
             'categoryCanonical' => $indexable && $params->page > 1 ? $url.'?page='.$params->page : $url,

@@ -8,19 +8,10 @@
 <div class="ex-messengers print:hidden"
      x-cloak
      x-data="{
-        collapsed: window.innerWidth < 1024,
+        collapsed: true,
         waUrl: 'https://wa.me/{{ $waPhone }}?text=' + encodeURIComponent(@js($waGreeting) + ' ' + window.location.href),
-        init() {
-            try {
-                const saved = localStorage.getItem('ex_messenger_dock');
-                if (saved !== null) this.collapsed = saved === '1';
-            } catch {}
-        },
         toggle() {
             this.collapsed = !this.collapsed;
-            try {
-                localStorage.setItem('ex_messenger_dock', this.collapsed ? '1' : '0');
-            } catch {}
         }
      }"
      :class="{ 'is-open': !collapsed }"

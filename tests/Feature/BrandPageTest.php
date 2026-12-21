@@ -104,6 +104,8 @@ class BrandPageTest extends TestCase
             ->assertSee('/ka/product/demo/ONE');
         $header = explode('id="catalog-results"', explode('id="brand-showcase-slot"', $response->getContent())[1])[0];
         $this->assertStringNotContainsString('/product/demo/', $header);
+        $this->get('/ka/brand/nike?discount=1&sort=price_asc')->assertOk()
+            ->assertSee(url('/ka/brand/nike').'?discount=1&sort=price_asc&category=shoes');
     }
 
     public function test_department_keeps_brand_locked_in_html_json_and_next_links(): void
