@@ -86,6 +86,8 @@ class OfferSizeResolver
                     ->orderByDesc('in_stock')
                     ->orderBy('cascade_hidden')
                     ->orderBy('price')
+                    ->orderByDesc('priority_score')
+                    ->orderBy('id')
                     ->first();
                 if ($leader) {
                     return $leader;

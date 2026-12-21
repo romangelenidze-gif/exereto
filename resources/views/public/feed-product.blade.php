@@ -583,10 +583,11 @@
                         <div class="apple-pdp-sizes">
                             @foreach($product->sizes as $size)
                                 @php
-                                    $normSize = \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) ($size['size'] ?? ''));
+                                    $rawSize = is_array($size) ? ($size['size'] ?? $size['name'] ?? $size['value'] ?? $size['label'] ?? null) : $size;
+                                    $normSize = is_scalar($rawSize) ? \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $rawSize) : null;
                                 @endphp
                                 @if($normSize !== null)
-                                    <span class="apple-pdp-size @if(isset($size['stock']) && $size['stock'] <= 0) is-out @endif">{{ $normSize }}</span>
+                                    <span class="apple-pdp-size @if(!$product->in_stock || (isset($size['stock']) && (int) $size['stock'] <= 0)) is-out @endif">{{ $normSize }}</span>
                                 @endif
                             @endforeach
                         </div>

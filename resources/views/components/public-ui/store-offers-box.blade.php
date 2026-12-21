@@ -9,7 +9,7 @@
     $offersCount = count($offers);
 
     $allSizes = \App\Services\OfferSizeResolver::cleanSizeLabels($allSizes);
-    $hasSizes = count($allSizes) >= 2;
+    $hasSizes = count($allSizes) >= 2 || !empty(array_filter(array_column($offers, 'alternatives')));
 
     $offers = array_map(static function (array $o) use ($hasSizes): array {
         $o['sizes'] = \App\Services\OfferSizeResolver::cleanSizeLabels((array) ($o['sizes'] ?? []));
@@ -83,7 +83,10 @@
         },
 
         get sortedOffers() {
-            return [...this.offers].sort((a, b) => {
+            return this.offers.map(offer => {
+                if (!this.selectedSize) return offer;
+                return offer.alternatives?.find(item => item.sizes.includes(this.selectedSize)) ?? offer;
+            }).sort((a, b) => {
                 const r = this.offerRank(a) - this.offerRank(b);
                 if (r !== 0) return r;
                 return a.price_eur - b.price_eur;

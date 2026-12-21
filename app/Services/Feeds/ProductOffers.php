@@ -23,6 +23,7 @@ final class ProductOffers
             ->orderByDesc('in_stock')
             ->orderBy('price')
             ->orderByDesc('priority_score')
+            ->orderBy('id')
             ->get([
                 'id', 'feed', 'sku', 'price', 'old_price', 'discount_percent',
                 'in_stock', 'priority_score', 'sizes', 'deep_link', 'merchant_url', 'cascade_hidden',
@@ -34,27 +35,35 @@ final class ProductOffers
 
         $leader = $groupModels->first(fn (FeedProduct $item) => ! $item->cascade_hidden) ?? $groupModels->first();
 
-        // Keep the first offer per store in the original stock, price and priority order.
-        $uniqueByFeed = $groupModels->uniqueStrict('feed');
-        if ($uniqueByFeed->count() < 2) {
+        if ($groupModels->uniqueStrict('feed')->count() < 2) {
             return [[], [], $leader];
         }
 
         $allSizesMap = [];
+        $coveredSizes = [];
         $offers = [];
 
-        foreach ($uniqueByFeed as $item) {
+        foreach ($groupModels as $item) {
             $sizeKeys = [];
-            foreach ($item->extractInStockSizeLabels() as $size) {
+            foreach (OfferSizeResolver::cleanSizeLabels($item->extractInStockSizeLabels()) as $size) {
                 $key = mb_strtolower((string) $size);
                 $allSizesMap[$key] = (string) $size;
                 $sizeKeys[$key] = true;
             }
 
+            $feed = (string) $item->feed;
+            if (isset($offers[$feed])) {
+                $sizeKeys = array_diff_key($sizeKeys, $coveredSizes[$feed]);
+                if ($sizeKeys === []) {
+                    continue;
+                }
+            }
+
+            $coveredSizes[$feed] = ($coveredSizes[$feed] ?? []) + $sizeKeys;
             $priceEur = (float) $item->price;
             $oldEur = $item->old_price !== null && (float) $item->old_price > $priceEur ? (float) $item->old_price : null;
 
-            $offers[] = [
+            $offer = [
                 'id' => (int) $item->id,
                 'feed' => (string) $item->feed,
                 'store_name' => (string) config("feeds.feeds.{$item->feed}.store_name", $item->feed),
@@ -64,12 +73,18 @@ final class ProductOffers
                 'old_price_formatted' => $oldEur !== null ? $this->currency->format($oldEur) : null,
                 'discount_percent' => (int) ($item->discount_percent ?? 0),
                 'in_stock' => (bool) $item->in_stock,
-                'sizes' => array_keys($sizeKeys),
+                'sizes' => $sizeKeys,
                 'outbound_url' => $item->outboundUrl(),
                 'detail_url' => $item->detailUrl(),
                 'is_current' => (int) $item->id === (int) $product->id,
                 'is_best_price' => $offers === [] && (bool) $item->in_stock,
             ];
+
+            if (isset($offers[$feed])) {
+                $offers[$feed]['alternatives'][] = $offer;
+            } else {
+                $offers[$feed] = $offer + ['alternatives' => []];
+            }
         }
 
         $allSizes = OfferSizeResolver::sortSizeLabels(array_values($allSizesMap));
@@ -77,11 +92,15 @@ final class ProductOffers
         // Помечаем магазины, у которых не передана сетка размеров, когда у других в группе она есть
         $hasGroupSizes = $allSizes !== [];
         foreach ($offers as &$offer) {
-            $offer['sizes'] = array_map(static fn (string|int $key): string => $allSizesMap[$key], $offer['sizes']);
+            $offer['sizes'] = array_values(array_intersect_key($allSizesMap, $offer['sizes']));
+            foreach ($offer['alternatives'] as &$alternative) {
+                $alternative['sizes'] = array_values(array_intersect_key($allSizesMap, $alternative['sizes']));
+            }
+            unset($alternative);
             $offer['sizes_unknown'] = $hasGroupSizes && $offer['in_stock'] && $offer['sizes'] === [];
         }
         unset($offer);
 
-        return [$offers, $allSizes, $leader];
+        return [array_values($offers), $allSizes, $leader];
     }
 }

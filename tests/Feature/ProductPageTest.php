@@ -9,6 +9,7 @@ use App\Services\CurrencyService;
 use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
+use App\Services\OfferSizeResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -271,6 +272,35 @@ class ProductPageTest extends TestCase
             $this->assertSame('https://schema.org/OutOfStock', $schema['offers']['availability']);
             $this->assertSame($prefix === '/ru' ? '80.00' : '240.00', $schema['offers']['price']);
         }
+    }
+
+    public function test_size_specific_sku_keeps_its_own_price_and_tracking_link(): void
+    {
+        $group = ['offer_group_key' => 'size-pricing'];
+        $base = $this->product('BASE', $group + ['sizes' => ['S', ['size' => 'M', 'stock' => 0]]]);
+        $extra = $this->product('EXTRA', $group + ['price' => 90, 'sizes' => ['S', 'M'], 'cascade_hidden' => true]);
+        $this->product('COSTLY', $group + ['price' => 95, 'sizes' => ['M'], 'cascade_hidden' => true]);
+        $this->product('OTHER', $group + ['feed' => 'modivo', 'price' => 100, 'sizes' => ['M'], 'cascade_hidden' => true]);
+
+        $page = $this->get($base->detailUrl())->assertOk();
+        $offers = $page->viewData('storeOffers');
+        $this->assertCount(2, $offers);
+        $this->assertSame($base->deep_link, $offers[0]['outbound_url']);
+        $this->assertSame(['S', 'M'], $page->viewData('offerAllSizes'));
+        $this->assertSame(['S'], $offers[0]['sizes']);
+        $this->assertCount(1, $offers[0]['alternatives']);
+        $alternative = $offers[0]['alternatives'][0];
+        $this->assertSame(['M'], $alternative['sizes']);
+        $this->assertSame($extra->deep_link, $alternative['outbound_url']);
+        $this->assertSame(90.0, $alternative['price_eur']);
+        $favorite = app(OfferSizeResolver::class)->resolveBestInStockOffer($base->priceKey(), 'notos', 'BASE', 'M');
+        $this->assertSame($favorite?->id, $alternative['id']);
+    }
+
+    public function test_single_store_displays_numeric_and_named_sizes(): void
+    {
+        $product = $this->product('SINGLE', ['sizes' => [38, ['label' => 'XL']]]);
+        $this->get($product->detailUrl())->assertOk()->assertSee('>38</span>', false)->assertSee('>XL</span>', false);
     }
 
     public function test_group_metadata_uses_the_leader_while_each_store_keeps_its_own_tracking_url(): void
