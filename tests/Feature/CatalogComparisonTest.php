@@ -89,6 +89,87 @@ class CatalogComparisonTest extends TestCase
         $this->assertSame(70.0, $this->get($path.'&stores[]=adidas')->assertOk()->viewData('products')[0]['price']);
     }
 
+    public function test_sql_orders_by_selected_size_price_before_pagination_in_both_directions(): void
+    {
+        config(['scout.driver' => 'null', 'feeds.search_limit' => 2]);
+        $this->sizeOffers();
+        foreach ([80, 90, 100, 110] as $price) {
+            $this->product('REG-'.$price, ['sizes' => '["42"]', 'price' => $price, 'offers_count' => 1]);
+        }
+        $this->assertSizePricePages();
+    }
+
+    public function test_index_merges_repriced_offers_across_page_boundaries(): void
+    {
+        config(['feeds.search_limit' => 2]);
+        $id = $this->sizeOffers();
+        $regular = [];
+        foreach ([80, 90, 100, 110] as $price) {
+            $regular[] = [
+                'id' => $this->product('REG-'.$price, ['sizes' => '["42"]', 'price' => $price, 'offers_count' => 1]),
+                'price' => $price,
+            ];
+        }
+        $this->index->expects($this->exactly(14))->method('search')->willReturnCallback(
+            static function (string $text, array $params) use ($id, $regular): array {
+                if (str_contains($params['filter'], "id IN [{$id}]")) {
+                    return ['hits' => [['id' => $id, 'price' => 70]], 'totalHits' => 1];
+                }
+                $rows = $params['sort'][0] === 'price:asc' ? $regular : array_reverse($regular);
+                $limit = $params['hitsPerPage'];
+
+                return ['hits' => array_slice($rows, ($params['page'] - 1) * $limit, $limit), 'totalHits' => count($rows)];
+            }
+        );
+        $this->assertSizePricePages();
+    }
+
+    private function assertSizePricePages(): void
+    {
+        foreach (['price_asc' => [80, 90, 95, 100, 110], 'price_desc' => [110, 100, 95, 90, 80]] as $sort => $expected) {
+            $prices = [];
+            foreach ([1, 2, 3] as $page) {
+                $response = $this->getJson("/product-search?size=42&sort={$sort}&page={$page}")->assertOk();
+                preg_match_all('~/product/adidas/(SMALL|REG-[0-9]+)~', $response->json('html'), $matches);
+                foreach (array_unique($matches[1]) as $sku) {
+                    $prices[] = $sku === 'SMALL' ? 95 : (int) substr($sku, 4);
+                }
+            }
+            $this->assertSame($expected, $prices);
+        }
+    }
+
+    public function test_size_histogram_replaces_the_leader_price_once_with_and_without_multi_search(): void
+    {
+        $id = $this->sizeOffers();
+        $client = $this->createMock(Client::class);
+        $buckets = array_fill(0, 12, ['estimatedTotalHits' => 0]);
+        $buckets[0]['estimatedTotalHits'] = 1;
+        $client->expects($this->exactly(2))->method('multiSearch')->willReturn(['results' => $buckets], []);
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($this->index);
+        $tiles->method('meiliClient')->willReturn($client);
+        $this->index->method('search')->willReturnCallback(
+            static function (string $text, array $params) use ($id): array {
+                if (! isset($params['facets'])) {
+                    return ['hits' => [['id' => $id, 'feed' => 'adidas']]];
+                }
+                if (in_array('price', $params['facets'], true) && ! str_contains($params['filter'], "id NOT IN [{$id}]")) {
+                    return ['facetStats' => ['price' => ['min' => 70, 'max' => 80]]];
+                }
+
+                return ['facetStats' => ['price' => ['min' => 80, 'max' => 80]], 'facetDistribution' => ['price' => ['80' => 1]]];
+            }
+        );
+        foreach (['adidas', ''] as $query) {
+            $range = $tiles->buildFacetsForSearch($query, ['size' => '42', 'max_price' => 85])['price_range'];
+            $this->assertSame(80, $range['min']);
+            $this->assertSame(95, $range['max']);
+            $this->assertSame(2, array_sum(array_column($range['buckets'], 'count')));
+            $this->assertSame(1, $range['buckets'][11]['count']);
+        }
+    }
+
     public function test_size_facet_counts_the_store_that_actually_sells_the_size(): void
     {
         $id = $this->sizeOffers();

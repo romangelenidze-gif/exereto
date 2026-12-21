@@ -391,7 +391,7 @@ trait BuildsCatalogQueries
             && ! empty(config('scout.meilisearch.host') ?: config('scout.meilisearch.url'));
     }
 
-    private function meiliClient(): Client
+    protected function meiliClient(): Client
     {
         return new Client(
             (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url')),

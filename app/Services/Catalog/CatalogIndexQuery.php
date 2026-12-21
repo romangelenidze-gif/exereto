@@ -72,6 +72,9 @@ final readonly class CatalogIndexQuery
         if ($except === 'stores') {
             $filters = $filters['without_stores'] ?? $filters;
         }
+        if ($except === 'price' && ! empty($filters['repriced'])) {
+            $clauses[] = 'id NOT IN ['.implode(',', array_map('intval', array_keys($filters['repriced']))).']';
+        }
 
         if ($except !== 'price') {
             if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {

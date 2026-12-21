@@ -143,12 +143,10 @@ trait PaginatesCatalog
                 $meiliParams['sort'] = ['catalog_score:desc', 'id:asc'];
             }
 
-            $res = $this->meiliIndex()->search($searchQuery, $meiliParams);
-
-            $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
-            $total = is_object($res)
-                ? (int) ((method_exists($res, 'getTotalHits') ? $res->getTotalHits() : null) ?? $res->getEstimatedTotalHits() ?? count($hits))
-                : (int) ($res['totalHits'] ?? $res['estimatedTotalHits'] ?? $res['nbHits'] ?? count($hits));
+            $prices = $this->sizeSortPrices($ctx, $sort);
+            [$hits, $total] = $prices === []
+                ? $this->indexPage($searchQuery, $meiliParams)
+                : $this->sizeSortedPage($searchQuery, $meiliParams, $prices, $sort);
 
             if ($hits === []) {
                 return [[], $total];
@@ -172,6 +170,87 @@ trait PaginatesCatalog
         }
     }
 
+    /** @return array<int, float> */
+    private function sizeSortPrices(array $context, string $sort): array
+    {
+        $filters = $context['user_filters'] ?? [];
+        $size = (string) ($filters['size'] ?? '');
+        if ($size === '' || ! in_array($sort, ['price_asc', 'price_desc'], true)) {
+            return [];
+        }
+
+        $prices = [];
+        foreach ($this->sizePriceOverrides($size, $filters['stores'] ?? []) as $id => [$base, $price, $offerId]) {
+            if ($offerId !== null && $price !== $base) {
+                $prices[$id] = $price;
+            }
+        }
+
+        return $prices;
+    }
+
+    /** @return array{list<array<string,mixed>>, int} */
+    private function indexPage(string $query, array $params): array
+    {
+        $res = $this->meiliIndex()->search($query, $params);
+        $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
+        $total = is_object($res)
+            ? (int) ((method_exists($res, 'getTotalHits') ? $res->getTotalHits() : null) ?? $res->getEstimatedTotalHits() ?? count($hits))
+            : (int) ($res['totalHits'] ?? $res['estimatedTotalHits'] ?? $res['nbHits'] ?? count($hits));
+
+        return [$hits, $total];
+    }
+
+    /**
+     * Inserting N repriced offers shifts ordinary results by at most N places.
+     * Fetch only the overlapping pages of the remaining sorted results.
+     *
+     * @param  array<int, float>  $prices
+     * @return array{list<array<string,mixed>>, int}
+     */
+    private function sizeSortedPage(string $query, array $params, array $prices, string $sort): array
+    {
+        $params['sort'][] = 'id:asc';
+        $params['attributesToRetrieve'] = ['id', 'price', 'catalog_score'];
+        $changed = [];
+        foreach (array_chunk(array_keys($prices), 500) as $ids) {
+            [$hits] = $this->indexPage($query, [
+                ...$params, 'page' => 1, 'hitsPerPage' => count($ids),
+                'filter' => $params['filter'].' AND id IN ['.implode(',', $ids).']',
+            ]);
+            foreach ($hits as $hit) {
+                $hit['price'] = $prices[$hit['id']];
+                $changed[$hit['id']] = $hit;
+            }
+        }
+        if ($changed === []) {
+            return $this->indexPage($query, $params);
+        }
+
+        $limit = $params['hitsPerPage'];
+        $start = ($params['page'] - 1) * $limit;
+        $width = $limit + count($changed);
+        $block = intdiv(max(0, $start - count($changed)), $width);
+        $offset = $block * $width;
+        $params['filter'] .= ' AND id NOT IN ['.implode(',', array_keys($changed)).']';
+        $params['page'] = $block + 1;
+        $params['hitsPerPage'] = $width;
+        [$rows, $total] = $this->indexPage($query, $params);
+        if ($offset + $width < min($total, $start + $limit)) {
+            $params['page']++;
+            [$next] = $this->indexPage($query, $params);
+            $rows = [...$rows, ...$next];
+        }
+
+        $rows = array_merge($rows, $changed);
+        $direction = $sort === 'price_asc' ? 1 : -1;
+        usort($rows, static fn (array $a, array $b): int => $direction * ($a['price'] <=> $b['price'])
+            ?: (($b['catalog_score'] ?? 0) <=> ($a['catalog_score'] ?? 0))
+            ?: ($a['id'] <=> $b['id']));
+
+        return [array_slice($rows, $start - $offset, $limit), $total + count($changed)];
+    }
+
     /**
      * Быстрый резервный SQL-фоллбэк, если Meilisearch недоступен.
      *
@@ -181,7 +260,19 @@ trait PaginatesCatalog
     {
         $q = (clone $filteredBase)->where('cascade_hidden', false);
 
-        if ($sort === 'price_asc') {
+        $prices = $this->sizeSortPrices($this->meiliContexts[$filteredBase] ?? [], $sort);
+        if ($prices !== []) {
+            $cases = [];
+            $bindings = [];
+            foreach ($prices as $id => $price) {
+                $cases[] = 'WHEN ? THEN ?';
+                $bindings[] = $id;
+                $bindings[] = $price;
+            }
+            $direction = $sort === 'price_asc' ? 'asc' : 'desc';
+            $q->orderByRaw('CASE id '.implode(' ', $cases).' ELSE price END + 0 '.$direction, $bindings)
+                ->orderByDesc('catalog_score')->orderBy('id');
+        } elseif ($sort === 'price_asc') {
             $q->orderBy('price')->orderBy('id');
         } elseif ($sort === 'price_desc') {
             $q->orderByDesc('price')->orderByDesc('id');

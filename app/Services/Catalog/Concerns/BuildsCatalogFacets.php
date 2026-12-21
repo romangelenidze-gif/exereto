@@ -204,6 +204,7 @@ trait BuildsCatalogFacets
             }
 
             $filters = $this->withSizePriceExceptions($filters);
+            [$storeChanges, $filters['repriced']] = $this->sizeFacetChanges($query, $filters);
             $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
@@ -222,7 +223,15 @@ trait BuildsCatalogFacets
                 }
             }
 
-            $dist['feed'] = $this->adjustSizeStoreCounts($query, $filters, $dist['feed']);
+            foreach ($storeChanges as $feed => $change) {
+                $dist['feed'][$feed] = max(0, ($dist['feed'][$feed] ?? 0) + $change);
+            }
+            foreach ($filters['repriced'] as $price) {
+                $priceStats['min'] = min($priceStats['min'] ?? INF, $price);
+                $priceStats['max'] = max($priceStats['max'] ?? 0, $price);
+                $key = (string) $price;
+                $dist['price'][$key] = ($dist['price'][$key] ?? 0) + 1;
+            }
             $formatted = $this->formatFacetDistribution(
                 $dist['brand'], $dist['gender'] ?? [], $dist['colour_main'],
                 $dist['sizes_list'] ?? [], $filters, $profile, $dist['feed']
@@ -242,10 +251,8 @@ trait BuildsCatalogFacets
         }
     }
 
-    /** @param array<string,int> $counts
-     * @return array<string,int>
-     */
-    private function adjustSizeStoreCounts(CatalogIndexQuery $query, array $filters, array $counts): array
+    /** @return array{array<string,int>, array<int,float>} */
+    private function sizeFacetChanges(CatalogIndexQuery $query, array $filters): array
     {
         $groups = [];
         foreach ($this->offersForSize($filters['size'] ?? '') as [$id, $base, $leader, $available, , $price, $feed]) {
@@ -255,9 +262,12 @@ trait BuildsCatalogFacets
             $groups[$id][$feed] = min($price, $groups[$id][$feed] ?? INF);
         }
         if ($groups === []) {
-            return $counts;
+            return [[], []];
         }
 
+        $counts = [];
+        $repriced = [];
+        $stores = array_flip($filters['stores'] ?? []);
         $min = (float) ($filters['min_price'] ?? 0);
         $max = (float) ($filters['max_price'] ?? 0);
         $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
@@ -271,7 +281,11 @@ trait BuildsCatalogFacets
                 $prices = $groups[$hit['id']];
                 $leader = $hit['feed'];
                 if ($matches(min($prices))) {
-                    $counts[$leader] = max(0, ($counts[$leader] ?? 0) - 1);
+                    $counts[$leader] = ($counts[$leader] ?? 0) - 1;
+                }
+                $selected = $stores === [] ? $prices : array_intersect_key($prices, $stores);
+                if ($selected !== [] && min($selected) !== ($prices[$leader] ?? null)) {
+                    $repriced[$hit['id']] = min($selected);
                 }
                 foreach ($prices as $feed => $price) {
                     if ($matches($price)) {
@@ -281,7 +295,7 @@ trait BuildsCatalogFacets
             }
         }
 
-        return $counts;
+        return [$counts, $repriced];
     }
 
     /**
@@ -389,7 +403,7 @@ trait BuildsCatalogFacets
                         $sq = (new SearchQuery)
                             ->setIndexUid($indexUid)
                             ->setQuery($query->text)
-                            ->setFilter($baseFilter.' AND '.$rangeClause)
+                            ->setFilter([$baseFilter, $rangeClause])
                             ->setLimit(0);
                         if (method_exists($sq, 'setMatchingStrategy')) {
                             $sq->setMatchingStrategy('all');
@@ -410,22 +424,13 @@ trait BuildsCatalogFacets
                 }
             }
 
-            // Резервный расчёт из facetDistribution, если multiSearch недоступен
-            if (! $usedMulti) {
-                foreach ($priceDist as $pStr => $cnt) {
-                    $pVal = (float) $pStr;
-                    $cInt = (int) $cnt;
-                    if ($cInt <= 0) {
-                        continue;
+            $remaining = $usedMulti ? array_count_values(array_map('strval', $filters['repriced'] ?? [])) : $priceDist;
+            foreach ($remaining as $price => $count) {
+                foreach ($buckets as $idx => $bucket) {
+                    if ($bucket['overflow'] || (float) $price < $bucket['max'] || $idx === array_key_last($buckets)) {
+                        $buckets[$idx]['count'] += (int) $count;
+                        break;
                     }
-                    if ($hasOverflow && $pVal >= $visualCap) {
-                        $buckets[$regularCount]['count'] += $cInt;
-
-                        continue;
-                    }
-                    $slot = (int) floor(($pVal - $floorMin) / max(0.01, $bucketWidth));
-                    $slot = max(0, min($regularCount - 1, $slot));
-                    $buckets[$slot]['count'] += $cInt;
                 }
             }
 
