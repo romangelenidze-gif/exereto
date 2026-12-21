@@ -243,6 +243,34 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->artisan('feeds:compare-search-text adidas')->assertExitCode(2);
     }
 
+    public function test_notos_keeps_a_present_active_sku_and_chooses_new_keys_independently_of_order(): void
+    {
+        $active = ['size' => 'L'] + $this->variant('ZZZ', '99');
+        $cheaper = ['size' => 'M'] + $this->variant('AAA', '80');
+        $cheaper['image_url'] = $active['image_url'];
+        $this->importRows('notos', [$active]);
+        $id = FeedProduct::query()->sole()->id;
+        foreach ([[$cheaper, $active], [$active, $cheaper]] as $rows) {
+            $this->importRows('notos', $rows);
+            $product = FeedProduct::query()->sole();
+            $this->assertSame($id, $product->id);
+            $this->assertSame('ZZZ', $product->sku);
+            $this->assertSame(80.0, (float) $product->price);
+            $this->assertSame($cheaper['tracking_url'], $product->deep_link);
+        }
+        $this->travel(2)->seconds();
+        $this->importRows('notos', [$cheaper]);
+        $this->assertSame('AAA', FeedProduct::query()->active()->sole()->sku);
+
+        $new = $this->variant('NEW-B');
+        $other = $this->variant('NEW-A');
+        $other['image_url'] = $new['image_url'];
+        $this->importRows('notos', [$new, $other]);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'NEW-A']);
+        config(['feeds.feeds.notos.url' => $this->tmpCsv]);
+        $this->artisan('feeds:compare-search-text notos')->expectsOutputToContain('"keyChanges":0')->assertSuccessful();
+    }
+
     public function test_visual_merge_keeps_first_sku_and_equal_price_link_but_enriches_sizes_and_gallery(): void
     {
         $first = $this->variant('FIRST');

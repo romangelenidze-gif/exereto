@@ -2,6 +2,8 @@
 
 namespace App\Services\Feeds;
 
+use Illuminate\Support\Facades\DB;
+
 /** One instance per import. Variants can arrive after a batch has been written. */
 final class LinkwiseVariantMerger
 {
@@ -19,6 +21,25 @@ final class LinkwiseVariantMerger
     public function count(): int
     {
         return count($this->products);
+    }
+
+    /** Choose before the first SQL batch, using only variants accepted in this file. */
+    public function prepareNotosSkus(iterable $rows, array $config, string $seenAt): void
+    {
+        $active = array_fill_keys(DB::table('feed_products')->where('feed', $this->feedKey)
+            ->where('is_active', true)->pluck('sku')->all(), true);
+        foreach ($rows as $raw) {
+            $row = AwinFeedImporter::mapRow($raw, $this->feedKey, $config, $seenAt, $this->gatekeeper);
+            if ($row === null || ($key = self::buildLinkwiseDedupeKey($row)) === null) {
+                continue;
+            }
+            $sku = (string) $row['sku'];
+            $current = $this->canonicalSkus[$key] ?? null;
+            if ($current === null || (isset($active[$sku]) && ! isset($active[$current]))
+                || (isset($active[$sku]) === isset($active[$current]) && strcmp($sku, $current) < 0)) {
+                $this->canonicalSkus[$key] = $sku;
+            }
+        }
     }
 
     public function merge(array $row, string $rawSku): array

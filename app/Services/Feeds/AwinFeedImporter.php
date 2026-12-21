@@ -78,6 +78,10 @@ class AwinFeedImporter
         $variants = $network === 'linkwise' && ($cfg['merge_variants'] ?? true)
             ? new LinkwiseVariantMerger($feedKey, $this->gatekeeper)
             : null;
+        if ($variants !== null && $feedKey === 'notos' && $limit === 0) {
+            $variants->prepareNotosSkus($this->reader->rows($path, $network), $cfg, $startedAt);
+            $timings->finish('merge');
+        }
         $imported = 0;
 
         foreach ($this->reader->rows($path, $network) as $row) {

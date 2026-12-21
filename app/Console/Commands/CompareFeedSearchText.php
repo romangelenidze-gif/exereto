@@ -33,8 +33,8 @@ class CompareFeedSearchText extends Command
 
             $counts = $source->withFile($config['url'], function (string $path) use ($feed, $config, $reader, $gatekeeper): array {
                 $rows = fn (): Generator => $reader->rows($path, 'linkwise');
-                $normal = $this->simulate($rows(), $feed, $config, $gatekeeper);
-                $reordered = $this->simulate($this->reordered($rows()), $feed, $config, $gatekeeper);
+                $normal = $this->simulate($rows, $feed, $config, $gatekeeper);
+                $reordered = $this->simulate(fn (): Generator => $this->reordered($rows()), $feed, $config, $gatekeeper);
                 if ($normal === []) {
                     throw new \RuntimeException('Нет строк для сравнения.');
                 }
@@ -87,12 +87,15 @@ class CompareFeedSearchText extends Command
     /**
      * @return array<int|string,array{string,string}>
      */
-    private function simulate(iterable $rows, string $feed, array $config, FeedImportGatekeeper $gatekeeper): array
+    private function simulate(callable $rows, string $feed, array $config, FeedImportGatekeeper $gatekeeper): array
     {
         $merger = new LinkwiseVariantMerger($feed, $gatekeeper);
         $result = [];
         $now = now()->toDateTimeString();
-        foreach ($rows as $raw) {
+        if ($feed === 'notos') {
+            $merger->prepareNotosSkus($rows(), $config, $now);
+        }
+        foreach ($rows() as $raw) {
             $row = AwinFeedImporter::mapRow($raw, $feed, $config, $now, $gatekeeper);
             if ($row === null) {
                 continue;
