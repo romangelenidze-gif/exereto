@@ -31,8 +31,12 @@ final class LinkwiseVariantState
 
     private int $imageCount;
 
-    public function __construct(array $row)
+    /** Normalized codes are newline-free. Keep a compact string between CSV batches. */
+    private string $searchCodes;
+
+    public function __construct(array $row, string $rawSku)
     {
+        $this->searchCodes = self::variantCodes($row, $rawSku);
         $this->sizes = $row['sizes'];
         $this->gender = $row['gender'];
         $this->model = $row['model_code'];
@@ -41,7 +45,7 @@ final class LinkwiseVariantState
         $this->useGallery($row, self::imageCount($row));
     }
 
-    public function merge(array $row): array
+    public function merge(array $row, string $rawSku): array
     {
         $stock = (int) $row['in_stock'];
         if ($stock > $this->inStock || ($stock === $this->inStock && $row['price'] < $this->price)) {
@@ -62,6 +66,7 @@ final class LinkwiseVariantState
         $this->sizes = $this->mergeSizes($row['sizes']);
 
         return array_replace($row, [
+            'search_text' => $this->mergeSearchText($row, $rawSku),
             'sizes' => $this->sizes,
             'in_stock' => $this->inStock,
             'price' => $this->price,
@@ -75,6 +80,32 @@ final class LinkwiseVariantState
             'image_url' => $this->image,
             'image_urls' => $this->gallery,
         ]);
+    }
+
+    private static function variantCodes(array $row, string $rawSku): string
+    {
+        return FeedText::normalize(implode(' ', array_filter([$rawSku, $row['model_code'], $row['ean']])));
+    }
+
+    private function mergeSearchText(array $row, string $rawSku): string
+    {
+        $codes = explode("\n", $this->searchCodes);
+        $codes[] = self::variantCodes($row, $rawSku);
+        $codes = array_unique($codes);
+        sort($codes, SORT_STRING);
+        $base = FeedText::normalize(implode(' ', array_filter([
+            $row['brand'], $row['name'], $row['colour'], $row['category_path'], $row['sku'],
+        ])));
+
+        // Keep complete identifiers within the byte limit of the search_text TEXT column.
+        $this->searchCodes = implode("\n", $codes);
+        $available = 65535 - strlen($base) - 3;
+        if (strlen($this->searchCodes) > $available) {
+            $prefix = substr($this->searchCodes, 0, $available + 1);
+            $this->searchCodes = substr($prefix, 0, (int) strrpos($prefix, "\n"));
+        }
+
+        return ' '.trim($base.' '.str_replace("\n", ' ', $this->searchCodes)).' ';
     }
 
     private function useOffer(array $row): void

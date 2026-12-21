@@ -99,7 +99,7 @@ class AwinFeedImporter
             $validRows++;
 
             if ($variants !== null) {
-                $mapped = $variants->merge($mapped);
+                $mapped = $variants->merge($mapped, LinkwiseRowMapper::rawSku($row));
                 $imported = $variants->count();
             } else {
                 $seenSkus[$mapped['sku']] = true;

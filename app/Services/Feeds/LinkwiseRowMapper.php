@@ -4,11 +4,18 @@ namespace App\Services\Feeds;
 
 final class LinkwiseRowMapper
 {
+    public static function rawSku(array $row): string
+    {
+        return trim((string) ($row['sku'] ?? ''))
+            ?: trim((string) ($row['lw_product_id'] ?? ''))
+            ?: trim((string) ($row['product_id'] ?? ''));
+    }
+
     public static function map(array $r, string $feedKey, array $cfg, string $seenAt): ?array
     {
         $get = fn (string $key): string => trim((string) ($r[$key] ?? ''));
 
-        $rawSku = $get('sku') ?: ($get('lw_product_id') ?: $get('product_id'));
+        $rawSku = self::rawSku($r);
         $sku = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $rawSku), '-');
         $name = html_entity_decode($get('product_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $deepLink = $get('tracking_url');

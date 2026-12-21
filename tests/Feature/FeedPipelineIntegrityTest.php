@@ -158,11 +158,37 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->assertSame(501, $stats['timings']['upsert_rows']);
         $this->assertSame(0, $stats['timings']['download_ms']);
         $product = FeedProduct::query()->where('sku', 'SHOES01')->firstOrFail();
+        $this->assertStringContainsString('shoes01 40', $product->search_text);
+        $this->assertStringContainsString('shoes01 41', $product->search_text);
+        $this->assertStringContainsString('shoes01 42', $product->search_text);
         $this->assertSame(['40', '41', '42'], array_column($product->sizes, 'size'));
         $this->assertSame(80.0, (float) $product->price);
         $this->assertSame($winner['site_url'], $product->merchant_url);
         $this->assertSame($winner['tracking_url'], $product->deep_link);
         $this->get($product->detailUrl())->assertOk()->assertViewHas('outboundUrl', $winner['tracking_url']);
+    }
+
+    public function test_linkwise_search_text_is_stable_across_size_row_order_and_tracks_real_changes(): void
+    {
+        $small = $this->variant('SHOES01-40', '90');
+        $small['size'] = '40';
+        $small['gtin'] = '5702017424736';
+        $large = $this->variant('SHOES01-41', '80');
+        $large['size'] = '41';
+        $large['gtin'] = '4006381333931';
+
+        $this->importRows('notos', [$small, $large]);
+        $first = FeedProduct::query()->sole()->search_text;
+        $this->importRows('notos', [$large, $small, $small]);
+        $this->assertSame($first, FeedProduct::query()->sole()->search_text);
+        foreach (['shoes01 40', 'shoes01 41', $small['gtin'], $large['gtin']] as $term) {
+            $this->assertStringContainsString($term, $first);
+        }
+
+        $this->importRows('notos', [$large]);
+        $remaining = FeedProduct::query()->sole()->search_text;
+        $this->assertStringNotContainsString($small['gtin'], $remaining);
+        $this->assertStringContainsString($large['gtin'], $remaining);
     }
 
     public function test_visual_merge_keeps_first_sku_and_equal_price_link_but_enriches_sizes_and_gallery(): void

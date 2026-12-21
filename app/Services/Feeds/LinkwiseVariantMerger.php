@@ -21,7 +21,7 @@ final class LinkwiseVariantMerger
         return count($this->products);
     }
 
-    public function merge(array $row): array
+    public function merge(array $row, string $rawSku): array
     {
         $key = self::buildLinkwiseDedupeKey($row);
         if ($key !== null) {
@@ -30,12 +30,12 @@ final class LinkwiseVariantMerger
 
         $sku = $row['sku'];
         if (! isset($this->products[$sku])) {
-            $this->products[$sku] = new LinkwiseVariantState($row);
+            $this->products[$sku] = new LinkwiseVariantState($row, $rawSku);
 
             return $row;
         }
 
-        $row = $this->products[$sku]->merge($row);
+        $row = $this->products[$sku]->merge($row, $rawSku);
         $row['priority_score'] = $this->gatekeeper->calculatePriority(
             $this->feedKey, $row['brand'] ?? null, (int) $row['discount_percent']
         );
