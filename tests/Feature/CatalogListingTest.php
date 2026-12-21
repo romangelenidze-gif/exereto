@@ -61,6 +61,44 @@ class CatalogListingTest extends TestCase
         }
     }
 
+    public function test_gender_departments_link_to_localized_pages_and_use_matching_menu_photos(): void
+    {
+        foreach (['clothing', 'shoes'] as $slug) {
+            $id = DB::table('categories')->insertGetId([
+                'slug' => $slug, 'name_en' => $slug, 'name_ru' => $slug, 'name_ka' => $slug,
+            ]);
+            foreach (['men', 'women', 'kids'] as $gender) {
+                $this->product($gender.'-'.$slug, 20, ['gender' => $gender, 'category_id' => $id]);
+            }
+        }
+        $tiles = app(FeedCategoryTiles::class);
+        $slugs = $tiles->populatedCategorySlugs();
+        foreach (['mens-clothing', 'womens-clothing', 'mens-shoes', 'womens-shoes'] as $slug) {
+            $this->assertContains($slug, $slugs);
+            $path = '/ru/category/'.$slug;
+            $this->get($path)->assertOk()->assertViewHas('categoryCanonical', url($path))
+                ->assertViewHas('categoryRobots', 'index, follow');
+            $this->getJson($path.'?genders[]=kids')->assertOk()->assertJsonPath('pagination.total', 1)
+                ->assertSee(str_replace('s-', '-', $slug));
+        }
+
+        config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test']);
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturnCallback(static function (string $text, array $params): array {
+            preg_match('/gender = "(men|women|kids)"/', $params['filter'], $matches);
+
+            return ['facetDistribution' => ['category_slugs' => ['clothing' => 3]],
+                'hits' => [['image_url' => 'https://example.test/'.($matches[1] ?? 'all').'.jpg']]];
+        });
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        $tree = $tiles->getTreeByGender(99);
+        foreach (['men' => 'mens', 'women' => 'womens', 'kids' => 'kids'] as $gender => $prefix) {
+            $this->assertSame("https://example.test/{$gender}.jpg", $tree[$gender][0]['image']);
+            $this->assertStringEndsWith("/category/{$prefix}-clothing", $tree[$gender][0]['url']);
+        }
+    }
+
     public function test_cached_kids_tiles_keep_each_visitors_own_store_and_brand(): void
     {
         DB::table('categories')->insert(['slug' => 'clothing', 'name_en' => 'Clothing', 'name_ru' => 'Одежда', 'name_ka' => 'ტანსაცმელი']);

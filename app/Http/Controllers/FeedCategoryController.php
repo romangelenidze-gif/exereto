@@ -32,8 +32,8 @@ class FeedCategoryController extends Controller
             abort_unless(is_string($number) && ctype_digit($number) && (int) $number > 0, 404);
         }
 
-        $department = FeedCategoryTiles::KIDS_DEPARTMENTS[$slug] ?? null;
-        $tile = $tiles->tile($department ?? $slug);
+        $department = FeedCategoryTiles::DEPARTMENTS[$slug] ?? null;
+        $tile = $tiles->tile($department[0] ?? $slug);
         if ($tile === null) {
             abort(404);
         }
@@ -41,8 +41,9 @@ class FeedCategoryController extends Controller
         $params = CatalogFilters::fromRequest($request, $currency, category: true);
         $hasConstraints = $params->hasConstraints();
         if ($department !== null) {
-            $params = $params->forKids();
-            $tile['label'] = $department === 'clothing' ? __('Детская одежда') : __('Детская обувь');
+            $params = $params->forGender($department[1]);
+            $parent = $department[1] === 'kids' ? ['kids', __('Детские товары')] : [$department[0], $tile['label']];
+            $tile['label'] = __($department[2]);
         }
         abort_if($params->page > intdiv(PHP_INT_MAX - 1, $params->perPage), 404);
         $page = $listing->category($tile, $params);
@@ -81,7 +82,7 @@ class FeedCategoryController extends Controller
             unset($facets['genders'], $filterQuery['genders']);
             $breadcrumbs = [
                 $breadcrumbs[0],
-                ['label' => __('Детские товары'), 'url' => route('feed-category.show', ['slug' => 'kids'])],
+                ['label' => $parent[1], 'url' => route('feed-category.show', ['slug' => $parent[0]])],
                 ['label' => $tile['label'], 'url' => null],
             ];
         }

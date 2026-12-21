@@ -96,7 +96,8 @@ trait BuildsCategoryTree
                     'label' => $this->pickLocalizedLabel($dept, $locale),
                     'count' => (int) $dept['count'],
                     'img' => $dept['img'],
-                    'image' => $this->resolveCustomCover((string) ($dept['slug'] ?? '')) ?? ($dept['image'] ?? (! empty($dept['img']) ? '/images/categories/'.$dept['img'] : null)),
+                    'specific_image' => $dept['specific_image'] ?? false,
+                    'image' => ! empty($dept['specific_image']) ? $dept['image'] : ($this->resolveCustomCover($dept['slug']) ?? $dept['image'] ?? null),
                     'url' => $this->departmentUrl($dept['slug'], $genderQuery),
                     'children' => $children,
                 ];
@@ -205,7 +206,7 @@ trait BuildsCategoryTree
 
                     $hits = is_object($sampleRes) ? $sampleRes->getHits() : ($sampleRes['hits'] ?? []);
                     $sampleImage = $this->pickBestCoverHit($hits, $slug, $usedBrandCovers);
-                    if ($sampleImage === null && is_file(public_path('images/categories/'.$imgFile))) {
+                    if ($genders === [] && $sampleImage === null && is_file(public_path('images/categories/'.$imgFile))) {
                         $sampleImage = '/images/categories/'.$imgFile;
                     }
 
@@ -401,11 +402,11 @@ trait BuildsCategoryTree
 
     private function departmentUrl(string $slug, array $query): string
     {
-        if (($query['genders'] ?? []) === ['kids']) {
-            $landing = array_search($slug, self::KIDS_DEPARTMENTS, true);
-            if ($landing !== false) {
+        foreach (self::DEPARTMENTS as $landing => [$category, $gender]) {
+            if ($slug === $category && ($query['genders'] ?? []) === [$gender]) {
                 $slug = $landing;
                 unset($query['genders']);
+                break;
             }
         }
 
@@ -426,10 +427,10 @@ trait BuildsCategoryTree
             $genders = array_values(array_filter((array) ($activeFilters['genders'] ?? [])));
             sort($genders);
             $genderSuffix = $genders !== [] ? implode('_', $genders) : 'all';
-            $kidsOnly = $genders === ['kids'] || ($tile['virtual_type'] ?? '') === 'kids';
-            $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}".($kidsOnly ? '.kids' : '');
+            $specific = $genders !== [] || ($tile['virtual_type'] ?? '') === 'kids';
+            $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}".($specific ? '.specific' : '');
 
-            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders, $kidsOnly) {
+            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders, $specific) {
                 $catMap = $this->loadCategoriesMap();
                 $candidateNodes = [];
                 $extraClauses = [];
@@ -452,6 +453,9 @@ trait BuildsCategoryTree
                         }
                     }
                     $extraClauses[] = 'discount_percent > 0';
+                    if ($genders !== []) {
+                        $extraClauses[] = $this->meiliIn('gender', $genders);
+                    }
                 } elseif (($tile['virtual_type'] ?? '') === 'kids') {
                     foreach (self::KIDS_SUB_SLUGS as $kSlug) {
                         if (isset($catMap['by_slug'][$kSlug])) {
@@ -496,7 +500,7 @@ trait BuildsCategoryTree
 
                         $sampleImage = null;
                         $customSubImg = trim((string) ($catMap['by_slug'][$nSlug]['custom_image_url'] ?? ''));
-                        if (! $kidsOnly && $customSubImg !== '') {
+                        if (! $specific && $customSubImg !== '') {
                             $sampleImage = $customSubImg;
                         }
 
@@ -504,7 +508,7 @@ trait BuildsCategoryTree
                             $sampleImage = '/images/categories/'.$menMap[$nSlug];
                         }
 
-                        if (! $kidsOnly && $sampleImage === null) {
+                        if (! $specific && $sampleImage === null) {
                             $imgFile = self::CATEGORY_IMAGES[$nSlug] ?? ($nSlug.'.webp');
                             if (is_file(public_path('images/categories/'.$imgFile))) {
                                 $sampleImage = '/images/categories/'.$imgFile;
@@ -559,7 +563,7 @@ trait BuildsCategoryTree
                 'slug' => $item['slug'],
                 'label' => $this->pickLocalizedLabel($item, $locale),
                 'count' => (int) $item['count'],
-                'image' => $kidsOnly ? $item['image'] : ($this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image']),
+                'image' => $specific ? $item['image'] : ($this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image']),
                 'url' => $this->departmentUrl($item['slug'], $queryParams),
             ], $raw);
         }
@@ -876,7 +880,9 @@ trait BuildsCategoryTree
                     ];
                 }
 
-                $imgFile = self::CATEGORY_IMAGES[$rSlug] ?? ($rSlug.'.webp');
+                $specific = $tab !== 'all' && in_array($rSlug, ['clothing', 'shoes', 'accessories'], true);
+                $imgFile = $specific ? '' : (self::CATEGORY_IMAGES[$rSlug] ?? ($rSlug.'.webp'));
+                $customImage = $specific ? '' : trim((string) ($root['custom_image_url'] ?? ''));
 
                 $depts[] = [
                     'slug' => $rSlug,
@@ -885,7 +891,8 @@ trait BuildsCategoryTree
                     'name_ka' => $root['name_ka'],
                     'name_el' => $root['name_el'],
                     'img' => $imgFile,
-                    'image' => trim((string) ($root['custom_image_url'] ?? '')) !== '' ? trim((string) $root['custom_image_url']) : $this->resolveDepartmentImage($rSlug, $imgFile, $genderClause),
+                    'specific_image' => $specific,
+                    'image' => $customImage !== '' ? $customImage : $this->resolveDepartmentImage($rSlug, $imgFile, $genderClause),
                     'count' => $rCount,
                     'children' => $children,
                 ];

@@ -41,7 +41,7 @@ class BrandController extends Controller
         }
         $facets = $tile ? $tiles->buildFacets($tile, $params->filters) : $tiles->buildFacetsForSearch('', $params->filters);
         unset($facets['brands']);
-        $departments = $tiles->getForBrand($names[0], exactNames: $names)->values()->all();
+        $departments = $tiles->getForBrand($names[0], $params->filters['genders'], $names)->values()->all();
         if ($input->hasConstraints()) {
             $departmentFacets = $tile ? $tiles->buildFacetsForSearch('', $params->filters) : $facets;
             $departments = $tiles->matchingTiles($departments, $departmentFacets);

@@ -59,9 +59,9 @@ final readonly class CatalogFilters
         return new self([...$this->display, 'brands' => []], [...$this->filters, 'brands' => $names], $this->page, $this->perPage);
     }
 
-    public function forKids(): self
+    public function forGender(string $gender): self
     {
-        return new self([...$this->display, 'genders' => []], [...$this->filters, 'genders' => ['kids']], $this->page, $this->perPage);
+        return new self([...$this->display, 'genders' => []], [...$this->filters, 'genders' => [$gender]], $this->page, $this->perPage);
     }
 
     public function tileQuery(): array

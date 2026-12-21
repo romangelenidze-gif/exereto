@@ -24,7 +24,10 @@
             }
 
             $editorialRel = 'images/categories/home/' . $slug . '.webp';
-            if ($slug !== '' && is_file(public_path($editorialRel))) {
+            if (!empty($dept['specific_image']) && !empty($dept['image'])) {
+                $treeByGender[$tabKey][$idx]['image'] = \App\Services\ImageProxyService::url($dept['image'], 'chip');
+                $treeByGender[$tabKey][$idx]['is_editorial'] = false;
+            } elseif (empty($dept['specific_image']) && $slug !== '' && is_file(public_path($editorialRel))) {
                 $treeByGender[$tabKey][$idx]['image'] = '/' . $editorialRel . '?v=' . filemtime(public_path($editorialRel));
                 $treeByGender[$tabKey][$idx]['is_editorial'] = true;
             } else {
