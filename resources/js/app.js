@@ -14,7 +14,11 @@ import { registerDrawerHistory } from './alpine/drawerHistory';
 import { siteNavigation, siteHeader, categoriesDrawer } from './alpine/siteNavigation';
 import { brandsDrawer } from './alpine/brandsDrawer';
 import { searchSheet } from './alpine/searchSheet';
-import { homeCarousel, homeSections } from './alpine/home';
+import { homeSections } from './alpine/home';
+import { cardCarousel } from './alpine/cardCarousel';
+import { favoritesPage } from './alpine/favoritesPage';
+import { priceRangeFilter } from './alpine/priceRangeFilter';
+import { shareButton } from './alpine/shareButton';
 
 // Вычисление ширины скроллбара для десктопа без Forced Reflow на первом рендере
 let scrollbarRaf = null;
@@ -190,7 +194,11 @@ Alpine.data('siteHeader', siteHeader);
 Alpine.data('categoriesDrawer', categoriesDrawer);
 Alpine.data('brandsDrawer', brandsDrawer);
 Alpine.data('searchSheet', searchSheet);
-Alpine.data('homeCarousel', homeCarousel);
+Alpine.data('homeCarousel', cardCarousel);
+Alpine.data('cardCarousel', cardCarousel);
+Alpine.data('favoritesPage', favoritesPage);
+Alpine.data('priceRangeFilter', priceRangeFilter);
+Alpine.data('shareButton', shareButton);
 Alpine.data('homeSections', homeSections);
 Alpine.data('priceHistoryModal', priceHistoryModal);
 Alpine.data('alertChannelsCard', alertChannelsCard);

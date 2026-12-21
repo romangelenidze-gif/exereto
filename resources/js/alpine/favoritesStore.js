@@ -162,6 +162,7 @@ export function registerFavoritesStore(Alpine) {
             this.busy[priceKey] = true;
 
             const wasFav = this.has(priceKey);
+            const hadAlert = this.hasAlert(priceKey);
             if (wasFav) {
                 this.favorites = this.favorites.filter((k) => k !== priceKey);
                 this.alerts = this.alerts.filter((k) => k !== priceKey);
@@ -187,20 +188,20 @@ export function registerFavoritesStore(Alpine) {
                         mode: 'favorite',
                     }),
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data && data.state) {
-                        this.favorites = data.state.favorites || [];
-                        this.alerts = data.state.alerts || [];
-                    }
-                    window.dispatchEvent(new CustomEvent('favorites-updated', { detail: { key: priceKey } }));
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                if (data && data.state) {
+                    this.favorites = data.state.favorites || [];
+                    this.alerts = data.state.alerts || [];
                 }
+                window.dispatchEvent(new CustomEvent('favorites-updated', { detail: { key: priceKey } }));
             } catch {
-                if (wasFav) {
+                if (wasFav && !this.has(priceKey)) {
                     this.favorites = [priceKey, ...this.favorites];
-                } else {
+                } else if (!wasFav) {
                     this.favorites = this.favorites.filter((k) => k !== priceKey);
                 }
+                if (hadAlert && !this.hasAlert(priceKey)) this.alerts = [priceKey, ...this.alerts];
             } finally {
                 delete this.busy[priceKey];
             }

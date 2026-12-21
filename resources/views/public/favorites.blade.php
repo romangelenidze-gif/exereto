@@ -11,113 +11,12 @@
 >
 <div data-favorites-page
      class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10"
-     x-data="{
+     x-data="favoritesPage({
          isAuth: @js($isAuth),
          items: @js($favoriteItems),
-         loading: false,
          fromTemplate: @js($fromTemplate),
-
-         async init() {
-             if (this.isAuth) {
-                 if (this.$store.fav && Array.isArray(this.$store.fav.lastSyncedItems)) {
-                     this.items = this.$store.fav.lastSyncedItems;
-                     this.loading = false;
-                     return;
-                 }
-                 if (this.$store.fav && (this.$store.fav.syncing || this.$store.fav.getGuestItems().length > 0)) {
-                     this.loading = true;
-                 }
-                 return;
-             }
-
-             const raw = (this.$store.fav && this.$store.fav.getGuestItems()) || [];
-             if (!raw.length) {
-                 this.items = [];
-                 this.loading = false;
-                 return;
-             }
-
-             this.loading = true;
-             try {
-                 const meta = document.querySelector('meta[name=csrf-token]');
-                 const res = await fetch(@js(route('api.favorites.resolve')), {
-                     method: 'POST',
-                     credentials: 'same-origin',
-                     headers: {
-                         'Content-Type': 'application/json',
-                         'Accept': 'application/json',
-                         'X-CSRF-TOKEN': meta ? meta.getAttribute('content') : '',
-                     },
-                     body: JSON.stringify({ items: raw }),
-                 });
-                 if (res.ok) {
-                     const data = await res.json();
-                     this.items = Array.isArray(data.items) ? data.items : [];
-                 }
-             } catch (e) {}
-             this.loading = false;
-         },
-
-         activeOffer(item) {
-             if (item.selected_size) {
-                 return item.size_pricing?.[item.selected_size] || {
-                     price_eur: null,
-                     price_formatted: item.current_price_formatted,
-                     offers_count: 0,
-                     discount_percent: 0,
-                 };
-             }
-             return item.any_pricing || {
-                 price_eur: item.current_price_eur || 0,
-                 price_formatted: item.current_price_formatted || '',
-                 old_price_formatted: item.old_price_formatted || null,
-                 discount_percent: item.discount_percent || 0,
-                 offers_count: item.offers_count || 1,
-                 show_from: (item.offers_count || 1) > 1,
-                 multi_store_label: '',
-                 merchant_name: item.merchant_name || '',
-                 detail_url: item.detail_url || '#',
-             };
-         },
-
-         formatDisplayPrice(offer) {
-             if (!offer) return '';
-             return offer.show_from
-                 ? this.fromTemplate.replace(':price', offer.price_formatted || '')
-                 : (offer.price_formatted || '');
-         },
-
-         removeItem(item) {
-             const offer = this.activeOffer(item);
-             if (this.$store.fav) {
-                 this.$store.fav.toggleFavorite(
-                     item.price_key,
-                     item.feed,
-                     item.sku,
-                     offer ? offer.price_eur : item.current_price_eur,
-                     item.selected_size
-                 );
-             }
-             this.items = this.items.filter((x) => x.price_key !== item.price_key);
-         },
-
-         openAlertModal(item) {
-             const offer = this.activeOffer(item);
-             if (!this.isAuth) {
-                 if (this.$store.fav) {
-                     this.$store.fav.toggleAlert(
-                         item.price_key,
-                         item.feed,
-                         item.sku,
-                         offer ? offer.price_eur : item.current_price_eur,
-                         item.selected_size
-                     );
-                 }
-                 return;
-             }
-             window.dispatchEvent(new CustomEvent('ex-open-fav-alert', { detail: { item } }));
-         }
-     }"
+         resolveUrl: @js(route('api.favorites.resolve')),
+     })"
      @favorites-synced.window="if ($event.detail && Array.isArray($event.detail.items)) { items = $event.detail.items; } loading = false;"
      @favorites-sync-done.window="loading = false;">
 
@@ -237,7 +136,7 @@
                         <div class="mt-0.5 font-semibold text-[#1d1d1f] text-[13px] sm:text-[14px] leading-[1.35] tracking-[-0.01em] line-clamp-2"
                              x-text="item.title"></div>
 
-                        <div x-show="item.selected_size"
+                        <div x-show="item.selected_size != null && item.selected_size !== ''"
                              class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full bg-[#f5f5f7] text-[10px] font-semibold text-[#515154]"
                              x-text="@js(__('Размер')) + ': ' + item.selected_size"></div>
                     </div>

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { homeCarousel, homeSections } from '../../resources/js/alpine/home.js';
+import { homeSections } from '../../resources/js/alpine/home.js';
+import { cardCarousel } from '../../resources/js/alpine/cardCarousel.js';
 
 function carousel(kind) {
-    const view = homeCarousel(kind);
+    const view = cardCarousel(kind);
     view.$refs = { track: {
         clientWidth: 800, scrollWidth: 1600, scrollLeft: 0,
         children: [{ offsetLeft: 10 }, { offsetLeft: 220 }],
