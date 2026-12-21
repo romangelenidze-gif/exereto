@@ -55,7 +55,8 @@ class ProductSearchController extends Controller
             : $allCategories;
 
         $tileQuery = $params->tileQuery();
-        $subcategories = $sourceTiles->values()->map(fn ($cat, $idx) => [
+        $facets = $tiles->buildFacetsForSearch($query, $filters, $compareOnly);
+        $subcategories = collect($tiles->matchingTiles($sourceTiles->values()->all(), $facets))->map(fn ($cat, $idx) => [
             'index' => $idx,
             'label' => $cat['label'],
             'count' => $cat['count'] ?? 0,
@@ -91,7 +92,7 @@ class ProductSearchController extends Controller
             'allCategories' => $allCategories,
             'subcategories' => $subcategories,
             'activeSubIndex' => null,
-            'facets' => $tiles->buildFacetsForSearch($query, $filters, $compareOnly),
+            'facets' => $facets,
             'products' => $page->products,
             'pagination' => $page->pagination,
             'filters' => $params->display,

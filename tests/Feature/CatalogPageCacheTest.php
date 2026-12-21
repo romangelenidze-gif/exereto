@@ -134,6 +134,33 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame(['B'], array_column($load(2), 'sku'));
     }
 
+    public function test_department_tiles_follow_store_and_price_without_polluting_the_shared_tree(): void
+    {
+        $category = static fn (string $slug, ?int $parent = null): int => DB::table('categories')->insertGetId([
+            'slug' => $slug, 'parent_id' => $parent, 'name_en' => $slug, 'name_ru' => $slug, 'name_ka' => $slug,
+        ]);
+        $root = $category('test-clothing');
+        $category('test-jeans', $root);
+        $category('test-dresses', $root);
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturnCallback(static function (string $query, array $params): array {
+            $condition = $params['filter'] ?? '';
+            $counts = ['test-jeans' => 6, 'test-dresses' => 9];
+            if (str_contains($condition, 'feed IN ["modivo"]') && str_contains($condition, 'price <= 80')) {
+                $counts = ['test-dresses' => 2];
+            }
+
+            return ['hits' => [], 'totalHits' => 0, 'facetDistribution' => ['category_slugs' => $counts]];
+        });
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+
+        $items = $this->get('/category/test-clothing?stores[]=modivo&max_price=80')->assertOk()->viewData('subcategories');
+        $this->assertSame(['test-dresses' => 2], array_column($items, 'count', 'slug'));
+        $this->assertSame(url('/category/test-dresses').'?max_price=80&stores%5B0%5D=modivo', $items[0]['url']);
+        $all = $this->get('/category/test-clothing')->assertOk()->viewData('subcategories');
+        $this->assertEqualsCanonicalizing(['test-jeans', 'test-dresses'], array_column($all, 'slug'));
+    }
+
     public function test_single_brand_filter_groups_other_facets_without_restricting_brand_choices(): void
     {
         $requests = [];
@@ -145,7 +172,10 @@ class CatalogPageCacheTest extends TestCase
                     return ['facetDistribution' => ['brand' => ['Adidas' => 3, 'Nike' => 7]]];
                 }
 
-                return ['facetDistribution' => ['feed' => ['modivo' => 3]], 'facetStats' => ['price' => ['min' => 10, 'max' => 10]]];
+                return ['facetDistribution' => [
+                    'feed' => ['modivo' => 3], 'category_slugs' => ['clothing' => 3],
+                    'gender' => ['kids' => 1], 'discount_percent' => ['0' => 2, '25' => 1],
+                ], 'facetStats' => ['price' => ['min' => 10, 'max' => 10]]];
             }
         );
         $tiles = $this->tiles($index);
@@ -155,7 +185,10 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame(3, $facets['stores'][0]['count']);
         $this->assertStringNotContainsString('brand IN', $requests[0]['filter']);
         $this->assertStringContainsString('brand IN ["Adidas"]', $requests[1]['filter']);
-        $this->assertEqualsCanonicalizing(['feed', 'price', 'gender', 'colour_main'], $requests[1]['facets']);
+        $this->assertEqualsCanonicalizing(['feed', 'price', 'gender', 'colour_main', 'category_slugs', 'discount_percent'], $requests[1]['facets']);
+        $links = [['slug' => 'shoes'], ['slug' => 'clothing', 'count' => 90], ['slug' => 'kids'], ['slug' => 'sales-offers']];
+        $this->assertSame(['clothing' => 3, 'kids' => 1, 'sales-offers' => 1], array_column($tiles->matchingTiles($links, $facets), 'count', 'slug'));
+        $this->assertSame($links, $tiles->matchingTiles($links, []));
         $this->assertSame($facets, $tiles->buildFacetsForSearch('', $filters));
     }
 

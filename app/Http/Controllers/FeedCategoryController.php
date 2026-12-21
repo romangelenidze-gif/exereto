@@ -105,7 +105,7 @@ class FeedCategoryController extends Controller
             'pageTitle' => (string) $tile['label'],
             'breadcrumbs' => $breadcrumbs,
             'allCategories' => $tiles->get(),
-            'subcategories' => $tiles->buildSubcategories($tile, null, $params->tileQuery()),
+            'subcategories' => $tiles->matchingTiles($tiles->buildSubcategories($tile, null, $params->tileQuery()), $facets),
             'activeSubIndex' => $filters['sub'],
             'facets' => $facets,
             'products' => $page->products,

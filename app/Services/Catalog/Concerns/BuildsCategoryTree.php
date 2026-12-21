@@ -13,6 +13,27 @@ trait BuildsCategoryTree
 
     private ?int $warmingOfferVersion = null;
 
+    /** @return list<array<string,mixed>> */
+    public function matchingTiles(array $tiles, array $facets): array
+    {
+        $counts = $facets['tile_counts'] ?? null;
+        if ($counts === null) {
+            return $tiles;
+        }
+
+        $matching = [];
+        foreach ($tiles as $tile) {
+            if (! isset($tile['slug'])) {
+                $matching[] = $tile;
+            } elseif (($counts[$tile['slug']] ?? 0) > 0) {
+                $tile['count'] = (int) $counts[$tile['slug']];
+                $matching[] = $tile;
+            }
+        }
+
+        return $matching;
+    }
+
     /**
      * Плоский список верхних департаментов (для HomeController, CategoryMatcher и обратной совместимости).
      */

@@ -203,18 +203,30 @@ trait BuildsCatalogFacets
                 $fields['tags'] = 'spec_tags';
             }
 
+            if ($filters !== []) {
+                $fields['tiles'] = 'category_slugs';
+            }
             $filters = $this->withSizePriceExceptions($filters);
             [$storeChanges, $filters['repriced']] = $this->sizeFacetChanges($query, $filters);
             $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
+            $tileCounts = null;
             $index = $this->meiliIndex();
             foreach ($groups as $condition => $facets) {
                 $res = $index->search($query->text, [
-                    'filter' => $condition, 'facets' => $facets,
+                    'filter' => $condition, 'facets' => in_array('category_slugs', $facets, true)
+                        ? array_values(array_unique([...$facets, 'gender', 'discount_percent'])) : $facets,
                     'matchingStrategy' => 'all', 'limit' => 0,
                 ]);
                 $distribution = $this->extractFacetDistribution($res);
+                if (in_array('category_slugs', $facets, true) && isset($distribution['category_slugs'])) {
+                    $tileCounts = $distribution['category_slugs'];
+                    $tileCounts['kids'] = (int) ($distribution['gender']['kids'] ?? 0);
+                    $tileCounts['sales-offers'] = array_sum(array_filter(
+                        $distribution['discount_percent'] ?? [], static fn (int|string $value): bool => (float) $value > 0, ARRAY_FILTER_USE_KEY
+                    ));
+                }
                 foreach ($facets as $facet) {
                     $dist[$facet] = $distribution[$facet] ?? [];
                 }
@@ -236,6 +248,7 @@ trait BuildsCatalogFacets
                 $dist['brand'], $dist['gender'] ?? [], $dist['colour_main'],
                 $dist['sizes_list'] ?? [], $filters, $profile, $dist['feed']
             );
+            $formatted['tile_counts'] = $tileCounts;
             $formatted['context_groups'] = isset($fields['tags'])
                 ? ContextualFilterTaxonomy::buildSidebarGroups(
                     $dist['spec_tags'], (array) ($filters['tags'] ?? []),
