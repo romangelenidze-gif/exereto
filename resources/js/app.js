@@ -1,5 +1,9 @@
 import Alpine from 'alpinejs';
 import '../css/micro-animations.css';
+import '../css/catalog.css';
+import '../css/product.css';
+import { rememberCurrentProduct } from './recentProducts';
+import { categoryAlertModal } from './alpine/categoryAlertModal';
 import { registerFavoritesStore } from './alpine/favoritesStore';
 import { priceHistoryModal } from './alpine/priceHistoryModal';
 import { alertChannelsCard } from './alpine/alertChannelsCard';
@@ -178,6 +182,8 @@ document.addEventListener('click', async (e) => {
 });
 
 registerFavoritesStore(Alpine);
+rememberCurrentProduct();
+Alpine.data('categoryAlertModal', categoryAlertModal);
 registerDrawerHistory();
 Alpine.data('siteNavigation', siteNavigation);
 Alpine.data('siteHeader', siteHeader);

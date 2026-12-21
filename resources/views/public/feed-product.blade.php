@@ -17,92 +17,6 @@
     :jsonLd="$productJsonLd ?? null"
 >
 
-@push('styles')
-<style>
-    @media (max-width: 430px) {
-        .pdp-header-actions { gap: 0; }
-        .pdp-header-actions > a:not([aria-label]), .pdp-header-actions > button { padding-inline: 5px; }
-    }
-    @media (max-width: 374px) {
-        header a:has(+ .pdp-header-actions) { font-size: 19px; }
-        .pdp-header-actions > a:not([aria-label]) { font-size: 12px; padding-inline: 3px; }
-    }
-    @media (max-width: 639px) {
-        .apple-pdp {
-            --buy-blue: #3066cb;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            padding: 0 clamp(16px, 6vw, 26px) 32px;
-        }
-        .apple-pdp-grid, .apple-pdp-info { display: contents; }
-        .apple-pdp-media { display: contents; }
-        .apple-pdp .pdp-frame {
-            order: -4;
-            margin-inline: clamp(-26px, -6vw, -16px);
-            padding: 0;
-            border: 0;
-            border-radius: 0;
-            box-shadow: none;
-            background: transparent;
-            aspect-ratio: 1;
-            isolation: isolate;
-        }
-        .apple-pdp .pdp-stage {
-            position: absolute;
-            inset: 0;
-            max-height: none;
-            border-radius: 0;
-            background: transparent;
-        }
-        .pdp-stage [data-pswp-gallery] { padding: 0; touch-action: pan-y pinch-zoom; }
-        .pdp-stage > button.absolute {
-            color: #242428;
-            background: rgb(255 255 255 / 70%);
-            margin-inline: 8px;
-        }
-        .pdp-stage img { width: 100%; height: auto; }
-        .pdp-stage img.is-portrait { width: auto; height: 100%; }
-        .pdp-stage img.is-square { border-radius: 0; }
-        .pdp-stage > span.pointer-events-none, .pdp-frame .pdp-thumbs,
-        .apple-pdp .apple-pdp-price-row, .apple-pdp .pdp-offer-summary,
-        .apple-pdp .pdp-single-price:not(:has(p)) { display: none; }
-        .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
-        .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
-        .pdp-photo-price {
-            color: #000;
-            position: absolute;
-            right: 6%;
-            bottom: 7%;
-            text-align: right;
-            font-size: clamp(24px, 7vw, 30px);
-            font-weight: 700;
-            letter-spacing: -.035em;
-            line-height: 1.15;
-            pointer-events: none;
-        }
-        .pdp-photo-price.is-dark-photo {
-            color: white;
-        }
-        .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; }
-        .pdp-dots { position: absolute; bottom: 2%; display: flex; align-items: center; }
-        .pdp-dots button { display: grid; place-items: center; width: 18px; height: 28px; }
-        .pdp-dots button::before { content: ''; width: 5px; height: 5px; background: #c9cacc; border-radius: 50%; }
-        .pdp-dots button[aria-current=true]::before { width: 8px; height: 8px; background: #333; }
-        .apple-pdp-brand { order: -3; }
-        .apple-pdp-title { order: -2; font-size: 23px; overflow-wrap: anywhere; }
-        .apple-pdp > nav { order: -1; margin: -10px 0 0; font-size: 15px; }
-        .apple-pdp .apple-pdp-color { background: transparent; border-color: transparent; }
-        .apple-pdp .apple-pdp-color.is-active { border-color: #2563eb; }
-        .apple-pdp .apple-btn-primary, .pdp-offers a[target="_blank"] { background: var(--buy-blue); box-shadow: none; }
-        .pdp-offers a[target="_blank"] { color: white; }
-        .apple-pdp .pdp-history { order: 2; justify-content: center; }
-        .apple-pdp .pdp-specifications { order: 3; }
-        .apple-pdp-media > p { order: 1; margin: 0; }
-    }
-</style>
-@endpush
-
 <div class="apple-pdp">
 
     @if(!empty($breadcrumbs))
@@ -553,18 +467,17 @@
     </section>
 @endif
 
-<script>
-    if (window.ExeretoRecent) {
-        window.ExeretoRecent.push(@js([
-            'feed' => (string) $product->feed,
-            'sku' => (string) $product->sku,
-            'brand' => (string) ($product->brand ?? ''),
-            'title' => (string) $title,
-            'price' => $currency->format($recentPriceEur),
-            'discount' => (int) ($product->discount_percent ?? 0),
-            'image' => (string) ($product->image_url ?? ''),
-        ]));
-    }
-</script>
+@php
+    $recentProduct = [
+        'feed' => (string) $product->feed,
+        'sku' => (string) $product->sku,
+        'brand' => (string) ($product->brand ?? ''),
+        'title' => (string) $title,
+        'price' => $currency->format($recentPriceEur),
+        'discount' => (int) ($product->discount_percent ?? 0),
+        'image' => (string) ($product->image_url ?? ''),
+    ];
+@endphp
+<script id="exereto-recent-product" type="application/json">{!! json_encode($recentProduct, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) !!}</script>
 
 </x-layouts.public>

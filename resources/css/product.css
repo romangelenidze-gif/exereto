@@ -1,0 +1,221 @@
+/* feed-product */
+@media (max-width: 430px) {
+    .pdp-header-actions { gap: 0; }
+    .pdp-header-actions > a:not([aria-label]), .pdp-header-actions > button { padding-inline: 5px; }
+}
+@media (max-width: 374px) {
+    header a:has(+ .pdp-header-actions) { font-size: 19px; }
+    .pdp-header-actions > a:not([aria-label]) { font-size: 12px; padding-inline: 3px; }
+}
+@media (max-width: 639px) {
+    .apple-pdp {
+        --buy-blue: #3066cb;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        padding: 0 clamp(16px, 6vw, 26px) 32px;
+    }
+    .apple-pdp-grid, .apple-pdp-info { display: contents; }
+    .apple-pdp-media { display: contents; }
+    .apple-pdp .pdp-frame {
+        order: -4;
+        margin-inline: clamp(-26px, -6vw, -16px);
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        background: transparent;
+        aspect-ratio: 1;
+        isolation: isolate;
+    }
+    .apple-pdp .pdp-stage {
+        position: absolute;
+        inset: 0;
+        max-height: none;
+        border-radius: 0;
+        background: transparent;
+    }
+    .pdp-stage [data-pswp-gallery] { padding: 0; touch-action: pan-y pinch-zoom; }
+    .pdp-stage > button.absolute {
+        color: #242428;
+        background: rgb(255 255 255 / 70%);
+        margin-inline: 8px;
+    }
+    .pdp-stage img { width: 100%; height: auto; }
+    .pdp-stage img.is-portrait { width: auto; height: 100%; }
+    .pdp-stage img.is-square { border-radius: 0; }
+    .pdp-stage > span.pointer-events-none, .pdp-frame .pdp-thumbs,
+    .apple-pdp .apple-pdp-price-row, .apple-pdp .pdp-offer-summary,
+    .apple-pdp .pdp-single-price:not(:has(p)) { display: none; }
+    .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
+    .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
+    .pdp-photo-price {
+        color: #000;
+        position: absolute;
+        right: 6%;
+        bottom: 7%;
+        text-align: right;
+        font-size: clamp(24px, 7vw, 30px);
+        font-weight: 700;
+        letter-spacing: -.035em;
+        line-height: 1.15;
+        pointer-events: none;
+    }
+    .pdp-photo-price.is-dark-photo {
+        color: white;
+    }
+    .pdp-photo-price small { display: block; font-size: 15px; font-weight: 500; }
+    .pdp-dots { position: absolute; bottom: 2%; display: flex; align-items: center; }
+    .pdp-dots button { display: grid; place-items: center; width: 18px; height: 28px; }
+    .pdp-dots button::before { content: ''; width: 5px; height: 5px; background: #c9cacc; border-radius: 50%; }
+    .pdp-dots button[aria-current=true]::before { width: 8px; height: 8px; background: #333; }
+    .apple-pdp-brand { order: -3; }
+    .apple-pdp-title { order: -2; font-size: 23px; overflow-wrap: anywhere; }
+    .apple-pdp > nav { order: -1; margin: -10px 0 0; font-size: 15px; }
+    .apple-pdp .apple-pdp-color { background: transparent; border-color: transparent; }
+    .apple-pdp .apple-pdp-color.is-active { border-color: #2563eb; }
+    .apple-pdp .apple-btn-primary, .pdp-offers a[target="_blank"] { background: var(--buy-blue); box-shadow: none; }
+    .pdp-offers a[target="_blank"] { color: white; }
+    .apple-pdp .pdp-history { order: 2; justify-content: center; }
+    .apple-pdp .pdp-specifications { order: 3; }
+    .apple-pdp-media > p { order: 1; margin: 0; }
+}
+
+/* messenger-sidebar */
+.ex-messengers {
+    --spring: cubic-bezier(.22, 1.16, .36, 1);
+    --size: 44px;
+    --gap: 6px;
+    --step: calc(var(--size) + var(--gap));
+    --diameter: calc(var(--step) + var(--gap) + 2px);
+    position: fixed;
+    z-index: 40;
+    right: calc(18px + env(safe-area-inset-right, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    width: var(--diameter);
+    height: var(--diameter);
+    border: 1px solid rgba(255, 255, 255, .6);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .78);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 12px 32px -6px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .06);
+    transition: height 240ms cubic-bezier(.4, 0, .2, 1);
+}
+.ex-messengers.is-open {
+    height: calc(var(--diameter) + 3 * var(--step));
+    transition: height 420ms var(--spring);
+}
+.ex-messengers :is(a, button) {
+    display: grid;
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    cursor: pointer;
+}
+.ex-messengers :is(a, button):focus-visible {
+    outline: 2px solid #0066cc;
+    outline-offset: 2px;
+}
+.ex-messengers__toggle {
+    position: absolute;
+    bottom: var(--gap);
+    left: var(--gap);
+    color: white;
+    background: linear-gradient(145deg, #334155, #0f172a);
+    box-shadow: 0 3px 8px rgba(15, 23, 42, .18);
+    transition: scale 200ms var(--spring);
+}
+.ex-messengers__toggle:active { scale: .94; }
+.ex-messengers__toggle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    border: 2px solid white;
+    border-radius: 50%;
+    background: #22c55e;
+}
+.ex-messengers__toggle svg {
+    position: absolute;
+    width: 23px;
+    height: 23px;
+}
+.ex-messengers__toggle svg, .ex-messengers__toggle::after {
+    transition: opacity 160ms ease, transform 300ms var(--spring);
+}
+.ex-messengers:not(.is-open) .ex-messengers__close,
+.ex-messengers.is-open .ex-messengers__chat,
+.ex-messengers.is-open .ex-messengers__toggle::after {
+    opacity: 0;
+    transform: rotate(-45deg) scale(.5);
+}
+#ex-messenger-links {
+    position: absolute;
+    bottom: calc(var(--gap) + var(--step));
+    left: var(--gap);
+    display: grid;
+    gap: var(--gap);
+}
+.ex-messengers a {
+    position: relative;
+    background: #f1f5f9;
+    color: #1e293b;
+    opacity: 0;
+    transform: translateY(14px) scale(.82);
+    transition: opacity 130ms ease, transform 160ms ease, scale 200ms var(--spring), color 160ms;
+}
+.ex-messengers.is-open a {
+    opacity: 1;
+    transform: none;
+    transition: opacity 180ms ease var(--delay), transform 360ms var(--spring) var(--delay),
+                scale 200ms var(--spring), color 160ms;
+}
+.ex-messengers a svg {
+    position: relative;
+    width: 20px;
+    height: 20px;
+}
+.ex-messengers a::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--brand);
+    border-radius: inherit;
+    opacity: 0;
+    transition: opacity 180ms;
+}
+.ex-messengers a::after {
+    content: attr(aria-label);
+    position: absolute;
+    right: calc(100% + 15px);
+    padding: 8px 13px;
+    border-radius: 999px;
+    color: white;
+    background: #111827;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, .14);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(5px);
+    transition: opacity 150ms, transform 200ms var(--spring);
+}
+.ex-messengers a:is(:hover, :focus-visible) {
+    color: white;
+    scale: 1.08;
+}
+.ex-messengers a:is(:hover, :focus-visible)::before,
+.ex-messengers a:is(:hover, :focus-visible)::after {
+    opacity: 1;
+    transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .ex-messengers, .ex-messengers *, .ex-messengers ::before, .ex-messengers ::after {
+        transition: none !important;
+    }
+}

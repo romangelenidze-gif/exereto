@@ -1,3 +1,5 @@
+import { recentProducts } from '../recentProducts.js';
+
 export function searchSheet({ query, autocompleteUrl, searchUrl, locale }) {
     return {
         query,
@@ -13,10 +15,10 @@ export function searchSheet({ query, autocompleteUrl, searchUrl, locale }) {
             this.loadRecent();
         },
         loadRecent() {
-            this.recentItems = window.ExeretoRecent ? window.ExeretoRecent.get() : [];
+            this.recentItems = recentProducts.get();
         },
         clearRecent() {
-            if (window.ExeretoRecent) window.ExeretoRecent.clear();
+            recentProducts.clear();
             this.recentItems = [];
         },
         findTriggerRect(explicitRect) {

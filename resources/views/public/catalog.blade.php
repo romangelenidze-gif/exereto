@@ -105,46 +105,6 @@
         + ($hasPriceFilter ? 1 : 0);
 @endphp
 
-@once
-<style>
-    [x-cloak] { display: none !important; }
-    @media (min-width: 64rem) {
-        #catalog-results[data-filters="closed"] {
-            grid-template-columns: minmax(0, 1fr);
-            --catalog-columns: 4;
-        }
-        #catalog-results[data-filters="closed"] > .catalog-filters {
-            display: none;
-        }
-        #catalog-results[data-filters="closed"] #apple-product-grid {
-            grid-template-columns: repeat(var(--catalog-columns), minmax(0, 1fr));
-        }
-    }
-    @media (min-width: 80rem) {
-        #catalog-results[data-filters="closed"] { --catalog-columns: 5; }
-    }
-    @media (min-width: 96rem) {
-        #catalog-results[data-filters="closed"] { --catalog-columns: 6; }
-    }
-    .ex-swap-bar {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 2.5px;
-        z-index: 9998;
-        background: linear-gradient(90deg, #0066cc 0%, #4da3ff 50%, #0066cc 100%);
-        background-size: 200% 100%;
-        animation: exSwapBar 0.9s linear infinite;
-        pointer-events: none;
-    }
-    @keyframes exSwapBar {
-        0% { background-position: 100% 0; }
-        100% { background-position: -100% 0; }
-    }
-</style>
-@endonce
-
 <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-20"
      x-data="catalogListing({
         desktopFiltersOpen: @js($desktopFiltersOpen),
