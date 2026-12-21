@@ -109,7 +109,7 @@ trait BuildsCatalogQueries
     {
         $q = clone $query;
 
-        if ($except !== 'size') {
+        if ($except !== 'size' || ($filters['size'] ?? '') === '') {
             $filters = $this->withSizePriceExceptions($filters);
             if ($except === 'stores') {
                 $filters = $filters['without_stores'] ?? $filters;
@@ -169,7 +169,7 @@ trait BuildsCatalogQueries
             $ctx['user_filters'] = $filters;
             $ctx['except'] = $except;
             $this->meiliContexts[$q] = $ctx;
-        } elseif (($filters['size'] ?? '') !== '') {
+        } elseif (($filters['size'] ?? '') !== '' || ! empty($filters['stores'])) {
             $this->meiliContexts[$q] = ['sql_only' => true, 'user_filters' => $filters];
         }
 
@@ -182,7 +182,7 @@ trait BuildsCatalogQueries
         $min = max(0, (float) ($filters['min_price'] ?? 0));
         $max = (float) ($filters['max_price'] ?? 0);
         $stores = (array) ($filters['stores'] ?? []);
-        if ($size === '' || ($min <= 0 && $max <= 0 && $stores === [])) {
+        if ($stores === [] && ($size === '' || ($min <= 0 && $max <= 0))) {
             return $filters;
         }
 
@@ -234,10 +234,7 @@ trait BuildsCatalogQueries
     /** @return list<array{int, float, string, bool, int, float, string}> */
     private function offersForSize(string $size): array
     {
-        if ($size === '') {
-            return [];
-        }
-        $key = 'catalog.size_prices.v2.'.$this->catalogVersion();
+        $key = 'catalog.size_prices.v3.'.($this->warmingOfferVersion ?? $this->catalogVersion());
         $prices = Cache::memo()->remember($key, now()->addHours(self::CACHE_HOURS), $this->buildSizePriceOverrides(...));
 
         return $prices[$size] ?? [];
@@ -251,11 +248,15 @@ trait BuildsCatalogQueries
             ->whereNotNull('offer.offer_group_key')->where('offer.offer_group_key', '!=', '')
             ->where('leader.cascade_hidden', false)->where('leader.is_active', true)->where('leader.in_stock', true)
             ->where('offer.cascade_hidden', true)->where('offer.is_active', true)->where('offer.in_stock', true)
-            ->whereNotNull('offer.sizes')->whereNotNull('leader.group_sizes')
             ->select(['offer.id', 'offer.feed', 'leader.feed as leader_feed', 'offer.in_stock', 'offer.sizes', 'offer.price', 'leader.id as leader_id',
                 'leader.price as base_price', 'leader.sizes as leader_sizes']);
         $prices = [];
         foreach ($offers->cursor() as $offer) {
+            $prices[''][] = [(int) $offer->leader_id, (float) $offer->base_price, $offer->leader_feed,
+                true, (int) $offer->id, $offer->price, $offer->feed];
+            if (empty($offer->sizes)) {
+                continue;
+            }
             $leader = (new FeedProduct)->setRawAttributes(['in_stock' => true, 'sizes' => $offer->leader_sizes]);
             $leaderSizes = $leader->extractInStockSizeLabels();
             foreach ($offer->extractInStockSizeLabels() as $label) {

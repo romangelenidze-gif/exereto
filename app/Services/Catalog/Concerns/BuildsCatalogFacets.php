@@ -272,27 +272,40 @@ trait BuildsCatalogFacets
         $max = (float) ($filters['max_price'] ?? 0);
         $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
         $condition = $query->filter([...$filters, 'min_price' => null, 'max_price' => null, 'without_stores' => null], 'stores');
-        foreach (array_chunk(array_keys($groups), 500) as $ids) {
-            $result = $this->meiliIndex()->search($query->text, [
-                'filter' => $condition.' AND id IN ['.implode(',', $ids).']',
-                'matchingStrategy' => 'all', 'limit' => count($ids), 'attributesToRetrieve' => ['id', 'feed'],
-            ]);
-            foreach (is_object($result) ? $result->getHits() : ($result['hits'] ?? []) as $hit) {
-                $prices = $groups[$hit['id']];
-                $leader = $hit['feed'];
-                if ($matches(min($prices))) {
-                    $counts[$leader] = ($counts[$leader] ?? 0) - 1;
-                }
-                $selected = $stores === [] ? $prices : array_intersect_key($prices, $stores);
-                if ($selected !== [] && min($selected) !== ($prices[$leader] ?? null)) {
-                    $repriced[$hit['id']] = min($selected);
-                }
-                foreach ($prices as $feed => $price) {
-                    if ($matches($price)) {
-                        $counts[$feed] = ($counts[$feed] ?? 0) + 1;
+        $allSizes = ($filters['size'] ?? '') === '';
+        $batches = $allSizes ? [null] : array_chunk(array_keys($groups), 500);
+        $offset = 0;
+        foreach ($batches as $ids) {
+            $limit = $allSizes ? 500 : count($ids);
+            do {
+                $result = $this->meiliIndex()->search($query->text, [
+                    'filter' => $condition.($allSizes ? ' AND has_multiple_offers = true' : ' AND id IN ['.implode(',', $ids).']'),
+                    'matchingStrategy' => 'all', 'limit' => $limit, 'offset' => $offset, 'attributesToRetrieve' => ['id', 'feed'],
+                ]);
+                $hits = is_object($result) ? $result->getHits() : ($result['hits'] ?? []);
+                foreach ($hits as $hit) {
+                    if (! isset($groups[$hit['id']])) {
+                        continue;
+                    }
+                    $prices = $groups[$hit['id']];
+                    $leader = $hit['feed'];
+                    if ($matches(min($prices))) {
+                        $counts[$leader] = ($counts[$leader] ?? 0) - 1;
+                    }
+                    $selected = $stores === [] ? $prices : array_intersect_key($prices, $stores);
+                    if ($selected !== [] && min($selected) !== ($prices[$leader] ?? null)) {
+                        $repriced[$hit['id']] = min($selected);
+                    }
+                    foreach ($prices as $feed => $price) {
+                        if ($matches($price)) {
+                            $counts[$feed] = ($counts[$feed] ?? 0) + 1;
+                        }
                     }
                 }
-            }
+                if ($allSizes) {
+                    $offset += count($hits);
+                }
+            } while ($allSizes && count($hits) === $limit && $offset < 20000);
         }
 
         return [$counts, $repriced];

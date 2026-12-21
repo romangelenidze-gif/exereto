@@ -11,6 +11,8 @@ trait BuildsCategoryTree
 {
     private ?array $warmingCategories = null;
 
+    private ?int $warmingOfferVersion = null;
+
     /**
      * Плоский список верхних департаментов (для HomeController, CategoryMatcher и обратной совместимости).
      */
@@ -612,8 +614,11 @@ trait BuildsCategoryTree
 
         try {
             $this->warmingCategories = $this->readCategoriesMap();
+            $this->warmingOfferVersion = $nextVersion;
+            if (! Cache::memo()->put("catalog.size_prices.v3.{$nextVersion}", $this->buildSizePriceOverrides(), now()->addHours(self::CACHE_HOURS))) {
+                throw new \RuntimeException('Could not cache catalog offers.');
+            }
             $this->warmCatalogVersion($nextVersion);
-            Cache::put("catalog.size_prices.v2.{$nextVersion}", $this->buildSizePriceOverrides(), now()->addHours(self::CACHE_HOURS));
             if (! Cache::put($this->categoriesMapKey($nextVersion), $this->warmingCategories, now()->addHours(self::CACHE_HOURS))) {
                 throw new \RuntimeException('Не удалось сохранить дерево категорий.');
             }
@@ -622,6 +627,7 @@ trait BuildsCategoryTree
             }
         } finally {
             $this->warmingCategories = null;
+            $this->warmingOfferVersion = null;
             app()->setLocale($originalLocale);
         }
     }

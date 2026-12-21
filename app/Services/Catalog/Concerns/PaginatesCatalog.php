@@ -73,7 +73,7 @@ trait PaginatesCatalog
         $stores = $this->meiliContexts[$filteredBase]['user_filters']['stores'] ?? [];
         $matchingOffers = [];
         $overrides = [];
-        if ($size !== '' && $rows !== []) {
+        if (($size !== '' || $stores !== []) && $rows !== []) {
             $overrides = array_intersect_key($this->sizePriceOverrides($size, $stores), array_flip(array_column($rows, 'id')));
             if ($overrides !== []) {
                 $matchingOffers = FeedProduct::query()->active()->where('in_stock', true)
@@ -94,8 +94,8 @@ trait PaginatesCatalog
             }
             $formatted = '€'.number_format($product->price, 2, '.', ' ');
             $cards[] = ($offer ? ['product_url' => $offer->outboundUrl()] : []) + $product->toCard() + [
-                'catalog_selection' => $size === '' ? [] : [
-                    'size' => $size,
+                'catalog_selection' => $size === '' && $stores === [] ? [] : [
+                    'size' => $size !== '' ? $size : null,
                     'store' => $stores !== [] ? ($offer ?? $product)->feed : null,
                 ],
                 'original_title' => $product->name,
@@ -179,7 +179,7 @@ trait PaginatesCatalog
     {
         $filters = $context['user_filters'] ?? [];
         $size = (string) ($filters['size'] ?? '');
-        if ($size === '' || ! in_array($sort, ['price_asc', 'price_desc'], true)) {
+        if (($size === '' && empty($filters['stores'])) || ! in_array($sort, ['price_asc', 'price_desc'], true)) {
             return [];
         }
 

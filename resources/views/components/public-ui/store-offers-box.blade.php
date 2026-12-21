@@ -57,17 +57,21 @@
         init() {
             const params = new URLSearchParams(location.hash.slice(1));
             const size = params.get('size');
-            if (!size || !this.allSizes.includes(size)) return;
-            this.hasSizes = true;
-            this.selectedSize = size;
-            this.preferredFeed = params.get('store');
+            const store = params.get('store');
+            if (size && !this.allSizes.includes(size)) return;
+            if (size) {
+                this.hasSizes = true;
+                this.selectedSize = size;
+            }
+            if (store && this.offers.some(o => o.feed === store && o.in_stock)) this.preferredFeed = store;
+            if (!this.selectedSize && !this.preferredFeed) return;
             this.$nextTick(() => this.notifySelection());
         },
 
         toggleSize(sz) {
             this.preferredFeed = null;
             this.selectedSize = (this.selectedSize === sz) ? null : sz;
-            if (location.hash.startsWith('#size=')) {
+            if (/^#(size|store)=/.test(location.hash)) {
                 const hash = this.selectedSize ? '#size=' + encodeURIComponent(this.selectedSize) : '';
                 history.replaceState(history.state, '', location.pathname + location.search + hash);
             }
@@ -116,7 +120,7 @@
         get sortedOffers() {
             const offers = this.priceSortedOffers;
             if (!this.preferredFeed) return offers;
-            const preferred = offers.find(o => o.feed === this.preferredFeed && this.offerStatus(o) === 'match');
+            const preferred = offers.find(o => o.feed === this.preferredFeed && this.offerRank(o) === 0);
             return preferred ? [preferred, ...offers.filter(o => o.feed !== preferred.feed)] : offers;
         },
 
@@ -125,7 +129,7 @@
         },
 
         get showFromPrefix() {
-            return !this.selectedSize && !this.allSamePrice;
+            return !this.selectedSize && !this.preferredFeed && !this.allSamePrice;
         },
 
         statusText(o) {

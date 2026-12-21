@@ -82,7 +82,9 @@ class CatalogPageCacheTest extends TestCase
                 $this->assertSame($compare ? 1 : 2, $facets['brands'][0]['count']);
             }
         }
-        $this->assertCount(2, collect(DB::getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'feed_products')));
+        $reads = collect(DB::getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'feed_products'));
+        $this->assertCount(1, $reads->filter(fn ($row) => str_contains($row['query'], 'leader')));
+        $this->assertCount(2, $reads->reject(fn ($row) => str_contains($row['query'], 'leader')));
     }
 
     public function test_first_category_page_shares_one_selection_but_preserves_locale_ranking_and_visibility(): void

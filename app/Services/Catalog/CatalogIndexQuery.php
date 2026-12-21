@@ -69,6 +69,7 @@ final readonly class CatalogIndexQuery
     private function buildUserFilterClauses(array $filters, ?string $except): array
     {
         $clauses = [];
+        $applyOfferFilters = $except !== 'size' || ($filters['size'] ?? '') === '';
         if ($except === 'stores') {
             $filters = $filters['without_stores'] ?? $filters;
         }
@@ -83,7 +84,7 @@ final readonly class CatalogIndexQuery
             if (! empty($filters['max_price']) && (float) $filters['max_price'] > 0) {
                 $clauses[] = 'price <= '.(float) $filters['max_price'];
             }
-            if ($except !== 'size' && $clauses !== []) {
+            if ($applyOfferFilters && $clauses !== []) {
                 if (! empty($filters['exclude_ids'])) {
                     $clauses[] = 'id NOT IN ['.implode(',', array_map('intval', $filters['exclude_ids'])).']';
                 }
@@ -103,10 +104,10 @@ final readonly class CatalogIndexQuery
 
         if ($except !== 'stores' && ! empty($filters['stores'])) {
             $storeClause = self::meiliIn('feed', (array) $filters['stores']);
-            if ($except !== 'size' && ! empty($filters['store_exclude'])) {
+            if ($applyOfferFilters && ! empty($filters['store_exclude'])) {
                 $storeClause .= ' AND id NOT IN ['.implode(',', array_map('intval', $filters['store_exclude'])).']';
             }
-            if ($except !== 'size' && ! empty($filters['store_include'])) {
+            if ($applyOfferFilters && ! empty($filters['store_include'])) {
                 $storeClause = '(('.$storeClause.') OR id IN ['.implode(',', array_map('intval', $filters['store_include'])).'])';
             }
             $clauses[] = $storeClause;

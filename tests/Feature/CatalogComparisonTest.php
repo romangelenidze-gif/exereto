@@ -64,6 +64,46 @@ class CatalogComparisonTest extends TestCase
         $this->assertStringContainsString('/LARGE', $result[0]['product_url']);
     }
 
+    public function test_store_without_size_uses_the_selected_offer_even_for_products_without_size_data(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->product('PRIMARY', ['price' => 70, 'offer_min_price' => 70]);
+        $other = ['cascade_hidden' => true, 'offer_group_key' => 'ean:PRIMARY'];
+        $this->product('SECOND', $other + ['feed' => 'notos', 'price' => 95]);
+        $this->product('SOLD', $other + ['feed' => 'modivo', 'price' => 75, 'in_stock' => false]);
+        $path = '/product-search?stores[]=notos';
+        $this->getJson($path.'&max_price=80')->assertOk()->assertJsonPath('pagination.total', 0);
+        $this->getJson('/product-search?stores[]=modivo')->assertOk()->assertJsonPath('pagination.total', 0);
+        $page = $this->get($path.'&min_price=90')->assertOk()->assertSee('/product/adidas/PRIMARY#store=notos"', false);
+        $this->assertSame(95.0, $page->viewData('products')[0]['price']);
+        $this->assertStringContainsString('/SECOND', $page->viewData('products')[0]['product_url']);
+        $both = $this->get($path.'&stores[]=adidas')->assertOk()->viewData('products');
+        $this->assertCount(1, $both);
+        $this->assertSame(70.0, $both[0]['price']);
+    }
+
+    public function test_index_includes_secondary_store_and_uses_its_price_without_size(): void
+    {
+        $id = $this->sizeOffers();
+        $calls = [];
+        $this->index->method('search')->willReturnCallback(static function (string $text, array $params) use ($id, &$calls): array {
+            $calls[] = $params['filter'];
+            if (isset($params['facets'])) {
+                return ['facetDistribution' => ['feed' => ['adidas' => 1]]];
+            }
+
+            return ['hits' => [['id' => $id, 'feed' => 'adidas']], 'totalHits' => 1];
+        });
+        $result = $this->getJson('/product-search?stores[]=notos&min_price=90')->assertOk();
+        $this->assertStringContainsString('#store=notos"', $result->json('html'));
+        $this->assertStringContainsString('((feed IN ["notos"]) OR id IN ['.$id.'])', $calls[0]);
+        $this->assertStringContainsString("((price >= 90) OR id IN [{$id}])", $calls[0]);
+        $facets = $this->tiles->buildFacetsForSearch('');
+        $counts = array_column($facets['stores'], 'count', 'code');
+        ksort($counts);
+        $this->assertSame(['adidas' => 1, 'modivo' => 1, 'notos' => 1], $counts);
+    }
+
     public function test_store_size_and_price_must_match_one_available_offer(): void
     {
         config(['scout.driver' => 'null']);
