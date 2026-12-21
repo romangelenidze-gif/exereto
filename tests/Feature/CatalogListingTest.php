@@ -41,6 +41,24 @@ class CatalogListingTest extends TestCase
         ]);
     }
 
+    public function test_catalog_pages_use_one_localized_autocomplete_and_keep_the_search_filter(): void
+    {
+        $category = DB::table('categories')->insertGetId([
+            'slug' => 'shoes', 'name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი',
+        ]);
+        $this->product('ONE', 20, ['category_id' => $category]);
+
+        foreach (['/category/shoes' => '', '/ru/brand/adidas' => '/ru', '/ka/product-search?q=sport' => '/ka'] as $url => $prefix) {
+            $response = $this->get($url)->assertOk()->assertViewIs('public.catalog')
+                ->assertSee('search-sheet-backdrop', false)
+                ->assertSee(url($prefix.'/api/autocomplete'), false);
+            $this->assertSame(1, substr_count($response->getContent(), '/api/autocomplete'), $url);
+            if ($prefix === '/ka') {
+                $response->assertSee('name="q" value="sport"', false);
+            }
+        }
+    }
+
     public function test_kids_departments_exclude_toys_and_adult_products_even_with_a_conflicting_filter(): void
     {
         foreach (['clothing', 'shoes', 'toys'] as $slug) {

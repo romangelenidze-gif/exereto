@@ -276,7 +276,6 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
 
 <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-20"
      x-data="{
-        loading: false,
         filtering: false,
         filterAbortCtrl: null,
         mobileFiltersOpen: false,
@@ -285,12 +284,6 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         showAllStores: false,
         expandedTagGroups: {},
         loadingMore: false,
-        initialQuery: @js($searchQuery ?? ''),
-        query: @js($searchQuery ?? ''),
-        suggestions: [],
-        openSuggestions: false,
-        activeIndex: -1,
-        abortCtrl: null,
         currentPage: {{ (int) $pagination['current_page'] }},
         lastPage: {{ (int) $pagination['last_page'] }},
         totalItems: {{ (int) $pagination['total'] }},
@@ -315,55 +308,6 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
                 }
             }, { rootMargin: '450px 0px' });
             this.loadMoreObserver.observe(this.$refs.loadMoreTrigger);
-        },
-        submitSearchBar() {
-            if (this.openSuggestions && this.activeIndex >= 0 && this.suggestions[this.activeIndex]) {
-                this.selectSuggestion(this.suggestions[this.activeIndex]);
-                return;
-            }
-            if (!this.query.trim()) return;
-            this.loading = true;
-            window.location.href = `{{ route('product-search') }}?q=${encodeURIComponent(this.query.trim())}`;
-        },
-        fetchSuggestions() {
-            this.activeIndex = -1;
-            if (this.query.trim().length < 2) {
-                this.suggestions = [];
-                this.openSuggestions = false;
-                return;
-            }
-            if (this.abortCtrl) this.abortCtrl.abort();
-            this.abortCtrl = new AbortController();
-
-            fetch(`{{ route('api.autocomplete') }}?q=${encodeURIComponent(this.query.trim())}`, {
-                signal: this.abortCtrl.signal,
-                headers: {
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'Accept-Language': '{{ app()->getLocale() }}'
-                },
-                credentials: 'same-origin'
-            })
-            .then(r => r.json())
-            .then(data => {
-                this.suggestions = data.suggestions || [];
-                this.openSuggestions = this.suggestions.length > 0;
-            })
-            .catch(() => {});
-        },
-        moveSelection(step) {
-            if (!this.suggestions.length) return;
-            if (!this.openSuggestions) {
-                this.openSuggestions = true;
-                this.activeIndex = step > 0 ? 0 : this.suggestions.length - 1;
-            } else {
-                this.activeIndex = (this.activeIndex + step + this.suggestions.length) % this.suggestions.length;
-            }
-        },
-        selectSuggestion(item) {
-            this.query = item.label || item.value;
-            this.openSuggestions = false;
-            this.loading = true;
-            window.location.href = item.url || `{{ route('product-search') }}?q=${encodeURIComponent(item.value)}`;
         },
         buildFilterUrl() {
             const form = this.$refs.filterForm;
@@ -504,21 +448,10 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
             });
         }
      }"
-     @pageshow.window="loading = false; filtering = false"
+     @pageshow.window="filtering = false"
      @popstate.window="if (!$event.drawerNavigation) fetchAndSwap(window.location.pathname + window.location.search, false)"
      @click="interceptCatalogClick($event)"
 >
-    <!-- Оверлей загрузки -->
-    <template x-teleport="body">
-        <div x-show="loading" x-cloak class="fixed inset-0 z-[9999] bg-white/80 backdrop-blur-md flex flex-col items-center justify-center space-y-4">
-            <svg class="animate-spin h-10 w-10 text-[#0066cc]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
-            <span class="app-text-body font-semibold animate-pulse">{{ __('Обновляем выдачу...') }}</span>
-        </div>
-    </template>
-
     <!-- Полноширинный контейнер Apple -->
     <div class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-5 sm:space-y-6">
 
