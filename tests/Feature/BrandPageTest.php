@@ -7,6 +7,7 @@ use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
 
@@ -154,6 +155,48 @@ class BrandPageTest extends TestCase
             $this->assertSame($label, $tile['label']);
             $this->assertSame('https://example.test/one.jpg', $tile['image']);
         }
+    }
+
+    public function test_brand_covers_share_one_batch_and_retry_only_the_missing_sample(): void
+    {
+        config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test']);
+        foreach (['shoes', 'clothing'] as $slug) {
+            DB::table('categories')->insert(['slug' => $slug, 'name_en' => $slug, 'name_ru' => $slug, 'name_ka' => $slug]);
+        }
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('search')->willReturnCallback(
+            static function (string $text, array $params): array {
+                if ($params['limit'] === 0) {
+                    return ['facetDistribution' => ['category_slugs' => ['shoes' => 3, 'clothing' => 7]]];
+                }
+                self::assertStringContainsString('category_slugs = "shoes"', $params['filter']);
+
+                return ['hits' => [['image_url' => 'https://example.test/shoes.jpg']]];
+            }
+        );
+        $client = $this->createMock(Client::class);
+        $client->expects($this->once())->method('multiSearch')->willReturnCallback(static function (array $queries): array {
+            self::assertCount(2, $queries);
+            foreach (['clothing', 'shoes'] as $position => $slug) {
+                $params = $queries[$position]->toArray();
+                self::assertStringContainsString('brand IN ["GUESS", "Guess"]', $params['filter'][0]);
+                self::assertStringContainsString('gender IN ["kids"]', $params['filter'][0]);
+                self::assertStringContainsString('category_slugs = "'.$slug.'"', $params['filter'][0]);
+                self::assertSame(['priority_score:desc'], $params['sort']);
+            }
+
+            return ['results' => [
+                ['hits' => [['image_url' => 'https://example.test/clothing.jpg']], 'facetDistribution' => ['brand' => ['GUESS' => 7]]],
+                [],
+            ]];
+        });
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        $tiles->method('meiliClient')->willReturn($client);
+        $cards = $tiles->getForBrand('GUESS', ['kids'], ['GUESS', 'Guess']);
+        $this->assertSame(['clothing', 'shoes'], $cards->pluck('slug')->all());
+        $this->assertSame(['https://example.test/clothing.jpg', 'https://example.test/shoes.jpg'], $cards->pluck('image')->all());
+        $this->assertStringNotContainsString('Guess', $cards->first()['url']);
     }
 
     public function test_empty_or_sorted_brands_are_not_indexed_and_invalid_pages_are_rejected(): void

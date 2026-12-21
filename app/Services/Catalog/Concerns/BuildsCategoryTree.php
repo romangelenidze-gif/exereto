@@ -6,6 +6,7 @@ use App\Models\FeedProduct;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Meilisearch\Contracts\SearchQuery;
 
 trait BuildsCategoryTree
 {
@@ -187,22 +188,25 @@ trait BuildsCategoryTree
                 usort($candidates, fn ($a, $b) => $b['count'] <=> $a['count']);
                 $candidates = array_slice($candidates, 0, 14);
 
+                $options = [
+                    'facets' => ['brand'],
+                    'sort' => ['priority_score:desc'],
+                    'limit' => 16,
+                    'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
+                ];
+                $filters = [];
+                foreach ($candidates as $entry) {
+                    $filters[] = implode(' AND ', [...$baseFilters, 'category_slugs = '.$this->meiliQuote($entry['node']['slug'])]);
+                }
+                $samples = $this->brandCoverSamples($filters, $options);
                 $tiles = [];
                 $usedBrandCovers = [];
-                foreach ($candidates as $entry) {
+                foreach ($candidates as $position => $entry) {
                     $node = $entry['node'];
                     $slug = (string) $node['slug'];
                     $imgFile = self::CATEGORY_IMAGES[$slug] ?? ($slug.'.webp');
 
-                    // Одним запросом забираем реальное фото товара этого бренда в категории + только активные суббренды этой категории
-                    $catFilters = array_merge($baseFilters, ['category_slugs = '.$this->meiliQuote($slug)]);
-                    $sampleRes = $this->meiliIndex()->search('', [
-                        'filter' => implode(' AND ', $catFilters),
-                        'facets' => ['brand'],
-                        'sort' => ['priority_score:desc'],
-                        'limit' => 16,
-                        'attributesToRetrieve' => ['id', 'name', 'brand', 'feed', 'gender', 'image_url'],
-                    ]);
+                    $sampleRes = $samples[$position] ?? $this->meiliIndex()->search('', ['filter' => $filters[$position]] + $options);
 
                     $hits = is_object($sampleRes) ? $sampleRes->getHits() : ($sampleRes['hits'] ?? []);
                     $sampleImage = $this->pickBestCoverHit($hits, $slug, $usedBrandCovers);
@@ -252,6 +256,38 @@ trait BuildsCategoryTree
                 'genders' => $genders !== [] ? $genders : null,
             ])),
         ]);
+    }
+
+    /**
+     * @param  list<string>  $filters
+     * @param  array{facets:list<string>, sort:list<string>, limit:int, attributesToRetrieve:list<string>}  $options
+     * @return array<int, array<string, mixed>>
+     */
+    private function brandCoverSamples(array $filters, array $options): array
+    {
+        if (count($filters) < 2) {
+            return [];
+        }
+
+        try {
+            $index = (new FeedProduct)->searchableAs();
+            $queries = array_map(static fn (string $filter): SearchQuery => (new SearchQuery)
+                ->setIndexUid($index)
+                ->setQuery('')
+                ->setFilter([$filter])
+                ->setFacets($options['facets'])
+                ->setSort($options['sort'])
+                ->setLimit($options['limit'])
+                ->setAttributesToRetrieve($options['attributesToRetrieve']), $filters);
+            $results = $this->meiliClient()->multiSearch($queries)['results'] ?? [];
+            if (count($results) !== count($filters)) {
+                return [];
+            }
+
+            return array_filter($results, static fn (mixed $result): bool => is_array($result['hits'] ?? null));
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**
