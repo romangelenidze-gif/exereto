@@ -202,7 +202,3 @@ window.Alpine = Alpine;
 import './alpine/favoriteButton';
 
 Alpine.start();
-
-if (Alpine.store('fav')) {
-    Alpine.store('fav').init();
-}
