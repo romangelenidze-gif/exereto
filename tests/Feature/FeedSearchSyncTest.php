@@ -199,6 +199,30 @@ class FeedSearchSyncTest extends TestCase
         $this->assertFalse($outOfStock['in_stock']);
     }
 
+    public function test_size_reordering_skips_only_redundant_writes_and_keeps_original_order_on_updates(): void
+    {
+        $sizes = ['sizes' => '["M","L",42]'];
+        $same = $this->product(1, $sizes);
+        $restocked = $this->product(2, $sizes);
+        $repriced = $this->product(3, $sizes);
+        $this->index->method('getDocuments')->willReturn($this->page([
+            ['sizes_list' => [42, 'M', 'L']] + $same,
+            ['sizes_list' => [42, 'M']] + $restocked,
+            ['sizes_list' => ['L', 42, 'M'], 'price' => 49] + $repriced,
+        ]));
+        $this->index->expects($this->once())->method('addDocuments')
+            ->with([$restocked, $repriced], 'id')->willReturn(['taskUid' => 1]);
+        $this->client->method('waitForTask')->willReturn(['status' => 'succeeded']);
+        Log::spy();
+
+        app(FeedSearchSync::class)->sync('demo');
+
+        Log::shouldHaveReceived('info')->once()->with('Feed search sync', \Mockery::on(
+            static fn (array $stats): bool => $stats['size_order_only'] === 1
+                && $stats['unchanged'] === 1 && $stats['changed'] === 2
+        ));
+    }
+
     public function test_matching_index_skips_writes_and_keeps_translation_fallbacks(): void
     {
         DB::table('entity_translations')->insert([

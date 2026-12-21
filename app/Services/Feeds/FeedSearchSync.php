@@ -28,13 +28,13 @@ class FeedSearchSync
         Log::info('Feed search sync', ['feed' => $feed] + $stats + ['sample' => $sample->summary()]);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     public function preview(string $feed, ?FeedSearchDifferences $differences = null): array
     {
         return $this->reconcile($feed, preview: true, differences: $differences);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     private function reconcile(string $feed, bool $preview, ?FeedSearchDifferences $differences = null): array
     {
         $started = hrtime(true);
@@ -90,6 +90,7 @@ class FeedSearchSync
             $finished = hrtime(true);
 
             return $stats + [
+                'size_order_only' => $snapshot->sizeOrderOnly(),
                 'removed' => count($remove),
                 'prepare_ms' => (int) round(($waitStart - $readEnd - $submitNs) / 1e6),
                 'submit_ms' => (int) round($submitNs / 1e6),

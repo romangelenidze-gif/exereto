@@ -14,6 +14,8 @@ final class FeedIndexSnapshot
     /** @var array<int, string> Only binary fingerprints survive each page. */
     private array $remaining = [];
 
+    private int $sizeOrderOnly = 0;
+
     public function __construct(
         private readonly string $feed,
         CatalogIndex $index,
@@ -29,7 +31,8 @@ final class FeedIndexSnapshot
                 throw new CatalogIndexSyncFailed("Invalid Meilisearch document for feed {$feed} at offset {$offset}.");
             }
 
-            $this->remaining[$id] = self::fingerprint($document);
+            $order = self::normalizeSizeOrder($document);
+            $this->remaining[$id] = self::fingerprint($document).$order;
             $this->differences?->remember($document);
         }
     }
@@ -44,7 +47,12 @@ final class FeedIndexSnapshot
         }
         unset($this->remaining[$id]);
 
-        $changed = $previous !== self::fingerprint($document);
+        $order = self::normalizeSizeOrder($document);
+        $fingerprint = self::fingerprint($document);
+        $changed = ! str_starts_with($previous, $fingerprint);
+        if (! $changed && $previous !== $fingerprint.$order) {
+            $this->sizeOrderOnly++;
+        }
         $this->differences?->compare($document, $changed);
 
         return $changed ? 'changed' : 'unchanged';
@@ -64,6 +72,24 @@ final class FeedIndexSnapshot
         }
 
         return $ids;
+    }
+
+    public function sizeOrderOnly(): int
+    {
+        return $this->sizeOrderOnly;
+    }
+
+    /** Normalize only the comparison copy. The original order digest is for diagnostics. */
+    private static function normalizeSizeOrder(array &$document): string
+    {
+        $sizes = $document['sizes_list'] ?? null;
+        if (! is_array($sizes) || ! array_is_list($sizes) || count($sizes) < 2) {
+            return '';
+        }
+
+        sort($document['sizes_list'], SORT_STRING);
+
+        return $sizes === $document['sizes_list'] ? '' : hash('xxh3', json_encode($sizes, JSON_THROW_ON_ERROR), true);
     }
 
     private static function fingerprint(array $document): string
