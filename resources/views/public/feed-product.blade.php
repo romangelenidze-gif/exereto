@@ -580,14 +580,16 @@
                 @if(!empty($product->sizes))
                     <div>
                         <p class="apple-pdp-label">{{ __('Размеры в наличии') }}</p>
-                        <div class="apple-pdp-sizes">
+                        <div class="apple-pdp-sizes" x-data="{ catalogSize: new URLSearchParams(location.hash.slice(1)).get('size') }">
                             @foreach($product->sizes as $size)
                                 @php
                                     $rawSize = is_array($size) ? ($size['size'] ?? $size['name'] ?? $size['value'] ?? $size['label'] ?? null) : $size;
                                     $normSize = is_scalar($rawSize) ? \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $rawSize) : null;
                                 @endphp
                                 @if($normSize !== null)
-                                    <span class="apple-pdp-size @if(!$product->in_stock || (isset($size['stock']) && (int) $size['stock'] <= 0)) is-out @endif">{{ $normSize }}</span>
+                                    @php $soldOut = !$product->in_stock || (isset($size['stock']) && (int) $size['stock'] <= 0); @endphp
+                                    <span class="apple-pdp-size @if($soldOut) is-out @endif"
+                                          @unless($soldOut) :style="catalogSize === @js($normSize) ? { outline: '2px solid #0066cc', outlineOffset: '2px' } : {}" @endunless>{{ $normSize }}</span>
                                 @endif
                             @endforeach
                         </div>

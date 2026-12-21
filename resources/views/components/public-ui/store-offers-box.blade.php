@@ -47,14 +47,34 @@
         allSizes: @js($allSizes),
         hasSizes: @js($hasSizes),
         selectedSize: null,
+        preferredFeed: null,
         allSamePrice: @js($allSamePrice),
         isGel: @js($isGel),
         nbgRate: @js($nbgRate),
         locale: @js($locale),
         t: @js($labels),
 
+        init() {
+            const params = new URLSearchParams(location.hash.slice(1));
+            const size = params.get('size');
+            if (!size || !this.allSizes.includes(size)) return;
+            this.hasSizes = true;
+            this.selectedSize = size;
+            this.preferredFeed = params.get('store');
+            this.$nextTick(() => this.notifySelection());
+        },
+
         toggleSize(sz) {
+            this.preferredFeed = null;
             this.selectedSize = (this.selectedSize === sz) ? null : sz;
+            if (location.hash.startsWith('#size=')) {
+                const hash = this.selectedSize ? '#size=' + encodeURIComponent(this.selectedSize) : '';
+                history.replaceState(history.state, '', location.pathname + location.search + hash);
+            }
+            this.notifySelection();
+        },
+
+        notifySelection() {
             const active = this.activeOffer;
             window.dispatchEvent(new CustomEvent('pdp-size-changed', {
                 detail: {
@@ -82,7 +102,7 @@
             return 3;
         },
 
-        get sortedOffers() {
+        get priceSortedOffers() {
             return this.offers.map(offer => {
                 if (!this.selectedSize) return offer;
                 return offer.alternatives?.find(item => item.sizes.includes(this.selectedSize)) ?? offer;
@@ -91,6 +111,13 @@
                 if (r !== 0) return r;
                 return a.price_eur - b.price_eur;
             });
+        },
+
+        get sortedOffers() {
+            const offers = this.priceSortedOffers;
+            if (!this.preferredFeed) return offers;
+            const preferred = offers.find(o => o.feed === this.preferredFeed && this.offerStatus(o) === 'match');
+            return preferred ? [preferred, ...offers.filter(o => o.feed !== preferred.feed)] : offers;
         },
 
         get activeOffer() {
@@ -197,7 +224,7 @@
                     <div class="min-w-0 space-y-1">
                         <div class="flex flex-wrap items-center gap-1.5">
                             <span class="text-sm font-semibold text-[#1d1d1f] truncate" x-text="offer.store_name"></span>
-                            <template x-if="idx === 0 && offerRank(offer) === 0">
+                            <template x-if="offer.id === priceSortedOffers[0]?.id && offerRank(offer) === 0">
                                 <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold"
                                       x-text="t.best_price"></span>
                             </template>

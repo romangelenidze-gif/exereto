@@ -27,6 +27,9 @@
     $detailUrl = (!empty($card['feed']) && !empty($card['sku']))
         ? route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']])
         : ($card['detail_url'] ?? $card['url'] ?? $card['product_url'] ?? '#');
+    if (!empty($card['catalog_selection'])) {
+        $detailUrl .= '#'.http_build_query($card['catalog_selection'], '', '&', PHP_QUERY_RFC3986);
+    }
 
     $brand = $card['brand'] ?? null;
     $displayName = trim((string) $name);

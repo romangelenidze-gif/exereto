@@ -78,6 +78,17 @@ class CatalogComparisonTest extends TestCase
         $this->getJson($path.'adidas&stores[]=notos')->assertOk()->assertJsonPath('pagination.total', 1);
     }
 
+    public function test_product_links_carry_only_the_selected_size_and_matching_store_in_html_and_ajax(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->sizeOffers();
+        $this->get('/ru/product-search?size=42&stores[]=adidas&stores[]=notos&utm_source=demo')
+            ->assertOk()->assertSee('/ru/product/adidas/SMALL#size=42&amp;store=notos"', false);
+        $html = $this->getJson('/ka/product-search?size=42')->assertOk()->json('html');
+        $this->assertStringContainsString('/ka/product/adidas/SMALL#size=42"', $html);
+        $this->get('/product-search')->assertOk()->assertSee('/product/adidas/SMALL"', false);
+    }
+
     public function test_store_selection_changes_the_price_when_both_stores_have_the_size(): void
     {
         config(['scout.driver' => 'null']);
