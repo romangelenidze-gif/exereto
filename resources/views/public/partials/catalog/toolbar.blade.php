@@ -14,6 +14,16 @@
                             @endif
                         </button>
 
+                        <button type="button" @click="desktopFiltersOpen = !desktopFiltersOpen"
+                                aria-controls="catalog-sidebar-slot" :aria-expanded="desktopFiltersOpen.toString()"
+                                class="hidden lg:flex items-center gap-1.5 px-3.5 py-2 rounded-full app-text-xs font-medium border border-black/15 hover:border-[#0066cc] shrink-0 cursor-pointer">
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 17h16M9 4v6m6 4v6"/>
+                            </svg>
+                            <span x-show="desktopFiltersOpen" x-cloak>{{ __('Скрыть фильтры') }}</span>
+                            <span x-show="!desktopFiltersOpen" x-cloak>{{ __('Показать фильтры') }}</span>
+                        </button>
+
                         <!-- Кнопка скидок -->
                         <a href="{{ $discountToggleUrl ?? request()->fullUrlWithQuery(['discount' => empty($filters['discount']) ? 1 : null, 'page' => null]) }}"
                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full app-text-xs font-medium border transition-colors shrink-0 {{ !empty($filters['discount']) ? 'bg-red-600 text-white border-red-600' : 'bg-white text-[#1d1d1f] border-black/15 hover:border-[#0066cc]' }}">

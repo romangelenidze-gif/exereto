@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -54,6 +55,23 @@ class SitemapTest extends TestCase
                 $this->assertContains(url($prefix.$path), $urls);
             }
         }
+    }
+
+    public function test_visible_stock_in_an_inactive_category_does_not_populate_its_parent(): void
+    {
+        $names = ['name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი'];
+        $parent = DB::table('categories')->insertGetId(['slug' => 'shoes'] + $names);
+        $child = DB::table('categories')->insertGetId([
+            'slug' => 'boots', 'parent_id' => $parent, 'is_active' => false,
+        ] + $names);
+        DB::table('feed_products')->insert([
+            'feed' => 'demo', 'sku' => 'BOOT', 'category_id' => $child, 'name' => 'Boot', 'price' => 10,
+            'deep_link' => 'https://example.org/item', 'search_text' => 'boot',
+        ]);
+
+        $slugs = app(FeedCategoryTiles::class)->populatedCategorySlugs();
+        $this->assertNotContains('boots', $slugs);
+        $this->assertNotContains('shoes', $slugs);
     }
 
     public function test_category_stock_is_independent_of_product_limit_and_refreshes_after_restock(): void

@@ -54,6 +54,8 @@ class CatalogListingTest extends TestCase
         foreach (['clothing', 'shoes'] as $slug) {
             $path = '/ru/category/kids-'.$slug;
             $this->get($path)->assertOk()->assertViewHas('categoryCanonical', url($path))
+                ->assertSee('id="catalog-results" data-filters="open"', false)
+                ->assertSee('aria-controls="catalog-sidebar-slot"', false)
                 ->assertViewHas('categoryRobots', 'index, follow')
                 ->assertDontSee('id="ex-messenger-links"', false);
             $this->getJson($path.'?genders[]=men')->assertOk()->assertJsonPath('pagination.total', 1)

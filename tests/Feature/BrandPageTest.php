@@ -98,6 +98,9 @@ class BrandPageTest extends TestCase
         $this->app->instance(FeedCategoryTiles::class, $tiles);
         $response = $this->get('/ka/brand/nike')->assertOk()
             ->assertSee('id="brand-showcase-slot" data-department=""', false)
+            ->assertSee('id="catalog-results" data-filters="closed"', false)
+            ->assertSee('aria-controls="catalog-sidebar-slot"', false)
+            ->assertSee('ფილტრების ჩვენება')
             ->assertSee('href="'.url('/ka/brand/nike').'?category=shoes"', false)
             ->assertSee('height="114"', false)
             ->assertSee('href="'.url('/ka/brand/nike').'?discount=1"', false)
@@ -121,6 +124,8 @@ class BrandPageTest extends TestCase
         $this->get($path, ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'])->assertOk()->assertViewHas('categoryRobots', 'noindex, follow')
             ->assertViewHas('categoryCanonical', url('/ru/brand/guess'))
             ->assertSee('id="brand-showcase-slot" data-department="shoes"', false)
+            ->assertSee('id="catalog-results" data-filters="open"', false)
+            ->assertSee('Скрыть фильтры')
             ->assertSee('href="'.url('/ru/brand/guess').'"', false)
             ->assertViewHas('nextPageUrl', url('/ru/brand/guess').'?category=shoes&page=2')
             ->assertSee('name="category" value="shoes"', false)->assertSee('Обувь')

@@ -94,6 +94,7 @@
         !empty($filters['max_price']) => '≤ ' . $currency->formatRawInt($filters['max_price']),
         default => '',
     };
+    $desktopFiltersOpen = !isset($brandSlug) || !empty($brandCategory);
     $activeFiltersCount = count($filters['brands'] ?? [])
         + count($filters['stores'] ?? [])
         + count($filters['genders'] ?? [])
@@ -107,6 +108,24 @@
 @once
 <style>
     [x-cloak] { display: none !important; }
+    @media (min-width: 64rem) {
+        #catalog-results[data-filters="closed"] {
+            grid-template-columns: minmax(0, 1fr);
+            --catalog-columns: 4;
+        }
+        #catalog-results[data-filters="closed"] > .catalog-filters {
+            display: none;
+        }
+        #catalog-results[data-filters="closed"] #apple-product-grid {
+            grid-template-columns: repeat(var(--catalog-columns), minmax(0, 1fr));
+        }
+    }
+    @media (min-width: 80rem) {
+        #catalog-results[data-filters="closed"] { --catalog-columns: 5; }
+    }
+    @media (min-width: 96rem) {
+        #catalog-results[data-filters="closed"] { --catalog-columns: 6; }
+    }
     .ex-swap-bar {
         position: fixed;
         top: 0;
@@ -209,6 +228,13 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         };
 
         requestAnimationFrame(() => {
+            if (ctrl.signal.aborted) return;
+            const brand = document.getElementById('brand-showcase-slot');
+            const nextBrand = doc.getElementById('brand-showcase-slot');
+            if (brand && nextBrand && brand.dataset.department !== nextBrand.dataset.department) {
+                brand.dataset.department = nextBrand.dataset.department;
+                ctx.desktopFiltersOpen = Boolean(brand.dataset.department);
+            }
             swapIfFound('brand-showcase-slot', 'data-links');
             swapIfFound('catalog-count-slot', null);
             swapIfFound('catalog-subcategories-slot', 'data-sub-sig');
@@ -254,6 +280,7 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         filtering: false,
         filterAbortCtrl: null,
         mobileFiltersOpen: false,
+        desktopFiltersOpen: @js($desktopFiltersOpen),
         showAllBrands: false,
         showAllStores: false,
         expandedTagGroups: {},
@@ -526,7 +553,9 @@ window.__exeretoCatalogSwap = async function (ctx, targetUrl, pushHistory) {
         @endisset
 
         <!-- Двухколоночная сетка на всю ширину: Слева сайдбар (десктоп), Справа подкатегории + выдача -->
-        <div id="catalog-results" class="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 xl:gap-8 items-start">
+        <div id="catalog-results" data-filters="{{ $desktopFiltersOpen ? 'open' : 'closed' }}"
+             :data-filters="desktopFiltersOpen ? 'open' : 'closed'"
+             class="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 xl:gap-8 items-start">
 
             @include('public.partials.catalog.filters-sidebar')
 

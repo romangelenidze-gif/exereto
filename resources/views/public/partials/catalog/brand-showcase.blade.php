@@ -60,22 +60,6 @@
             gap: 32px;
             padding-top: 20px;
         }
-        #brand-showcase-slot[data-department=""] + #catalog-results {
-            grid-template-columns: minmax(0, 1fr);
-            --brand-columns: 4;
-        }
-        #brand-showcase-slot[data-department=""] + #catalog-results > .catalog-filters {
-            display: none;
-        }
-        #brand-showcase-slot[data-department=""] + #catalog-results #apple-product-grid {
-            grid-template-columns: repeat(var(--brand-columns), minmax(0, 1fr));
-        }
-    }
-    @media (min-width: 80rem) {
-        #brand-showcase-slot[data-department=""] + #catalog-results { --brand-columns: 5; }
-    }
-    @media (min-width: 96rem) {
-        #brand-showcase-slot[data-department=""] + #catalog-results { --brand-columns: 6; }
     }
 </style>
 @endpush

@@ -113,9 +113,11 @@ class FeedCategoryTiles
     /** @return list<string> */
     public function populatedCategorySlugs(): array
     {
-        $stock = $this->baseActiveQuery()->where('cascade_hidden', false)
-            ->whereColumn('feed_products.category_id', 'categories.id')->selectRaw('1');
-        $ids = Category::query()->where('is_active', true)->whereExists($stock)->pluck('id');
+        $ids = $this->baseActiveQuery()
+            ->where('cascade_hidden', false)
+            ->whereNotNull('category_id')
+            ->distinct()
+            ->pluck('category_id');
         $ancestors = Category::ancestorSlugsMap(fresh: true);
         $slugs = [];
         foreach ($ids as $id) {
