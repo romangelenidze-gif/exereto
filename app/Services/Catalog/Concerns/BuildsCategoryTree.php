@@ -613,7 +613,7 @@ trait BuildsCategoryTree
         try {
             $this->warmingCategories = $this->readCategoriesMap();
             $this->warmCatalogVersion($nextVersion);
-            Cache::put("catalog.size_prices.v1.{$nextVersion}", $this->buildSizePriceOverrides(), now()->addHours(self::CACHE_HOURS));
+            Cache::put("catalog.size_prices.v2.{$nextVersion}", $this->buildSizePriceOverrides(), now()->addHours(self::CACHE_HOURS));
             if (! Cache::put($this->categoriesMapKey($nextVersion), $this->warmingCategories, now()->addHours(self::CACHE_HOURS))) {
                 throw new \RuntimeException('Не удалось сохранить дерево категорий.');
             }

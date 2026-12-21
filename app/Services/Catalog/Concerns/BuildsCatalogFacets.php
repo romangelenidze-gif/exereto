@@ -222,6 +222,7 @@ trait BuildsCatalogFacets
                 }
             }
 
+            $dist['feed'] = $this->adjustSizeStoreCounts($query, $filters, $dist['feed']);
             $formatted = $this->formatFacetDistribution(
                 $dist['brand'], $dist['gender'] ?? [], $dist['colour_main'],
                 $dist['sizes_list'] ?? [], $filters, $profile, $dist['feed']
@@ -239,6 +240,48 @@ trait BuildsCatalogFacets
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /** @param array<string,int> $counts
+     * @return array<string,int>
+     */
+    private function adjustSizeStoreCounts(CatalogIndexQuery $query, array $filters, array $counts): array
+    {
+        $groups = [];
+        foreach ($this->offersForSize($filters['size'] ?? '') as [$id, $base, $leader, $available, , $price, $feed]) {
+            if ($available) {
+                $groups[$id][$leader] = $base;
+            }
+            $groups[$id][$feed] = min($price, $groups[$id][$feed] ?? INF);
+        }
+        if ($groups === []) {
+            return $counts;
+        }
+
+        $min = (float) ($filters['min_price'] ?? 0);
+        $max = (float) ($filters['max_price'] ?? 0);
+        $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
+        $condition = $query->filter([...$filters, 'min_price' => null, 'max_price' => null, 'without_stores' => null], 'stores');
+        foreach (array_chunk(array_keys($groups), 500) as $ids) {
+            $result = $this->meiliIndex()->search($query->text, [
+                'filter' => $condition.' AND id IN ['.implode(',', $ids).']',
+                'matchingStrategy' => 'all', 'limit' => count($ids), 'attributesToRetrieve' => ['id', 'feed'],
+            ]);
+            foreach (is_object($result) ? $result->getHits() : ($result['hits'] ?? []) as $hit) {
+                $prices = $groups[$hit['id']];
+                $leader = $hit['feed'];
+                if ($matches(min($prices))) {
+                    $counts[$leader] = max(0, ($counts[$leader] ?? 0) - 1);
+                }
+                foreach ($prices as $feed => $price) {
+                    if ($matches($price)) {
+                        $counts[$feed] = ($counts[$feed] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        return $counts;
     }
 
     /**

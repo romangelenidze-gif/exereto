@@ -109,10 +109,13 @@ trait BuildsCatalogQueries
     {
         $q = clone $query;
 
-        if ($except !== 'price' && (($filters['min_price'] ?? 0) > 0 || ($filters['max_price'] ?? 0) > 0)) {
-            if ($except !== 'size') {
-                $filters = $this->withSizePriceExceptions($filters);
+        if ($except !== 'size') {
+            $filters = $this->withSizePriceExceptions($filters);
+            if ($except === 'stores') {
+                $filters = $filters['without_stores'] ?? $filters;
             }
+        }
+        if ($except !== 'price' && (($filters['min_price'] ?? 0) > 0 || ($filters['max_price'] ?? 0) > 0)) {
             $q->where(function (Builder $prices) use ($filters): void {
                 if (($filters['min_price'] ?? 0) > 0) {
                     $prices->where('price', '>=', (float) $filters['min_price']);
@@ -138,7 +141,15 @@ trait BuildsCatalogQueries
         }
 
         if ($except !== 'stores' && ! empty($filters['stores'])) {
-            $q->whereIn('feed', (array) $filters['stores']);
+            $q->where(function (Builder $stores) use ($filters): void {
+                $stores->whereIn('feed', (array) $filters['stores']);
+                if (! empty($filters['store_exclude'])) {
+                    $stores->whereIntegerNotInRaw('id', $filters['store_exclude']);
+                }
+                if (! empty($filters['store_include'])) {
+                    $stores->orWhereIntegerInRaw('id', $filters['store_include']);
+                }
+            });
         }
 
         if ($except !== 'genders' && ! empty($filters['genders'])) {
@@ -170,12 +181,24 @@ trait BuildsCatalogQueries
         $size = trim((string) ($filters['size'] ?? ''));
         $min = max(0, (float) ($filters['min_price'] ?? 0));
         $max = (float) ($filters['max_price'] ?? 0);
-        if ($size === '' || ($min <= 0 && $max <= 0)) {
+        $stores = (array) ($filters['stores'] ?? []);
+        if ($size === '' || ($min <= 0 && $max <= 0 && $stores === [])) {
             return $filters;
         }
 
+        if ($stores !== []) {
+            $filters['without_stores'] = $this->withSizePriceExceptions([...$filters, 'stores' => []]);
+        }
         $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
-        foreach ($this->sizePriceOverrides($size) as $id => [$base, $price]) {
+        foreach ($this->sizePriceOverrides($size, $stores) as $id => [$base, $price, $offerId, $leaderSelected]) {
+            if ($offerId === null) {
+                $filters['store_exclude'][] = $id;
+
+                continue;
+            }
+            if (! $leaderSelected) {
+                $filters['store_include'][] = $id;
+            }
             if ($matches($base) !== $matches($price)) {
                 $filters[$matches($price) ? 'include_ids' : 'exclude_ids'][] = $id;
             }
@@ -184,16 +207,43 @@ trait BuildsCatalogQueries
         return $filters;
     }
 
-    /** @return array<int, array{float, float, int}> Leader ID => [base price, size price, matching offer ID]. */
-    private function sizePriceOverrides(string $size): array
+    /** @return array<int, array{float, float, ?int, bool}> Leader ID => [base price, size price, matching offer ID, leader selected]. */
+    private function sizePriceOverrides(string $size, array $stores = []): array
     {
-        $key = 'catalog.size_prices.v1.'.$this->catalogVersion();
+        $overrides = [];
+        foreach ($this->offersForSize($size) as [$id, $base, $leaderFeed, $leaderHasSize, $offerId, $price, $feed]) {
+            $leaderSelected = $stores === [] || in_array($leaderFeed, $stores, true);
+            if ($leaderSelected && $leaderHasSize) {
+                continue;
+            }
+            if ($stores !== [] && ! in_array($feed, $stores, true)) {
+                if ($leaderSelected) {
+                    $overrides[$id] ??= [$base, INF, null, true];
+                }
+
+                continue;
+            }
+            if ($price < ($overrides[$id][1] ?? INF)) {
+                $overrides[$id] = [$base, $price, $offerId, $leaderSelected];
+            }
+        }
+
+        return $overrides;
+    }
+
+    /** @return list<array{int, float, string, bool, int, float, string}> */
+    private function offersForSize(string $size): array
+    {
+        if ($size === '') {
+            return [];
+        }
+        $key = 'catalog.size_prices.v2.'.$this->catalogVersion();
         $prices = Cache::memo()->remember($key, now()->addHours(self::CACHE_HOURS), $this->buildSizePriceOverrides(...));
 
         return $prices[$size] ?? [];
     }
 
-    /** @return array<string|int, array<int, array{float, float, int}>> */
+    /** @return array<string|int, list<array{int, float, string, bool, int, float, string}>> */
     private function buildSizePriceOverrides(): array
     {
         $offers = FeedProduct::query()->from('feed_products as offer')
@@ -202,16 +252,15 @@ trait BuildsCatalogQueries
             ->where('leader.cascade_hidden', false)->where('leader.is_active', true)->where('leader.in_stock', true)
             ->where('offer.cascade_hidden', true)->where('offer.is_active', true)->where('offer.in_stock', true)
             ->whereNotNull('offer.sizes')->whereNotNull('leader.group_sizes')
-            ->select(['offer.id', 'offer.in_stock', 'offer.sizes', 'offer.price', 'leader.id as leader_id',
+            ->select(['offer.id', 'offer.feed', 'leader.feed as leader_feed', 'offer.in_stock', 'offer.sizes', 'offer.price', 'leader.id as leader_id',
                 'leader.price as base_price', 'leader.sizes as leader_sizes']);
         $prices = [];
         foreach ($offers->cursor() as $offer) {
             $leader = (new FeedProduct)->setRawAttributes(['in_stock' => true, 'sizes' => $offer->leader_sizes]);
-            foreach (array_diff($offer->extractInStockSizeLabels(), $leader->extractInStockSizeLabels()) as $label) {
-                $id = (int) $offer->leader_id;
-                if ($offer->price < ($prices[$label][$id][1] ?? INF)) {
-                    $prices[$label][$id] = [(float) $offer->base_price, $offer->price, (int) $offer->id];
-                }
+            $leaderSizes = $leader->extractInStockSizeLabels();
+            foreach ($offer->extractInStockSizeLabels() as $label) {
+                $prices[$label][] = [(int) $offer->leader_id, (float) $offer->base_price, $offer->leader_feed,
+                    in_array($label, $leaderSizes, true), (int) $offer->id, $offer->price, $offer->feed];
             }
         }
 

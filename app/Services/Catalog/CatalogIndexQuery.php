@@ -69,6 +69,9 @@ final readonly class CatalogIndexQuery
     private function buildUserFilterClauses(array $filters, ?string $except): array
     {
         $clauses = [];
+        if ($except === 'stores') {
+            $filters = $filters['without_stores'] ?? $filters;
+        }
 
         if ($except !== 'price') {
             if (! empty($filters['min_price']) && (float) $filters['min_price'] > 0) {
@@ -96,7 +99,14 @@ final readonly class CatalogIndexQuery
         }
 
         if ($except !== 'stores' && ! empty($filters['stores'])) {
-            $clauses[] = self::meiliIn('feed', (array) $filters['stores']);
+            $storeClause = self::meiliIn('feed', (array) $filters['stores']);
+            if ($except !== 'size' && ! empty($filters['store_exclude'])) {
+                $storeClause .= ' AND id NOT IN ['.implode(',', array_map('intval', $filters['store_exclude'])).']';
+            }
+            if ($except !== 'size' && ! empty($filters['store_include'])) {
+                $storeClause = '(('.$storeClause.') OR id IN ['.implode(',', array_map('intval', $filters['store_include'])).'])';
+            }
+            $clauses[] = $storeClause;
         }
 
         if ($except !== 'genders' && ! empty($filters['genders'])) {

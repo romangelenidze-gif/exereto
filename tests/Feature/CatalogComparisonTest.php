@@ -64,6 +64,65 @@ class CatalogComparisonTest extends TestCase
         $this->assertStringContainsString('/LARGE', $result[0]['product_url']);
     }
 
+    public function test_store_size_and_price_must_match_one_available_offer(): void
+    {
+        config(['scout.driver' => 'null']);
+        $this->sizeOffers();
+        $path = '/product-search?size=42&stores[]=';
+        foreach (['adidas', 'modivo', 'answear', 'notos&max_price=80'] as $selection) {
+            $this->getJson($path.$selection)->assertOk()->assertJsonPath('pagination.total', 0);
+        }
+        $card = $this->get($path.'notos&min_price=90&max_price=100')->assertOk()->viewData('products')[0];
+        $this->assertSame(95.0, $card['price']);
+        $this->assertStringContainsString('/LARGE', $card['product_url']);
+        $this->getJson($path.'adidas&stores[]=notos')->assertOk()->assertJsonPath('pagination.total', 1);
+    }
+
+    public function test_store_selection_changes_the_price_when_both_stores_have_the_size(): void
+    {
+        config(['scout.driver' => 'null']);
+        $id = $this->sizeOffers();
+        DB::table('feed_products')->where('id', $id)->update(['sizes' => '["40","42"]']);
+        $path = '/product-search?size=42&stores[]=notos';
+        $this->getJson($path.'&max_price=80')->assertOk()->assertJsonPath('pagination.total', 0);
+        $this->assertSame(95.0, $this->get($path)->assertOk()->viewData('products')[0]['price']);
+        $this->assertSame(70.0, $this->get($path.'&stores[]=adidas')->assertOk()->viewData('products')[0]['price']);
+    }
+
+    public function test_size_facet_counts_the_store_that_actually_sells_the_size(): void
+    {
+        $id = $this->sizeOffers();
+        $this->index->method('search')->willReturnCallback(
+            static function (string $text, array $params) use ($id): array {
+                if (isset($params['facets'])) {
+                    return ['facetDistribution' => ['feed' => ['adidas' => 1]]];
+                }
+
+                return ['hits' => [['id' => $id, 'feed' => 'adidas']]];
+            }
+        );
+        $facets = $this->tiles->buildFacetsForSearch('', ['size' => '42', 'min_price' => 90]);
+        $this->assertSame(['notos' => 1], array_column($facets['stores'], 'count', 'code'));
+    }
+
+    public function test_index_applies_store_exceptions_before_pagination(): void
+    {
+        $id = $this->sizeOffers();
+        $calls = [];
+        $this->index->expects($this->exactly(2))->method('search')->willReturnCallback(
+            static function (string $text, array $params) use (&$calls): array {
+                $calls[] = $params['filter'];
+
+                return ['hits' => [], 'totalHits' => 0];
+            }
+        );
+        $this->getJson('/product-search?size=42&stores[]=adidas')->assertOk();
+        $this->getJson('/product-search?size=42&stores[]=notos&min_price=90')->assertOk();
+        $this->assertStringContainsString('feed IN ["adidas"] AND id NOT IN ['.$id.']', $calls[0]);
+        $this->assertStringContainsString('((feed IN ["notos"]) OR id IN ['.$id.'])', $calls[1]);
+        $this->assertStringContainsString("((price >= 90) OR id IN [{$id}])", $calls[1]);
+    }
+
     public function test_size_price_corrections_apply_to_index_results_before_pagination(): void
     {
         $id = $this->sizeOffers();

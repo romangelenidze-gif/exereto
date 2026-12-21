@@ -73,7 +73,8 @@ trait PaginatesCatalog
         $matchingOffers = [];
         $overrides = [];
         if ($size !== '' && $rows !== []) {
-            $overrides = array_intersect_key($this->sizePriceOverrides($size), array_flip(array_column($rows, 'id')));
+            $stores = $this->meiliContexts[$filteredBase]['user_filters']['stores'] ?? [];
+            $overrides = array_intersect_key($this->sizePriceOverrides($size, $stores), array_flip(array_column($rows, 'id')));
             if ($overrides !== []) {
                 $matchingOffers = FeedProduct::query()->active()->where('in_stock', true)
                     ->whereKey(array_column($overrides, 2))->get(FeedProduct::CARD_COLUMNS)->keyBy('id');
