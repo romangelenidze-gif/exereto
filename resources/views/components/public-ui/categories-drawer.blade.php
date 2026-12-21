@@ -83,53 +83,7 @@
         ></div>
 
         <div x-show="categoriesDrawerOpen"
-             x-data="{
-                activeTab: 'all',
-                openDept: null,
-                tree: @js($treeByGender),
-                get departments() {
-                    return this.tree[this.activeTab] || [];
-                },
-                switchTab(key) {
-                    this.activeTab = key;
-                    this.openDept = null;
-                    this.$nextTick(() => {
-                        if (this.$refs.scrollContainer) {
-                            this.$refs.scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
-                        }
-                    });
-                },
-                toggleDept(slug, cardEl) {
-                    const isOpening = this.openDept !== slug;
-                    this.openDept = isOpening ? slug : null;
-                    if (isOpening && cardEl) {
-                        setTimeout(() => {
-                            if (this.openDept === slug) {
-                                this.focusCard(cardEl);
-                            }
-                        }, 220);
-                    }
-                },
-                focusCard(cardEl) {
-                    const container = this.$refs.scrollContainer;
-                    if (!container || !cardEl) return;
-
-                    const cRect = container.getBoundingClientRect();
-                    const elRect = cardEl.getBoundingClientRect();
-                    const elTop = elRect.top - cRect.top + container.scrollTop;
-                    const elBottom = elTop + elRect.height;
-                    const visibleBottom = container.scrollTop + container.clientHeight;
-
-                    if (elBottom > visibleBottom - 16) {
-                        const targetTop = elRect.height >= container.clientHeight - 24
-                            ? elTop - 12
-                            : Math.min(elTop - 12, elBottom - container.clientHeight + 24);
-                        container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-                    } else if (elTop < container.scrollTop + 8) {
-                        container.scrollTo({ top: Math.max(0, elTop - 12), behavior: 'smooth' });
-                    }
-                }
-             }"
+             x-data="categoriesDrawer(@js($treeByGender))"
              x-transition:enter="transition-transform ease-out duration-300"
              x-transition:enter-start="translate-y-full sm:translate-y-0 sm:translate-x-full"
              x-transition:enter-end="translate-y-0 sm:translate-x-0"

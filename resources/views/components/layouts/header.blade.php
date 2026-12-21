@@ -5,37 +5,7 @@
 @endphp
 
 <header class="sticky top-0 lg:static z-40 text-[#1d1d1f] w-full transition-transform duration-300 ease-out will-change-transform"
-        x-data="{
-            hidden: false,
-            scrolled: false,
-            lastY: 0,
-            onScroll() {
-                if (window.innerWidth >= 1024) {
-                    this.hidden = false;
-                    this.scrolled = false;
-                    return;
-                }
-
-                const y = Math.max(0, window.scrollY || window.pageYOffset);
-                this.scrolled = y > 8;
-
-                const inputFocused = document.activeElement
-                    && document.activeElement.tagName === 'INPUT'
-                    && this.$el.contains(document.activeElement);
-
-                if (y <= 112 || categoriesDrawerOpen || searchOpen || localeSheetOpen || inputFocused) {
-                    this.hidden = false;
-                    this.lastY = y;
-                    return;
-                }
-
-                const delta = y - this.lastY;
-                if (Math.abs(delta) < 10) return;
-
-                this.hidden = delta > 0;
-                this.lastY = y;
-            }
-        }"
+        x-data="siteHeader()"
         @scroll.window.passive="onScroll()"
         @resize.window.passive="if (window.innerWidth >= 1024) { hidden = false; scrolled = false; }"
         :class="[

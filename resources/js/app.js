@@ -6,6 +6,10 @@ import { alertChannelsCard } from './alpine/alertChannelsCard';
 import { catalogListing } from './alpine/catalogListing';
 import { productGallery } from './alpine/productGallery';
 import { storeOffers } from './alpine/storeOffers';
+import { registerDrawerHistory } from './alpine/drawerHistory';
+import { siteNavigation, siteHeader, categoriesDrawer } from './alpine/siteNavigation';
+import { brandsDrawer } from './alpine/brandsDrawer';
+import { searchSheet } from './alpine/searchSheet';
 
 // Вычисление ширины скроллбара для десктопа без Forced Reflow на первом рендере
 let scrollbarRaf = null;
@@ -173,36 +177,12 @@ document.addEventListener('click', async (e) => {
 });
 
 registerFavoritesStore(Alpine);
-function trackDrawer(name, watch, setOpen) {
-    let active = history.state?.exeretoDrawer === name;
-    if (active) setOpen(true);
-
-    watch((open) => {
-        if (open === active) return;
-        active = open;
-        if (open) {
-            history.pushState({ ...history.state, exeretoDrawer: name }, '');
-            drawerEntry = name;
-        } else if (history.state?.exeretoDrawer === name) {
-            history.back();
-        }
-    });
-
-    window.addEventListener('popstate', (event) => {
-        const next = event.state?.exeretoDrawer === name;
-        if (next === active) return;
-        active = next;
-        setOpen(next);
-    });
-}
-
-let drawerEntry = history.state?.exeretoDrawer;
-window.addEventListener('popstate', (event) => {
-    if (drawerEntry || event.state?.exeretoDrawer) event.drawerNavigation = true;
-    drawerEntry = event.state?.exeretoDrawer;
-}, true);
-
-window.trackDrawer = trackDrawer;
+registerDrawerHistory();
+Alpine.data('siteNavigation', siteNavigation);
+Alpine.data('siteHeader', siteHeader);
+Alpine.data('categoriesDrawer', categoriesDrawer);
+Alpine.data('brandsDrawer', brandsDrawer);
+Alpine.data('searchSheet', searchSheet);
 Alpine.data('priceHistoryModal', priceHistoryModal);
 Alpine.data('alertChannelsCard', alertChannelsCard);
 Alpine.data('catalogListing', catalogListing);
