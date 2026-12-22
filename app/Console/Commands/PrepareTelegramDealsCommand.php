@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\TelegramDealSelection;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -29,8 +30,10 @@ class PrepareTelegramDealsCommand extends Command
             return self::SUCCESS;
         }
 
+        $blocked = ['sending', 'sent', 'unconfirmed'];
         $recent = DB::table('telegram_deal_posts')->where('day', '>=', $now->copy()->subDays(14)->toDateString())
-            ->whereIn('status', ['sending', 'sent', 'unconfirmed'])->get(['price_key', 'product_id']);
+            ->where(fn (Builder $query) => $query->whereIn('status', $blocked)->orWhereIn('facebook_status', $blocked))
+            ->get(['price_key', 'product_id']);
         $keys = $recent->pluck('price_key')->flip();
         $ids = $recent->pluck('product_id')->flip();
         $brands = $stores = $categories = $posts = [];

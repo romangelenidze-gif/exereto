@@ -29,6 +29,8 @@ class SystemMonitorService
         'prices:notify-drops',
         'deals:prepare',
         'deals:publish',
+        'deals:facebook-check',
+        'deals:facebook-publish',
         'img-cache:warm',
         'img-cache:prune',
     ];
@@ -780,6 +782,10 @@ class SystemMonitorService
             'telegram_posts' => Schema::hasTable('telegram_deal_posts')
                 ? DB::table('telegram_deal_posts')->where('day', now('Asia/Tbilisi')->toDateString())
                     ->orderBy('hour')->pluck('status', 'hour')->all()
+                : [],
+            'facebook_posts' => Schema::hasColumn('telegram_deal_posts', 'facebook_status')
+                ? DB::table('telegram_deal_posts')->where('day', now('Asia/Tbilisi')->toDateString())
+                    ->orderBy('hour')->pluck('facebook_status', 'hour')->all()
                 : [],
             'recent_tasks' => $recentTasks,
             'feed_stats' => $this->computeFeedStats(),

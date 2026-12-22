@@ -87,6 +87,13 @@ return [
         ],
     ],
 
+    'facebook_deals' => [
+        'page_id' => env('FACEBOOK_DEALS_PAGE_ID'),
+        'token' => env('FACEBOOK_DEALS_PAGE_TOKEN'),
+        'enabled' => env('FACEBOOK_DEALS_ENABLED', false),
+        'version' => env('FACEBOOK_GRAPH_VERSION', 'v27.0'),
+    ],
+
     'facebook' => [
         'app_id' => env('FACEBOOK_APP_ID'),
     ],

@@ -91,6 +91,16 @@ Schedule::command('deals:publish')
     ->when(static fn (): bool => config('services.telegram_deals.enabled') === true && Cache::has($nightKey))
     ->withoutOverlapping(10);
 
+Schedule::command('deals:facebook-check')->dailyAt('06:20')
+    ->when(static fn (): bool => filled(config('services.facebook_deals.token')))
+    ->withoutOverlapping(5);
+
+Schedule::command('deals:facebook-publish')
+    ->cron('0 '.implode(',', TelegramDealSelection::HOURS).' * * *')
+    ->timezone('Asia/Tbilisi')
+    ->when(static fn (): bool => config('services.facebook_deals.enabled') === true && Cache::has($nightKey))
+    ->withoutOverlapping(10);
+
 Schedule::command('site:warm --keep-existing')
     ->hourlyAt(15)
     ->withoutOverlapping(10)

@@ -292,16 +292,18 @@
         </div>
 
         <div class="ex-cc-card">
-            <strong>Telegram · скидки · сегодня по Тбилиси</strong>
+            <strong>Скидки · сегодня по Тбилиси</strong>
+            @foreach(['telegram' => 'Telegram', 'facebook' => 'Facebook'] as $channel => $label)
             <div class="ex-cc-sub">
-                {{ config('services.telegram_deals.enabled') === true ? 'Публикация включена' : 'Публикация выключена' }}
-                @foreach(($data['telegram_posts'] ?? []) as $hour => $status)
+                {{ $label }} · {{ config("services.{$channel}_deals.enabled") === true ? 'Публикация включена' : 'Публикация выключена' }}
+                @foreach(($data[$channel.'_posts'] ?? []) as $hour => $status)
                     · {{ $hour }}:00 {{ match ($status) {
                         'ready' => 'подготовлено', 'sending' => 'отправляется', 'sent' => 'отправлено',
                         'skipped' => 'пропущено', default => 'отправка не подтверждена',
                     } }}
                 @endforeach
             </div>
+            @endforeach
         </div>
 
         @if(!empty($latestTasks['feeds:sync-all']['stages']))

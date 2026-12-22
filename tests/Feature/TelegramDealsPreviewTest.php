@@ -14,6 +14,65 @@ class TelegramDealsPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function prepareSharedPlan(): void
+    {
+        config([
+            'services.facebook_deals.page_id' => '12345',
+            'services.facebook_deals.token' => 'test-only',
+            'services.facebook_deals.version' => 'v27.0',
+            'services.facebook_deals.enabled' => false,
+            'services.telegram_deals.enabled' => true,
+            'services.telegram_deals.bot_token' => 'demo',
+            'services.telegram_deals.channel' => '@exereto',
+        ]);
+        $this->travelTo(now('UTC')->setTime(6, 5));
+        Cache::put('catalog:post-import:'.today()->toDateString(), true);
+        $this->deal('SHARED', 60, ['name' => 'A & B']);
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->travelTo(now('UTC')->setTime(7, 0));
+    }
+
+    public function test_facebook_check_is_read_only_and_publication_is_independent_and_once_only(): void
+    {
+        Http::fake([
+            'graph.facebook.com/v27.0/me*' => Http::response(['id' => '12345']),
+            'graph.facebook.com/v27.0/12345/photos' => Http::response(['id' => '987']),
+            'api.telegram.org/*' => Http::response(['ok' => true]),
+        ]);
+        $this->prepareSharedPlan();
+        $this->artisan('deals:facebook-publish')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->artisan('deals:facebook-check')->doesntExpectOutputToContain('test-only')->assertSuccessful();
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r): bool => $r->method() === 'GET' && $r->hasHeader('Authorization', 'Bearer test-only'));
+        $this->artisan('deals:publish')->assertSuccessful();
+        config(['services.facebook_deals.enabled' => true]);
+        $this->artisan('deals:facebook-publish')->assertSuccessful();
+        $this->artisan('deals:facebook-publish')->assertSuccessful();
+        Http::assertSentCount(4);
+        Http::assertSent(fn (Request $r): bool => $r->url() === 'https://graph.facebook.com/v27.0/12345/photos'
+            && $r->method() === 'POST' && $r['url'] === 'https://example.test/a.jpg'
+            && str_contains($r['caption'], 'A & B') && ! str_contains($r['caption'], '<b>')
+            && str_contains($r['caption'], '/ka/product/demo/SHARED'));
+        $this->assertDatabaseHas('telegram_deal_posts', ['status' => 'sent', 'facebook_status' => 'sent']);
+    }
+
+    public function test_wrong_page_blocks_facebook_without_blocking_telegram(): void
+    {
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['id' => '999']),
+            'api.telegram.org/*' => Http::response(['ok' => true]),
+        ]);
+        $this->prepareSharedPlan();
+        config(['services.facebook_deals.enabled' => true]);
+        $this->artisan('deals:facebook-publish')->assertFailed();
+        $this->artisan('deals:facebook-publish')->assertSuccessful();
+        $this->artisan('deals:publish')->assertSuccessful();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), '/photos'));
+        $this->assertDatabaseHas('telegram_deal_posts', ['status' => 'sent', 'facebook_status' => 'unconfirmed']);
+    }
+
     public function test_daily_plan_requires_sync_rotates_stores_and_categories_and_sends_only_once(): void
     {
         $this->travelTo(now('UTC')->setTime(6, 5));
