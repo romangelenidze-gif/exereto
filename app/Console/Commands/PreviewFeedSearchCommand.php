@@ -44,6 +44,10 @@ class PreviewFeedSearchCommand extends Command
                 $feed, $stats['created'], $stats['changed'], $stats['unchanged'], $stats['removed'],
                 $stats['read_ms'], $stats['total_ms'], memory_get_peak_usage() / 1048576
             ));
+            $this->line(sprintf(
+                '  prepare=%d ms | load=%d ms document=%d ms compare=%d ms',
+                $stats['prepare_ms'], $stats['load_ms'], $stats['document_ms'], $stats['compare_ms']
+            ));
             foreach ($differences?->counts() ?? [] as $field => $counts) {
                 $label = preg_match('/^[a-zA-Z0-9_]{1,64}$/D', (string) $field) ? $field : '[other]';
                 $this->line("  {$label} | different={$counts['different']} missing={$counts['missing']} extra={$counts['extra']}");

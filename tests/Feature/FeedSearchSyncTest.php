@@ -103,9 +103,11 @@ class FeedSearchSyncTest extends TestCase
         $this->index->expects($this->never())->method('deleteDocuments');
         DB::enableQueryLog();
         $this->artisan('feeds:preview-search unknown')->assertExitCode(2);
-        $this->artisan('feeds:preview-search demo')->expectsOutputToContain('create=1 update=1 unchanged=1 delete=1')->assertSuccessful();
+        $this->artisan('feeds:preview-search demo')->expectsOutputToContain('create=1 update=1 unchanged=1 delete=1')
+            ->expectsOutputToContain('document=')->assertSuccessful();
         $sql = implode(' ', array_column(DB::getQueryLog(), 'query'));
         $this->assertDoesNotMatchRegularExpression('/\b(insert|update|delete|deep_link|merchant_url)\b/i', $sql);
+        $this->assertDoesNotMatchRegularExpression('/select "id" from "feed_products"/i', $sql);
     }
 
     public function test_field_preview_counts_only_changed_documents_without_exposing_values(): void
@@ -189,6 +191,7 @@ class FeedSearchSyncTest extends TestCase
                 $sum += $stats[$phase];
             }
             self::assertEqualsWithDelta($stats['total_ms'], $sum, 2);
+            self::assertLessThanOrEqual($stats['prepare_ms'] + 2, $stats['load_ms'] + $stats['document_ms'] + $stats['compare_ms']);
 
             return true;
         }));

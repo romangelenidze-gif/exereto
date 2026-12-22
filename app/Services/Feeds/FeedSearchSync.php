@@ -28,13 +28,13 @@ class FeedSearchSync
         Log::info('Feed search sync', ['feed' => $feed] + $stats + ['sample' => $sample->summary()]);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,load_ms:int,document_ms:int,compare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     public function preview(string $feed, ?FeedSearchDifferences $differences = null): array
     {
         return $this->reconcile($feed, preview: true, differences: $differences);
     }
 
-    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
+    /** @return array{created:int,changed:int,unchanged:int,size_order_only:int,removed:int,read_ms:int,prepare_ms:int,load_ms:int,document_ms:int,compare_ms:int,submit_ms:int,wait_ms:int,remove_ms:int,total_ms:int} */
     private function reconcile(string $feed, bool $preview, ?FeedSearchDifferences $differences = null): array
     {
         $started = hrtime(true);
@@ -50,11 +50,18 @@ class FeedSearchSync
             $batch = [];
             $tasks = [];
             $batchSize = $this->batchSize();
+            $loadNs = $documentNs = $compareNs = 0;
+            $loadStart = hrtime(true);
             foreach ($this->activeBatches($feed, visibleOnly: true) as $products) {
+                $loadNs += hrtime(true) - $loadStart;
                 $documentCache = [];
                 foreach ($products as $product) {
+                    $documentStart = hrtime(true);
                     $document = $product->searchDocument($documentCache);
+                    $compareStart = hrtime(true);
+                    $documentNs += $compareStart - $documentStart;
                     $status = $snapshot->compare($document);
+                    $compareNs += hrtime(true) - $compareStart;
                     $stats[$status]++;
                     if ($preview || $status === 'unchanged') {
                         continue;
@@ -67,7 +74,9 @@ class FeedSearchSync
                         $batch = [];
                     }
                 }
+                $loadStart = hrtime(true);
             }
+            $loadNs += hrtime(true) - $loadStart;
 
             // Confirm all replacements before removing any previously visible products.
             if ($batch !== []) {
@@ -94,6 +103,9 @@ class FeedSearchSync
                 'size_order_only' => $snapshot->sizeOrderOnly(),
                 'removed' => count($remove),
                 'prepare_ms' => (int) round(($waitStart - $readEnd - $submitNs) / 1e6),
+                'load_ms' => (int) round($loadNs / 1e6),
+                'document_ms' => (int) round($documentNs / 1e6),
+                'compare_ms' => (int) round($compareNs / 1e6),
                 'submit_ms' => (int) round($submitNs / 1e6),
                 'wait_ms' => (int) round(($removeStart - $waitStart) / 1e6),
                 'remove_ms' => (int) round(($finished - $removeStart) / 1e6),
@@ -113,13 +125,20 @@ class FeedSearchSync
     private function activeBatches(string $feed, bool $visibleOnly): Generator
     {
         $active = FeedProduct::query()->where('feed', $feed)->active();
-        $ids = (clone $active)->toBase()->select('id')->lazyById(self::ID_WINDOW)->pluck('id');
         if ($visibleOnly) {
             $active->where('cascade_hidden', false)->select(FeedProduct::SEARCH_COLUMNS);
         }
-        foreach ($ids->chunk($this->batchSize()) as $batch) {
-            yield (clone $active)->whereKey($batch->all())->orderBy('id')->get();
-        }
+        $batchSize = $this->batchSize();
+        $lastId = null;
+        do {
+            $products = (clone $active)->forPageAfterId($batchSize, $lastId)->get();
+            if ($products->isEmpty()) {
+                return;
+            }
+            $lastId = $products->last()->getKey();
+            $hasMore = $products->count() === $batchSize;
+            yield $products;
+        } while ($hasMore);
     }
 
     private function syncViaScout(string $feed): void
