@@ -2,7 +2,7 @@
 
 return [
     'title' => 'Terms of Service',
-    'updated' => 'Last updated: November 26, 2026',
+    'updated' => 'Last updated: December 22, 2026',
     'items' => [
         [
             'title' => '1. Overview and Platform Status',
@@ -33,7 +33,11 @@ return [
             'text' => 'The Platform is provided on an "as is" and "as available" basis. Automated bulk data extraction (scraping), abusive traffic, or interference with Platform infrastructure is strictly prohibited. The Exereto Project Administration is not responsible for the content, availability, privacy practices, product quality, or fulfillment performed by third-party retailers or independent logistics providers chosen by the user.',
         ],
         [
-            'title' => '8. Amendments and Contact Information',
+            'title' => '8. Offers on Facebook and Telegram',
+            'text' => 'Exereto automatically shares selected offers on Facebook and Telegram. Prices, discounts and availability may change after publication. Amounts marked ≈ in Georgian lari are estimates. Check the final price, delivery costs and availability with the retailer before ordering. Exereto may earn a commission on purchases through partner links.',
+        ],
+        [
+            'title' => '9. Amendments and Contact Information',
             'text' => 'We reserve the right to update these Terms of Service at any time by posting the revised version on this page. For general inquiries, legal notices, or rights-holder requests, please contact us at info@exereto.com.',
         ],
     ],

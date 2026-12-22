@@ -2,7 +2,7 @@
 
 return [
     'title' => 'Privacy Policy',
-    'updated' => 'Last updated: December 5, 2026',
+    'updated' => 'Last updated: December 22, 2026',
     'items' => [
         [
             'title' => '1. Data Controller and Data Minimization',
@@ -33,7 +33,11 @@ return [
             'text' => 'You can withdraw consent and disable alerts at any time: via the 1-click unsubscribe link in every email (no login required), by sending /stop to our Telegram bot, or using the channel toggles on the Favorites and Profile pages. Under Arts. 15–22 GDPR, you have the right to access, rectify, and erase your personal data (right to erasure, Art. 17): the "Delete account" button in Profile and Favorites permanently removes your user account, customer profile, favorites, and all notification subscriptions. You also have the right to lodge a complaint with a supervisory authority, including the Hellenic Data Protection Authority (HDPA — www.dpa.gr) or the Personal Data Protection Service of Georgia.',
         ],
         [
-            'title' => '8. Privacy Contact',
+            'title' => '8. Facebook, Telegram and support messages',
+            'text' => 'Exereto uses a Page ID and access token to publish offers on its Facebook Page via the Meta Graph API. We send product photos or image links, offer details and product links to Facebook and Telegram. These posts do not include subscriber data. If you contact us via Messenger or Telegram, our team uses your visible profile details, messages and attachments to respond. Each platform also processes data under its own privacy policy. To request deletion of data held by Exereto, email info@exereto.com with the platform name, your profile link or username and the approximate date of contact. Never send passwords or access tokens.',
+        ],
+        [
+            'title' => '9. Privacy Contact',
             'text' => 'To exercise your rights or ask questions about this Privacy Policy, contact Exereto at: info@exereto.com.',
         ],
     ],
