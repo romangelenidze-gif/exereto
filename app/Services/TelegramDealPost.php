@@ -32,9 +32,6 @@ final class TelegramDealPost
             "წინა ფასი <s>{$previous}</s>",
             "✨ დაზოგე {$saving}",
         ];
-        if ($showGel) {
-            $lines[] = "EUR/GEL · NBG · {$rateDate}";
-        }
 
         return implode("\n", $lines);
     }

@@ -46,7 +46,8 @@ class TelegramDealsPreviewTest extends TestCase
         Http::assertSentCount(1);
         Http::assertSent(fn (Request $request): bool => $request['chat_id'] === '123'
             && $request['photo'] === 'https://example.test/a.jpg'
-            && str_contains($request['caption'], '210.00 ₾')
+            && str_contains($request['caption'], '≈ 210.00 ₾')
+            && ! str_contains($request['caption'], 'NBG')
             && str_contains($request['caption'], 'A &amp; B')
             && str_ends_with($request['reply_markup']['inline_keyboard'][0][0]['url'], '/ka/product/demo/GOOD'));
     }
