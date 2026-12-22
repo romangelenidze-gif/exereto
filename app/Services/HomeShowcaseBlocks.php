@@ -99,6 +99,11 @@ class HomeShowcaseBlocks
                 ->where('discount_percent', '>', 0)
                 ->count();
         }
+        $kidsTotal = 0;
+        if (! empty($sections['kids_fashion'])) {
+            $kidsDepartments = $this->categoryTiles->getTreeByGender()['kids'] ?? [];
+            $kidsTotal = (int) (collect($kidsDepartments)->firstWhere('slug', 'clothing')['count'] ?? 0);
+        }
         $toysTotal = $tileCount('toys');
         $techTotal = $tileCount('tech');
 
@@ -136,7 +141,7 @@ class HomeShowcaseBlocks
                 'layout' => 'strip',
                 'title' => __('Детская мода'),
                 'subtitle' => __('Популярная детская одежда и обувь от проверенных брендов'),
-                'cta' => __('Детская одежда'),
+                'cta' => $formatCta($kidsTotal),
                 'url' => $kidsUrl,
             ],
             'toys' => [

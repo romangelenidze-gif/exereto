@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Http\Controllers\HomeController;
 use App\Services\FeedCategoryTiles;
+use App\Services\HomeShowcaseService;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Cache;
@@ -53,6 +54,7 @@ class WarmSiteCache extends Command
             foreach ($locales as $locale) {
                 $t0 = microtime(true);
                 if (! $keepExisting) {
+                    Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
                     Cache::forget("home.thematic_blocks.v1.{$locale}");
                     Cache::forget("home.hero_meta.v1.{$locale}");
                     foreach (['EUR', 'GEL'] as $curr) {

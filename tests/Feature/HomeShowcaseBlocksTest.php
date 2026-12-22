@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\FeedCategoryTiles;
 use App\Services\HomeShowcaseBlocks;
 use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -48,6 +49,24 @@ class HomeShowcaseBlocksTest extends TestCase
 
         $response = $this->get('/ru/home/thematic-blocks')->assertOk();
         $response->assertSee('/ru/product/adidas/TOY')->assertDontSee('/ru/product/adidas/SECOND');
+    }
+
+    public function test_kids_link_counts_only_clothing_in_the_kids_department_after_warming(): void
+    {
+        $kid = $this->product('KIDS');
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['sections' => ['kids_fashion' => [$kid]]]);
+        Cache::put(HomeShowcaseService::BLOCKS_CACHE_PREFIX.'ka', []);
+        $tiles = $this->partialMock(FeedCategoryTiles::class);
+        $tiles->shouldReceive('get')->andReturn(collect());
+        $tiles->shouldReceive('getTreeByGender')->andReturn([
+            'all' => [['slug' => 'clothing', 'count' => 99999]],
+            'kids' => [['slug' => 'shoes', 'count' => 200], ['slug' => 'clothing', 'count' => 12345]],
+        ]);
+
+        $this->artisan('site:warm --skip-tiles --locales=ka')->assertSuccessful();
+        $this->get('/ka/home/thematic-blocks')->assertOk()
+            ->assertSee('/ka/category/kids-clothing')
+            ->assertSee('ყველა (12 345)');
     }
 
     public function test_section_banner_is_optional_and_precedes_the_first_product(): void
