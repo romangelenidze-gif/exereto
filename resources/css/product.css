@@ -103,7 +103,7 @@
     transition: height 240ms cubic-bezier(.4, 0, .2, 1);
 }
 .ex-messengers.is-open {
-    height: calc(var(--diameter) + 3 * var(--step));
+    height: calc(var(--diameter) + var(--contact-count, 3) * var(--step));
     transition: height 420ms var(--spring);
 }
 .ex-messengers :is(a, button) {

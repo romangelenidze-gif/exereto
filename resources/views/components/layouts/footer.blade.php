@@ -1,5 +1,6 @@
 @php
     $links = [];
+    $telegramChannel = \App\Services\SupportContacts::telegramChannel();
     $links[] = ['route' => 'categories.index', 'label' => __('Все категории')];
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
     $links[] = ['route' => 'terms',   'label' => __('Условия обслуживания')];
@@ -38,6 +39,12 @@
                             {{ $link['label'] }}
                         </a>
                     @endforeach
+                    @if ($telegramChannel)
+                        <a href="{{ $telegramChannel }}" target="_blank" rel="noopener noreferrer"
+                           class="px-3.5 py-1.5 rounded-full bg-black/[0.045] hover:bg-black/[0.09] text-xs font-medium text-[#424245] hover:text-[#1d1d1f] transition-colors">
+                            ფასდაკლებები Telegram-ზე
+                        </a>
+                    @endif
                 </nav>
             </div>
 

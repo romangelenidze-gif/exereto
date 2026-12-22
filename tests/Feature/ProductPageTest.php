@@ -65,8 +65,37 @@ class ProductPageTest extends TestCase
             ->assertOk()->assertHeader('X-Accel-Expires', '0');
     }
 
+    public function test_georgian_channel_separates_support_from_deal_subscriptions(): void
+    {
+        $this->product('CHANNEL');
+        config(['services.telegram.channel' => '@exereto', 'services.telegram.username' => null]);
+        $this->get('/ka/product/notos/CHANNEL?private=hidden')->assertOk()
+            ->assertSee('href="https://t.me/exereto?direct"', false)
+            ->assertSee('href="https://t.me/exereto"', false);
+        $this->get('/product/notos/CHANNEL')->assertOk()->assertDontSee('https://t.me/exereto', false);
+    }
+
+    public function test_product_support_excludes_placeholders_and_private_query_parameters(): void
+    {
+        $this->product('CONTACT');
+        config([
+            'services.telegram.username' => '@buyer_greece_bot',
+            'services.whatsapp.phone' => '+30 690 000 0000',
+            'services.messenger.page' => 'buyer.greece',
+        ]);
+        $this->get('/product/notos/CONTACT')->assertOk()->assertDontSee('id="ex-messenger-links"', false);
+
+        config(['services.whatsapp.phone' => '+30 691 234 5678']);
+        $page = $this->get('/ru/product/notos/CONTACT?private=hidden')->assertOk();
+        $page->assertSee('--contact-count: 1', false)
+            ->assertDontSee('buyer_greece_bot')->assertDontSee('buyer.greece');
+        $this->assertSame(1, preg_match('~href="https://wa.me/306912345678\?text=([^"]+)"~', $page->getContent(), $matches));
+        $this->assertStringEndsWith('/ru/product/notos/CONTACT', rawurldecode($matches[1]));
+    }
+
     public function test_gallery_metadata_and_main_image_use_the_same_source_across_locales(): void
     {
+        config(['services.telegram.channel' => '', 'services.telegram.username' => '@example_support', 'services.messenger.page' => 'Example.Page']);
         $zoom = 'https://img.modivo.cloud/zoom(item)/dress.jpg';
         $this->product('PHOTO', [
             'image_urls' => [null, '', $zoom, $zoom, 'https://store.example/side.jpg'],
@@ -75,6 +104,7 @@ class ProductPageTest extends TestCase
         foreach (['', '/ru', '/ka'] as $prefix) {
             $page = $this->get($prefix.'/product/notos/PHOTO')->assertOk();
             $page->assertSee('id="ex-messenger-links"', false)->assertSee('collapsed: true', false);
+            $page->assertSee('https://t.me/example_support', false)->assertSee('https://m.me/Example.Page', false);
             $schema = $page->viewData('productJsonLd');
             $this->assertSame([$zoom, 'https://store.example/side.jpg'], $schema['image']);
             $this->assertStringContainsString('250 ml', $schema['name']);

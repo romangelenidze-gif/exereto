@@ -3,10 +3,15 @@
 ])
 
 <!-- Кнопки мессенджеров -->
+@php
+    $contacts = \App\Services\SupportContacts::links();
+@endphp
+@if($contacts)
 <div class="pt-3 flex flex-wrap items-center {{ $align }} gap-2.5 sm:gap-3">
-    
+
     <!-- Telegram -->
-    <a href="https://t.me/{{ config('services.telegram.username', 'buyer_greece_bot') }}" target="_blank" rel="noopener noreferrer" 
+    @isset($contacts['telegram'])
+    <a href="{{ $contacts['telegram'] }}" target="_blank" rel="noopener noreferrer"
        title="Telegram"
        class="inline-flex items-center justify-center w-11 h-11 sm:w-auto sm:h-auto sm:px-5 sm:py-3 rounded-full bg-[#38bdf8] hover:bg-[#0ea5e9] text-white text-xs font-semibold shadow-sm transition-all shrink-0">
         <svg class="w-5 h-5 sm:w-4 sm:h-4 fill-current shrink-0" viewBox="0 0 24 24">
@@ -14,9 +19,11 @@
         </svg>
         <span class="hidden sm:inline sm:ml-2">Telegram</span>
     </a>
+    @endisset
 
     <!-- WhatsApp -->
-    <a href="https://wa.me/{{ config('services.whatsapp.phone', '306900000000') }}" target="_blank" rel="noopener noreferrer" 
+    @isset($contacts['whatsapp'])
+    <a href="{{ $contacts['whatsapp'] }}" target="_blank" rel="noopener noreferrer"
        title="WhatsApp"
        class="inline-flex items-center justify-center w-11 h-11 sm:w-auto sm:h-auto sm:px-5 sm:py-3 rounded-full bg-[#10b981] hover:bg-[#059669] text-white text-xs font-semibold shadow-sm transition-all shrink-0">
         <svg class="w-5 h-5 sm:w-4 sm:h-4 fill-current shrink-0" viewBox="0 0 24 24">
@@ -24,9 +31,11 @@
         </svg>
         <span class="hidden sm:inline sm:ml-2">WhatsApp</span>
     </a>
+    @endisset
 
     <!-- Messenger (с градиентом) -->
-    <a href="https://m.me/{{ config('services.messenger.page', 'buyer.greece') }}" target="_blank" rel="noopener noreferrer" 
+    @isset($contacts['messenger'])
+    <a href="{{ $contacts['messenger'] }}" target="_blank" rel="noopener noreferrer"
        title="Messenger"
        style="--gradient: linear-gradient(65deg, #1b75ff 0%, #a238ff 55%, #ff5263 100%);"
        class="relative inline-flex items-center justify-center w-11 h-11 sm:w-auto sm:h-auto sm:px-5 sm:py-3 rounded-full text-white text-xs font-semibold shadow-sm overflow-hidden z-0
@@ -37,5 +46,7 @@
         </svg>
         <span class="hidden sm:inline sm:ml-2">Messenger</span>
     </a>
+    @endisset
 
 </div>
+@endif

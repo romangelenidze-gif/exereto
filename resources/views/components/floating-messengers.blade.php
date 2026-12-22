@@ -1,7 +1,11 @@
+@php
+    $contacts = \App\Services\SupportContacts::links();
+@endphp
+@if($contacts)
 <div class="fixed bottom-6 right-6 z-50 flex flex-col items-end space-y-3" x-data="{ open: false }" @click.outside="open = false">
-    
+
     <!-- Выпадающее меню мессенджеров -->
-    <div x-show="open" 
+    <div x-show="open"
          x-transition:enter="transition ease-out duration-200"
          x-transition:enter-start="opacity-0 translate-y-2 scale-95"
          x-transition:enter-end="opacity-100 translate-y-0 scale-100"
@@ -10,13 +14,14 @@
          x-transition:leave-end="opacity-0 translate-y-2 scale-95"
          x-cloak
          class="bg-white/90 backdrop-blur-2xl border border-black/10 rounded-2xl shadow-2xl p-3 flex flex-col space-y-2.5 min-w-[200px]">
-        
+
         <div class="px-3 py-1 app-badge-text text-gray-400 border-b border-gray-100 pb-1.5">
             {{ __('Связаться с нами') }}
         </div>
 
         <!-- Telegram -->
-        <a href="https://t.me/{{ config('services.telegram.username', 'buyer_greece_bot') }}" target="_blank" rel="noopener noreferrer" 
+        @isset($contacts['telegram'])
+        <a href="{{ $contacts['telegram'] }}" target="_blank" rel="noopener noreferrer"
            class="flex items-center space-x-3 px-3 py-2 rounded-xl hover:bg-gray-100 transition-colors group">
             <div class="w-11 h-11 rounded-full bg-[#38bdf8] text-white flex items-center justify-center shrink-0 shadow-sm">
                 <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24">
@@ -25,9 +30,11 @@
             </div>
             <span class="text-xs font-semibold text-[#1d1d1f]">Telegram</span>
         </a>
+        @endisset
 
         <!-- WhatsApp -->
-        <a href="https://wa.me/{{ config('services.whatsapp.phone', '306900000000') }}" target="_blank" rel="noopener noreferrer" 
+        @isset($contacts['whatsapp'])
+        <a href="{{ $contacts['whatsapp'] }}" target="_blank" rel="noopener noreferrer"
            class="flex items-center space-x-3 px-3 py-2 rounded-xl hover:bg-gray-100 transition-colors group">
             <div class="w-11 h-11 rounded-full bg-[#10b981] text-white flex items-center justify-center shrink-0 shadow-sm">
                 <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24">
@@ -36,9 +43,11 @@
             </div>
             <span class="text-xs font-semibold text-[#1d1d1f]">WhatsApp</span>
         </a>
+        @endisset
 
         <!-- Facebook Messenger -->
-        <a href="https://m.me/{{ config('services.messenger.page', 'buyer.greece') }}" target="_blank" rel="noopener noreferrer" 
+        @isset($contacts['messenger'])
+        <a href="{{ $contacts['messenger'] }}" target="_blank" rel="noopener noreferrer"
            class="flex items-center space-x-3 px-3 py-2 rounded-xl hover:bg-gray-100 transition-colors group">
             <div style="background: linear-gradient(65deg, #1b75ff 0%, #a238ff 55%, #ff5263 100%);"
                  class="w-11 h-11 rounded-full text-white flex items-center justify-center shadow-sm shrink-0">
@@ -48,11 +57,12 @@
             </div>
             <span class="text-xs font-semibold text-[#1d1d1f]">Messenger</span>
         </a>
+        @endisset
 
     </div>
 
     <!-- Главная плавающая кнопка вызова -->
-    <button @click="open = !open" 
+    <button @click="open = !open"
             class="w-14 h-14 rounded-full bg-[#1d1d1f] hover:bg-black text-white shadow-2xl flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer border border-white/20">
         <svg x-show="!open" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
@@ -63,3 +73,4 @@
     </button>
 
 </div>
+@endif

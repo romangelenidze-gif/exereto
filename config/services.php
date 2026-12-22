@@ -18,15 +18,16 @@ return [
         'bot_username' => env('TELEGRAM_BOT_USERNAME'),
         'admin_chat_id' => env('TELEGRAM_ADMIN_CHAT_ID'),
         'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
-        'username' => env('TELEGRAM_SUPPORT_USERNAME', 'buyer_greece_bot'),
+        'username' => env('TELEGRAM_SUPPORT_USERNAME'),
+        'channel' => env('TELEGRAM_CHANNEL_USERNAME', 'exereto'),
     ],
 
     'whatsapp' => [
-        'phone' => env('WHATSAPP_SUPPORT_PHONE', '306900000000'),
+        'phone' => env('WHATSAPP_SUPPORT_PHONE'),
     ],
 
     'messenger' => [
-        'page' => env('FACEBOOK_SUPPORT_PAGE', 'buyer.greece'),
+        'page' => env('FACEBOOK_SUPPORT_PAGE'),
     ],
 
     'groq' => [
@@ -58,7 +59,6 @@ return [
     'tavily' => [
         'api_key' => env('TAVILY_API_KEY'),
     ],
-    
 
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
@@ -81,11 +81,9 @@ return [
         ],
     ],
 
-
     'facebook' => [
         'app_id' => env('FACEBOOK_APP_ID'),
     ],
-
 
     'webpush' => [
         'subject' => env('VAPID_SUBJECT', 'mailto:support@exereto.com'),
