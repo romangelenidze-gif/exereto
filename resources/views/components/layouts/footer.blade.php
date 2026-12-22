@@ -1,8 +1,5 @@
 @php
     $links = [];
-    $telegramChannel = request()->routeIs('ka.feed-product.show')
-        ? \App\Services\SupportContacts::telegramChannel()
-        : null;
     $links[] = ['route' => 'categories.index', 'label' => __('Все категории')];
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
     $links[] = ['route' => 'terms',   'label' => __('Условия обслуживания')];
@@ -41,13 +38,20 @@
                             {{ $link['label'] }}
                         </a>
                     @endforeach
-                    @if ($telegramChannel)
-                        <a href="{{ $telegramChannel }}" target="_blank" rel="noopener noreferrer"
-                           class="px-3.5 py-1.5 rounded-full bg-black/[0.045] hover:bg-black/[0.09] text-xs font-medium text-[#424245] hover:text-[#1d1d1f] transition-colors">
-                            ფასდაკლებები Telegram-ზე
-                        </a>
-                    @endif
                 </nav>
+                @if (app()->getLocale() === 'ka')
+                    <nav aria-labelledby="daily-deals-label" class="flex flex-col items-center lg:items-start gap-1 text-sm">
+                        <span id="daily-deals-label" class="font-semibold text-[#424245]">დღის ფასდაკლებები</span>
+                        <div class="flex flex-wrap justify-center gap-4">
+                            @if ($telegramChannel = \App\Services\SupportContacts::telegramChannel())
+                                <a href="{{ $telegramChannel }}" target="_blank" rel="noopener noreferrer"
+                                   class="py-2 font-medium text-[#0066cc] hover:underline">Telegram ↗</a>
+                            @endif
+                            <a href="https://www.facebook.com/exeretoofficial/" target="_blank" rel="noopener noreferrer"
+                               class="py-2 font-medium text-[#0066cc] hover:underline">Facebook ↗</a>
+                        </div>
+                    </nav>
+                @endif
             </div>
 
             {{-- Колонка 2 на ПК (и нижний блок на мобильном): Копирайт --}}

@@ -2,7 +2,7 @@
     $hasPref = auth()->check() && !empty($alertPref);
 
     $ui = [
-        'channels_short' => __('Уведомления:'),
+        'channels_short' => __('Сообщать о снижении цен в избранном'),
         'cats_title' => __('Категории:'),
         'up_to' => __('до :val'),
         'saved' => __('Уведомления придут при снижении от :pct% и выше.'),
@@ -61,7 +61,7 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <span class="hidden md:inline text-xs font-medium text-[#86868b] mr-0.5">
+            <span class="w-full lg:w-auto text-xs font-medium text-[#6e6e73] mr-0.5">
                 {{ $ui['channels_short'] }}
             </span>
 

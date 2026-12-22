@@ -77,9 +77,13 @@ class ProductPageTest extends TestCase
                 ->assertSee('id="ex-messenger-links"', false)
                 ->assertSee('collapsed: true', false)
                 ->assertSee('href="https://t.me/exereto?direct"', false)
-                ->assertDontSee('href="https://t.me/exereto"', false);
+                ->assertDontSee('href="https://t.me/exereto"', false)
+                ->assertDontSee('https://www.facebook.com/exeretoofficial/');
         }
-        $this->get('/ka/help')->assertOk()->assertDontSee('href="https://t.me/exereto"', false);
+        foreach (['/ka/help', '/ka/favorites', '/ka/product/notos/CHANNEL'] as $path) {
+            $this->get($path)->assertOk()
+                ->assertSeeInOrder(['დღის ფასდაკლებები', 'href="https://t.me/exereto"', 'href="https://www.facebook.com/exeretoofficial/"'], false);
+        }
     }
 
     public function test_product_support_excludes_placeholders_and_private_query_parameters(): void
