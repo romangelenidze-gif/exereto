@@ -48,13 +48,10 @@
                 </nav>
             </div>
 
-            {{-- Колонка 2 на ПК (и нижний блок на мобильном): Копирайт + мобильный язык --}}
+            {{-- Колонка 2 на ПК (и нижний блок на мобильном): Копирайт --}}
             <div class="order-3 lg:order-2 w-full lg:w-auto flex flex-col items-center justify-center gap-3 pt-5 border-t border-black/[0.06] lg:pt-0 lg:border-t-0 lg:border-x lg:border-black/[0.06] lg:px-8">
                 <div class="text-xs text-[#6e6e73] text-center">
                     {{ __('Все права защищены') }} © {{ date('Y') }} exereto
-                </div>
-                <div class="lg:hidden">
-                    <x-language-switcher theme="light" direction="up" />
                 </div>
             </div>
 
