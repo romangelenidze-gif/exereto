@@ -13,7 +13,7 @@ class WarmSiteCache extends Command
     protected $signature = 'site:warm
         {--locales=en,ru,ka,el : Comma-separated locales to warm}
         {--skip-tiles : Skip FeedCategoryTiles::warmAll()}
-        {--keep-existing : Keep existing home thematic block cache keys without forgetting}';
+        {--keep-existing : Keep the warm catalog and existing homepage cache entries}';
 
     protected $description = 'Warm homepage showcase blocks, HTML fragments and category tiles without flushing Redis or image cache';
 
@@ -33,13 +33,18 @@ class WarmSiteCache extends Command
         }
 
         try {
-            if (!$this->option('skip-tiles')) {
+            if (! $this->option('skip-tiles')) {
                 $t0 = microtime(true);
-                app(FeedCategoryTiles::class)->warmAll();
-                $this->line(sprintf('  [tiles] warmed in %.2fs', microtime(true) - $t0));
+                $tiles = app(FeedCategoryTiles::class);
+                if ($keepExisting && $tiles->hasWarmCatalog()) {
+                    $this->line('  [tiles] kept current catalog');
+                } else {
+                    $tiles->warmAll();
+                    $this->line(sprintf('  [tiles] warmed in %.2fs', microtime(true) - $t0));
+                }
             }
 
-            if (!$keepExisting) {
+            if (! $keepExisting) {
                 Cache::forget('home.thematic_blocks.raw.v1');
             }
 
@@ -47,7 +52,7 @@ class WarmSiteCache extends Command
 
             foreach ($locales as $locale) {
                 $t0 = microtime(true);
-                if (!$keepExisting) {
+                if (! $keepExisting) {
                     Cache::forget("home.thematic_blocks.v1.{$locale}");
                     Cache::forget("home.hero_meta.v1.{$locale}");
                     foreach (['EUR', 'GEL'] as $curr) {

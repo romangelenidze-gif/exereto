@@ -7,6 +7,7 @@ use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
@@ -341,6 +342,24 @@ class CatalogListingTest extends TestCase
         $this->assertNull($matcher->resolve('Архив'));
         Redis::shouldReceive('hincrby')->once();
         $this->get('/ru/product-search?q='.rawurlencode('Новинки раздела'))->assertRedirect('/ru/category/new-section');
+    }
+
+    public function test_hourly_warm_reuses_complete_catalog_and_recovers_missing_offers(): void
+    {
+        $tiles = app(FeedCategoryTiles::class);
+        $tiles->warmAll();
+        $version = $tiles->catalogVersion();
+        $command = 'site:warm --keep-existing --locales=en';
+        $this->artisan($command)->assertSuccessful();
+        $this->assertSame($version, $tiles->catalogVersion());
+
+        Cache::forget("catalog.size_prices.v3.{$version}");
+        $this->artisan($command)->assertSuccessful();
+        $this->assertSame($version + 1, $tiles->catalogVersion());
+        $this->assertTrue($tiles->hasWarmCatalog());
+
+        $this->artisan('site:warm --locales=en')->assertSuccessful();
+        $this->assertSame($version + 2, $tiles->catalogVersion());
     }
 
     public function test_failed_warm_keeps_the_published_tree_and_restores_locale(): void

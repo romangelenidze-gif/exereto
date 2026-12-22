@@ -665,6 +665,17 @@ trait BuildsCategoryTree
         ], $raw);
     }
 
+    public function hasWarmCatalog(): bool
+    {
+        $version = $this->catalogVersion();
+
+        return Cache::has($this->populatedSlugsKey($version))
+            && Cache::has($this->categoriesMapKey($version))
+            && Cache::has("home.category_tiles.v{$version}.all")
+            && Cache::has("catalog.tree_by_gender.v{$version}")
+            && Cache::has("catalog.size_prices.v3.{$version}");
+    }
+
     /**
      * Атомарный прогрев новой версии кэша (дерево шторки, департаменты L1, подкатегории, фасеты и 1-я страница).
      */
