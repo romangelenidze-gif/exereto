@@ -72,7 +72,13 @@ class ProductPageTest extends TestCase
         $this->get('/ka/product/notos/CHANNEL?private=hidden')->assertOk()
             ->assertSee('href="https://t.me/exereto?direct"', false)
             ->assertSee('href="https://t.me/exereto"', false);
-        $this->get('/product/notos/CHANNEL')->assertOk()->assertDontSee('https://t.me/exereto', false);
+        foreach (['', '/ru'] as $prefix) {
+            $this->get($prefix.'/product/notos/CHANNEL')->assertOk()
+                ->assertSee('id="ex-messenger-links"', false)
+                ->assertSee('collapsed: true', false)
+                ->assertSee('href="https://t.me/exereto?direct"', false)
+                ->assertDontSee('href="https://t.me/exereto"', false);
+        }
         $this->get('/ka/help')->assertOk()->assertDontSee('href="https://t.me/exereto"', false);
     }
 
@@ -80,6 +86,7 @@ class ProductPageTest extends TestCase
     {
         $this->product('CONTACT');
         config([
+            'services.telegram.channel' => '',
             'services.telegram.username' => '@buyer_greece_bot',
             'services.whatsapp.phone' => '+30 690 000 0000',
             'services.messenger.page' => 'buyer.greece',

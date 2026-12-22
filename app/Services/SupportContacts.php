@@ -8,7 +8,7 @@ final class SupportContacts
     {
         $channel = ltrim(trim((string) config('services.telegram.channel')), '@');
 
-        return app()->isLocale('ka') && preg_match('/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/D', $channel)
+        return preg_match('/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/D', $channel)
             ? 'https://t.me/'.$channel
             : null;
     }
