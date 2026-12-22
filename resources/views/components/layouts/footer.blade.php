@@ -1,4 +1,5 @@
 @php
+    $showDeals = app()->getLocale() === 'ka';
     $links = [];
     $links[] = ['route' => 'categories.index', 'label' => __('Все категории')];
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
@@ -11,7 +12,7 @@
         <div class="flex flex-col items-center text-center gap-6 lg:grid lg:grid-cols-[1.35fr_0.75fr_1.15fr] lg:items-stretch lg:text-left lg:gap-0">
 
             {{-- Колонка 1: Логотип, подзаголовок и капсулы ссылок --}}
-            <div class="order-1 flex flex-col items-center lg:items-start lg:justify-center lg:pr-8 space-y-4">
+            <div class="order-1 flex flex-col items-center lg:items-start {{ $showDeals ? 'lg:justify-start' : 'lg:justify-center' }} lg:pr-8 space-y-4">
                 <div class="flex flex-col items-center gap-1.5 lg:flex-row lg:items-center lg:gap-3">
                     <a href="{{ route('home') }}" class="shrink-0 hover:opacity-80 transition-opacity" aria-label="exereto">
                         <img src="{{ asset('favicon.svg') }}"
@@ -39,13 +40,17 @@
                         </a>
                     @endforeach
                 </nav>
-                @if (app()->getLocale() === 'ka')
-                    <nav aria-labelledby="daily-deals-label" class="flex flex-col items-center lg:items-start gap-2.5 pt-1">
-                        <span id="daily-deals-label" class="text-[13px] leading-5 font-semibold text-[#1d1d1f]">არ გამოტოვო ფასდაკლებები</span>
+            </div>
+
+            {{-- Колонка 2 на ПК (и нижний блок на мобильном): Каналы и копирайт --}}
+            <div class="order-3 lg:order-2 w-full lg:w-auto flex flex-col items-center pt-5 border-t border-black/[0.06] lg:border-t-0 lg:border-x {{ $showDeals ? 'gap-5 lg:min-h-[228px] lg:pt-[22px] lg:px-2' : 'justify-center lg:pt-0 lg:px-8' }}">
+                @if ($showDeals)
+                    <nav aria-labelledby="daily-deals-label" class="flex flex-col items-center gap-4 text-center">
+                        <span id="daily-deals-label" class="text-xs text-[#6e6e73]">არ გამოტოვო ფასდაკლებები</span>
                         <div class="flex flex-wrap justify-center gap-2">
                             @if ($telegramChannel = \App\Services\SupportContacts::telegramChannel())
                                 <a href="{{ $telegramChannel }}" target="_blank" rel="noopener noreferrer"
-                                   class="inline-flex items-center gap-2 rounded-full bg-white px-4 min-h-11 text-[13px] font-semibold text-[#1d1d1f] ring-1 ring-black/[0.06] shadow-sm transition-colors hover:text-[#006da3] focus-visible:outline-offset-4">
+                                   class="inline-flex items-center gap-2 rounded-full bg-black/[0.045] pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[#1d1d1f] transition-colors hover:bg-black/[0.09] focus-visible:outline-offset-4">
                                     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                         <path d="M12 0c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.14-.26.26-.534.26l.213-3.05 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.941z"/>
                                     </svg>
@@ -53,7 +58,7 @@
                                 </a>
                             @endif
                             <a href="https://www.facebook.com/exeretoofficial/" target="_blank" rel="noopener noreferrer"
-                               class="inline-flex items-center gap-2 rounded-full bg-white px-4 min-h-11 text-[13px] font-semibold text-[#1d1d1f] ring-1 ring-black/[0.06] shadow-sm transition-colors hover:text-[#155bc1] focus-visible:outline-offset-4">
+                               class="inline-flex items-center gap-2 rounded-full bg-black/[0.045] pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[#1d1d1f] transition-colors hover:bg-black/[0.09] focus-visible:outline-offset-4">
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                     <path d="M24 12a12 12 0 1 0-13.875 11.854v-8.385H7.078V12h3.047V9.356c0-3.007 1.792-4.668 4.533-4.668 1.313 0 2.686.235 2.686.235v2.953h-1.513c-1.491 0-1.956.925-1.956 1.874V12h3.328l-.532 3.469h-2.796v8.385A12 12 0 0 0 24 12Z"/>
                                 </svg>
@@ -62,17 +67,18 @@
                         </div>
                     </nav>
                 @endif
-            </div>
-
-            {{-- Колонка 2 на ПК (и нижний блок на мобильном): Копирайт --}}
-            <div class="order-3 lg:order-2 w-full lg:w-auto flex flex-col items-center justify-center gap-3 pt-5 border-t border-black/[0.06] lg:pt-0 lg:border-t-0 lg:border-x lg:border-black/[0.06] lg:px-8">
                 <div class="text-xs text-[#6e6e73] text-center">
-                    {{ __('Все права защищены') }} © {{ date('Y') }} exereto
+                    @if ($showDeals)
+                        {{ __('Все права защищены') }}<br>
+                        exereto © {{ date('Y') }}
+                    @else
+                        {{ __('Все права защищены') }} © {{ date('Y') }} exereto
+                    @endif
                 </div>
             </div>
 
             {{-- Колонка 3 на ПК (и средний блок на мобильном): Дисклеймер официальных цен --}}
-            <div class="order-2 lg:order-3 flex items-center justify-center lg:justify-start lg:pl-8">
+            <div class="order-2 lg:order-3 flex items-center justify-center lg:justify-start lg:pl-8 {{ $showDeals ? 'lg:items-start lg:pt-[22px]' : '' }}">
                 <p class="text-xs leading-relaxed text-[#6e6e73] max-w-md">
                     {{ __('Все товары на exereto представлены по официальным ценам и скидкам магазинов-партнёров, без дополнительных наценок. Комиссию сервиса оплачивают партнёры, а не покупатели.') }}
                 </p>
