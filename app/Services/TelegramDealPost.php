@@ -9,7 +9,7 @@ final class TelegramDealPost
 {
     public function __construct(private CurrencyService $currency) {}
 
-    /** @param array{price:float,previous:float,percent:int,brand:string} $card */
+    /** @param array{price:float,previous:float,percent:int,brand:string,store?:?string} $card */
     public function caption(array $card, string $title): string
     {
         $rateDate = $this->currency->rateDate();
@@ -33,14 +33,33 @@ final class TelegramDealPost
             "✨ დაზოგე {$saving}",
         ];
 
+        if (! empty($card['store'])) {
+            $lines[] = '🛍 მაღაზია · '.e(ucfirst($card['store']));
+        }
+
         return implode("\n", $lines);
     }
 
     public function sendPrivateTest(string $caption, string $photo, string $url): bool
     {
-        $token = trim((string) config('services.telegram_deals.bot_token'));
         $chat = trim((string) config('services.telegram.admin_chat_id'));
-        if ($token === '' || ! preg_match('/^[1-9][0-9]*$/D', $chat)) {
+
+        return preg_match('/^[1-9][0-9]*$/D', $chat) && $this->send($chat, $caption, $photo, $url);
+    }
+
+    public function sendToChannel(string $caption, string $photo, string $url): bool
+    {
+        $channel = trim((string) config('services.telegram_deals.channel'));
+
+        return config('services.telegram_deals.enabled') === true
+            && preg_match('/^@[a-zA-Z][a-zA-Z0-9_]{3,31}$/D', $channel)
+            && $this->send($channel, $caption, $photo, $url);
+    }
+
+    private function send(string $chat, string $caption, string $photo, string $url): bool
+    {
+        $token = trim((string) config('services.telegram_deals.bot_token'));
+        if ($token === '') {
             return false;
         }
 

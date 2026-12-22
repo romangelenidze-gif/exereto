@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\CurrencyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -12,6 +13,58 @@ use Tests\TestCase;
 class TelegramDealsPreviewTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_daily_plan_requires_sync_rotates_stores_and_categories_and_sends_only_once(): void
+    {
+        $this->travelTo(now('UTC')->setTime(6, 5));
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        config(['services.telegram_deals.enabled' => false, 'services.telegram_deals.bot_token' => 'demo', 'services.telegram_deals.channel' => '@exereto']);
+        $this->deal('FIRST', 40, ['category_top' => 'Shoes']);
+        $this->deal('STORE', 45, ['category_top' => 'Toys', 'brand' => 'Other']);
+        $this->deal('CATEGORY', 50, ['category_top' => 'Shoes', 'brand' => 'Other', 'feed' => 'other']);
+        $this->deal('SECOND', 60, ['category_top' => 'Beauty', 'brand' => 'Other', 'feed' => 'other']);
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->assertDatabaseCount('telegram_deal_posts', 0);
+        Cache::put('catalog:post-import:'.today()->toDateString(), true);
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->assertDatabaseCount('telegram_deal_posts', 2);
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'price_key' => 'p:other:SECOND']);
+        $this->travelTo(now('UTC')->setTime(7, 0));
+        $this->artisan('deals:publish')->assertSuccessful();
+        Http::assertNothingSent();
+        config(['services.telegram_deals.enabled' => true]);
+        $this->artisan('deals:publish')->assertSuccessful();
+        $this->artisan('deals:publish')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 11, 'status' => 'sent']);
+        Http::assertSent(fn (Request $request): bool => $request['chat_id'] === '@exereto');
+        DB::table('feed_products')->where('sku', 'SECOND')->update(['price' => 99]);
+        $this->travelTo(now('UTC')->setTime(11, 0));
+        $this->artisan('deals:publish')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'status' => 'skipped']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_late_plan_excludes_recent_posts_and_never_retries_uncertain_delivery(): void
+    {
+        $this->travelTo(now('UTC')->setTime(9, 0));
+        Cache::put('catalog:post-import:'.today()->toDateString(), true);
+        config(['services.telegram_deals.enabled' => true, 'services.telegram_deals.bot_token' => 'demo']);
+        Http::fake(['*' => Http::response(['ok' => false], 500)]);
+        $this->deal('OLD', 40);
+        $this->deal('NEW', 50);
+        DB::table('telegram_deal_posts')->insert([
+            'day' => today()->subDays(13)->toDateString(), 'hour' => 11, 'price_key' => 'p:demo:OLD',
+            'product_id' => 100, 'card' => '{}', 'status' => 'sent',
+        ]);
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'price_key' => 'p:demo:NEW']);
+        $this->travelTo(now('UTC')->setTime(11, 0));
+        $this->artisan('deals:publish')->assertFailed();
+        $this->artisan('deals:publish')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'status' => 'unconfirmed']);
+        Http::assertSentCount(1);
+    }
 
     public function test_preview_uses_verified_drops_and_georgian_links_without_sending(): void
     {
@@ -81,10 +134,11 @@ class TelegramDealsPreviewTest extends TestCase
             'price' => $price, 'image_url' => 'https://example.test/a.jpg',
             'deep_link' => 'https://example.test', 'search_text' => 'sample',
         ]);
-        $key = isset($fields['offer_group_key']) ? 'g:'.$fields['offer_group_key'] : 'p:demo:'.$sku;
+        $feed = $fields['feed'] ?? 'demo';
+        $key = isset($fields['offer_group_key']) ? 'g:'.$fields['offer_group_key'] : 'p:'.$feed.':'.$sku;
         foreach ([1, 0] as $days) {
             DB::table('feed_product_price_history')->insert([
-                'price_key' => $key, 'min_feed' => 'demo', 'recorded_date' => today()->subDays($days)->toDateString(),
+                'price_key' => $key, 'min_feed' => $feed, 'recorded_date' => today()->subDays($days)->toDateString(),
                 'price' => $days ? 100 : $price, 'previous_price' => $days ? null : 100,
             ]);
         }

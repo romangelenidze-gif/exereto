@@ -291,6 +291,19 @@
             </div>
         </div>
 
+        <div class="ex-cc-card">
+            <strong>Telegram · скидки · сегодня по Тбилиси</strong>
+            <div class="ex-cc-sub">
+                {{ config('services.telegram_deals.enabled') === true ? 'Публикация включена' : 'Публикация выключена' }}
+                @foreach(($data['telegram_posts'] ?? []) as $hour => $status)
+                    · {{ $hour }}:00 {{ match ($status) {
+                        'ready' => 'подготовлено', 'sending' => 'отправляется', 'sent' => 'отправлено',
+                        'skipped' => 'пропущено', default => 'отправка не подтверждена',
+                    } }}
+                @endforeach
+            </div>
+        </div>
+
         @if(!empty($latestTasks['feeds:sync-all']['stages']))
             <details class="ex-cc-card">
                 <summary style="cursor:pointer;font-weight:600;">Этапы импорта · {{ $latestTasks['feeds:sync-all']['started_at'] }} UTC</summary>

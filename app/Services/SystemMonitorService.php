@@ -27,6 +27,8 @@ class SystemMonitorService
         'sitemap:generate',
         'currency:sync-nbg',
         'prices:notify-drops',
+        'deals:prepare',
+        'deals:publish',
         'img-cache:warm',
         'img-cache:prune',
     ];
@@ -775,6 +777,10 @@ class SystemMonitorService
             'activity' => $history->activity,
             'snapshots_24h' => $history->chart(),
             'latest_tasks' => $latestTasks,
+            'telegram_posts' => Schema::hasTable('telegram_deal_posts')
+                ? DB::table('telegram_deal_posts')->where('day', now('Asia/Tbilisi')->toDateString())
+                    ->orderBy('hour')->pluck('status', 'hour')->all()
+                : [],
             'recent_tasks' => $recentTasks,
             'feed_stats' => $this->computeFeedStats(),
             'top_slow_requests' => $topSlowRequests,

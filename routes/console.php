@@ -2,6 +2,7 @@
 
 use App\Console\Commands\SyncNbgRates;
 use App\Services\CurrencyService;
+use App\Services\TelegramDealSelection;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -59,7 +60,7 @@ Schedule::command('site:monitor')
     ->withoutOverlapping(4);
 
 // Долгий импорт заканчивается в переменное время. Разрешение действует только в день запуска (UTC).
-$followUps = ['sitemap:generate' => '05:30', 'prices:notify-drops' => '06:00'];
+$followUps = ['sitemap:generate' => '05:30', 'prices:notify-drops' => '06:00', 'deals:prepare' => '06:05'];
 $night = now('UTC')->startOfDay();
 $nightKey = 'catalog:post-import:'.$night->toDateString();
 $expires = $night->copy()->addDay();
@@ -83,6 +84,12 @@ $import = Schedule::command('feeds:sync-all')->dailyAt('04:30')->withoutOverlapp
             Cache::put($nightKey, true, $expires);
         }
     });
+
+Schedule::command('deals:publish')
+    ->cron('0 '.implode(',', TelegramDealSelection::HOURS).' * * *')
+    ->timezone('Asia/Tbilisi')
+    ->when(static fn (): bool => config('services.telegram_deals.enabled') === true && Cache::has($nightKey))
+    ->withoutOverlapping(10);
 
 Schedule::command('site:warm --keep-existing')
     ->hourlyAt(15)
