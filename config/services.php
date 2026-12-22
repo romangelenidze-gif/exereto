@@ -22,6 +22,12 @@ return [
         'channel' => env('TELEGRAM_CHANNEL_USERNAME', 'exereto'),
     ],
 
+    'telegram_deals' => [
+        'bot_token' => env('TELEGRAM_DEALS_BOT_TOKEN'),
+        'channel' => env('TELEGRAM_DEALS_CHANNEL', '@exereto'),
+        'enabled' => env('TELEGRAM_DEALS_ENABLED', false),
+    ],
+
     'whatsapp' => [
         'phone' => env('WHATSAPP_SUPPORT_PHONE'),
     ],
