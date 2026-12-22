@@ -40,15 +40,25 @@
                     @endforeach
                 </nav>
                 @if (app()->getLocale() === 'ka')
-                    <nav aria-labelledby="daily-deals-label" class="flex flex-col items-center lg:items-start gap-1 text-sm">
-                        <span id="daily-deals-label" class="font-semibold text-[#424245]">დღის ფასდაკლებები</span>
-                        <div class="flex flex-wrap justify-center gap-4">
+                    <nav aria-labelledby="daily-deals-label" class="flex flex-col items-center lg:items-start gap-2.5 pt-1">
+                        <span id="daily-deals-label" class="text-[13px] leading-5 font-semibold text-[#1d1d1f]">არ გამოტოვო ფასდაკლებები</span>
+                        <div class="flex flex-wrap justify-center gap-2">
                             @if ($telegramChannel = \App\Services\SupportContacts::telegramChannel())
                                 <a href="{{ $telegramChannel }}" target="_blank" rel="noopener noreferrer"
-                                   class="py-2 font-medium text-[#0066cc] hover:underline">Telegram ↗</a>
+                                   class="inline-flex items-center gap-2 rounded-full bg-white px-4 min-h-11 text-[13px] font-semibold text-[#1d1d1f] ring-1 ring-black/[0.06] shadow-sm transition-colors hover:text-[#006da3] focus-visible:outline-offset-4">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                        <path d="M12 0c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.14-.26.26-.534.26l.213-3.05 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.941z"/>
+                                    </svg>
+                                    Telegram
+                                </a>
                             @endif
                             <a href="https://www.facebook.com/exeretoofficial/" target="_blank" rel="noopener noreferrer"
-                               class="py-2 font-medium text-[#0066cc] hover:underline">Facebook ↗</a>
+                               class="inline-flex items-center gap-2 rounded-full bg-white px-4 min-h-11 text-[13px] font-semibold text-[#1d1d1f] ring-1 ring-black/[0.06] shadow-sm transition-colors hover:text-[#155bc1] focus-visible:outline-offset-4">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <path d="M24 12a12 12 0 1 0-13.875 11.854v-8.385H7.078V12h3.047V9.356c0-3.007 1.792-4.668 4.533-4.668 1.313 0 2.686.235 2.686.235v2.953h-1.513c-1.491 0-1.956.925-1.956 1.874V12h3.328l-.532 3.469h-2.796v8.385A12 12 0 0 0 24 12Z"/>
+                                </svg>
+                                Facebook
+                            </a>
                         </div>
                     </nav>
                 @endif

@@ -82,7 +82,7 @@ class ProductPageTest extends TestCase
         }
         foreach (['/ka/help', '/ka/favorites', '/ka/product/notos/CHANNEL'] as $path) {
             $this->get($path)->assertOk()
-                ->assertSeeInOrder(['დღის ფასდაკლებები', 'href="https://t.me/exereto"', 'href="https://www.facebook.com/exeretoofficial/"'], false);
+                ->assertSeeInOrder(['id="daily-deals-label"', 'href="https://t.me/exereto"', 'href="https://www.facebook.com/exeretoofficial/"'], false);
         }
     }
 
