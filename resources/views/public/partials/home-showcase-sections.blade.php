@@ -12,8 +12,8 @@
         @endphp
 
         <section class="max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 space-y-3.5 lg:space-y-5">
-            <div class="flex items-end justify-between gap-4">
-                <div>
+            <div class="flex items-center lg:items-end justify-between gap-2 lg:gap-4">
+                <div class="min-w-0 max-lg:wrap-anywhere">
                     <h2 class="text-[20px] sm:text-[24px] lg:text-[26px] font-bold tracking-tight text-[#1d1d1f]">
                         {{ $block['title'] }}
                     </h2>
@@ -21,8 +21,13 @@
                 </div>
                 <a href="{{ $block['url'] }}"
                    @click="loading = true"
-                   class="home-section-link shrink-0">
-                    <span>{{ $ctaText }}</span>
+                   class="home-section-link home-showcase-link shrink-0">
+                    @if ($ctaText === $block['title'])
+                        <span class="lg:hidden">{{ __('Все') }}</span>
+                        <span class="hidden lg:inline">{{ $ctaText }}</span>
+                    @else
+                        <span>{{ $ctaText }}</span>
+                    @endif
                     <span aria-hidden="true">&rarr;</span>
                 </a>
             </div>
@@ -86,12 +91,6 @@
                 </div>
             @endif
 
-            <div class="lg:hidden pt-1">
-                <a href="{{ $block['url'] }}" @click="loading = true" class="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-white border border-black/[0.1] text-[14px] font-semibold text-[#1d1d1f] active:bg-[#f0f7ff]">
-                    <span>{{ $ctaText }}</span>
-                    <span aria-hidden="true">&rarr;</span>
-                </a>
-            </div>
         </section>
     @endif
 @endforeach
