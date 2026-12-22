@@ -226,6 +226,24 @@ class FeedSearchSyncTest extends TestCase
         ));
     }
 
+    public function test_search_document_preserves_types_and_decodes_specs_from_database_rows(): void
+    {
+        $product = (new FeedProduct)->setRawAttributes([
+            'id' => '42', 'feed' => 'demo', 'sku' => '0012', 'category_top' => 'Shoes',
+            'specs' => '["running"]', 'price' => '39.99', 'offer_min_price' => '0.00',
+            'rating' => '0.0', 'in_stock' => '0', 'is_active' => '1', 'discount_percent' => '12',
+        ]);
+        $document = $product->toSearchableArray();
+        $this->assertSame(42, $document['id']);
+        $this->assertSame('demo:0012', $document['group_key']);
+        $this->assertSame(39.99, $document['price']);
+        $this->assertSame(0.0, $document['rating']);
+        $this->assertSame(12, $document['discount_percent']);
+        $this->assertFalse($document['in_stock']);
+        $this->assertTrue($document['is_active']);
+        $this->assertContains('shoe:running', $document['spec_tags']);
+    }
+
     public function test_batch_reuses_keywords_and_tiles_without_mixing_products(): void
     {
         $cache = [];
@@ -242,6 +260,7 @@ class FeedSearchSyncTest extends TestCase
         }
         $this->assertCount(2, $cache['categories']);
         $this->assertCount(3, $cache['colors']);
+        $this->assertCount(3, $cache['normalizedColors']);
         $this->assertCount(4, $cache['tiles']);
         $this->assertSame('Black White', $cache['colors']['Black / White']);
     }

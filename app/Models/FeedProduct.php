@@ -105,25 +105,29 @@ class FeedProduct extends Model
     }
 
     /**
-     * @param  array{spans?:array<string,array<string,string>>,categories?:array<string,string>,colors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
+     * @param  array{spans?:array<string,array<string,string>>,categories?:array<string,string>,colors?:array<string,string>,normalizedColors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
      */
     public function searchDocument(array &$cache): array
     {
         $dict = self::getTranslationDictionary();
+        $row = (object) $this->getAttributes();
+        $row->specs = $this->specs;
+        $categoryId = ! empty($row->category_id) ? (int) $row->category_id : null;
+        $offerPrice = (float) ($row->offer_min_price ?? 0);
 
-        $rawName = trim((string) $this->name);
+        $rawName = trim((string) ($row->name ?? ''));
         $titleEl = $rawName;
         $cache['spans'] ??= [];
         $titleEn = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'en', $dict, $cache['spans']);
         $titleRu = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ru', $dict, $cache['spans']);
         $titleKa = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ka', $dict, $cache['spans']);
 
-        $path = (string) $this->category_path;
-        $colour = (string) $this->colour;
+        $path = (string) ($row->category_path ?? '');
+        $colour = (string) ($row->colour ?? '');
         $catKeywords = $cache['categories'][$path] ??= self::searchKeywords(explode(',', $path), $dict);
         $colorKeywords = $cache['colors'][$colour] ??= self::searchKeywords(preg_split('/\s*[\/,]\s*/u', $colour) ?: [], $dict);
 
-        $genderKeywords = match ($this->gender) {
+        $genderKeywords = match ($row->gender ?? null) {
             'men' => 'men мужские мужская мужской для мужчин მამაკაცის ανδρικα',
             'women' => 'women женские женская женский для женщин ქალის γυναικεια',
             'kids' => 'kids детские детская детский для детей საბავშვო παιδικα',
@@ -131,27 +135,27 @@ class FeedProduct extends Model
             default => '',
         };
 
-        $modelBase = ($this->model_code !== null && $this->model_code !== '')
-            ? $this->model_code
+        $modelBase = (isset($row->model_code) && $row->model_code !== '')
+            ? $row->model_code
             : ($rawName !== ''
-                ? substr(md5(mb_strtolower(trim($this->brand.'|'.$rawName.'|'.$this->colour))), 0, 16)
-                : $this->sku);
+                ? substr(md5(mb_strtolower(trim(($row->brand ?? '').'|'.$rawName.'|'.$colour))), 0, 16)
+                : ($row->sku ?? ''));
 
-        $groupKey = $this->feed.':'.$modelBase;
+        $groupKey = ($row->feed ?? '').':'.$modelBase;
 
-        $tileKey = serialize([$path, $this->category_top, $this->gender, (int) $this->discount_percent > 0]);
+        $tileKey = serialize([$path, $row->category_top ?? null, $row->gender ?? null, (int) ($row->discount_percent ?? 0) > 0]);
         [$tileSlugs, $subKeys] = $cache['tiles'][$tileKey] ??= $this->resolveTilesAndSubKeys();
 
-        $colourMain = ColorNormalizer::normalize($this->colour) ?? '';
+        $colourMain = $cache['normalizedColors'][$colour] ??= ColorNormalizer::normalize($colour) ?? '';
 
         return [
-            'id' => (int) $this->id,
-            'feed' => (string) $this->feed,
-            'sku' => (string) $this->sku,
-            'model_code' => (string) ($this->model_code ?? ''),
+            'id' => (int) ($row->id ?? 0),
+            'feed' => (string) ($row->feed ?? ''),
+            'sku' => (string) ($row->sku ?? ''),
+            'model_code' => (string) ($row->model_code ?? ''),
             'group_key' => $groupKey,
-            'has_multiple_offers' => trim((string) $this->offer_group_key) !== '' && $this->offers_count >= 2,
-            'brand' => (string) ($this->brand ?? ''),
+            'has_multiple_offers' => trim((string) ($row->offer_group_key ?? '')) !== '' && (int) ($row->offers_count ?? 0) >= 2,
+            'brand' => (string) ($row->brand ?? ''),
             'title_el' => $titleEl,
             'title_en' => $titleEn,
             'title_ru' => $titleRu,
@@ -159,27 +163,27 @@ class FeedProduct extends Model
             'category_keywords' => $catKeywords,
             'color_keywords' => $colorKeywords,
             'gender_keywords' => $genderKeywords,
-            'search_text' => FeedText::normalize((string) $this->search_text),
-            'category_top' => (string) ($this->category_top ?? ''),
-            'category_path' => (string) ($this->category_path ?? ''),
-            'category_id' => $this->category_id ? (int) $this->category_id : null,
-            'category_slugs' => $this->category_id
-                ? (Category::ancestorSlugsMap()[(int) $this->category_id] ?? [])
+            'search_text' => FeedText::normalize((string) ($row->search_text ?? '')),
+            'category_top' => (string) ($row->category_top ?? ''),
+            'category_path' => $path,
+            'category_id' => $categoryId,
+            'category_slugs' => $categoryId
+                ? (Category::ancestorSlugsMap()[$categoryId] ?? [])
                 : [],
-            'gender' => (string) ($this->gender ?? 'unisex'),
+            'gender' => (string) ($row->gender ?? 'unisex'),
             'colour_main' => $colourMain,
             'sizes_list' => $this->extractSearchableSizeLabels(),
-            'spec_tags' => ContextualFilterTaxonomy::extractForProduct($this),
+            'spec_tags' => ContextualFilterTaxonomy::extractForProduct($row),
             'tile_slugs' => $tileSlugs,
             'sub_keys' => $subKeys,
-            'image_url' => (string) ($this->image_url ?? ''),
-            'price' => (float) ($this->offer_min_price && $this->offer_min_price > 0 ? $this->offer_min_price : $this->price),
-            'discount_percent' => (int) ($this->discount_percent ?? 0),
-            'priority_score' => (int) ($this->priority_score ?? 50),
-            'catalog_score' => (int) ($this->catalog_score ?? 100000),
-            'rating' => $this->rating !== null ? (float) $this->rating : -1.0,
-            'in_stock' => (bool) $this->in_stock,
-            'is_active' => (bool) $this->is_active,
+            'image_url' => (string) ($row->image_url ?? ''),
+            'price' => $offerPrice > 0 ? $offerPrice : (float) ($row->price ?? 0),
+            'discount_percent' => (int) ($row->discount_percent ?? 0),
+            'priority_score' => (int) ($row->priority_score ?? 50),
+            'catalog_score' => (int) ($row->catalog_score ?? 100000),
+            'rating' => isset($row->rating) ? (float) $row->rating : -1.0,
+            'in_stock' => (bool) ($row->in_stock ?? false),
+            'is_active' => (bool) ($row->is_active ?? false),
         ];
     }
 
