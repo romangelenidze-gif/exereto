@@ -1890,6 +1890,18 @@ html .pswp {
     }
 }
 
+@media (max-width: 479px) {
+    html[lang="ka"] .mobile-header-actions { gap: 0; }
+    html[lang="ka"] .mobile-header-actions > :is(a:not([aria-label]), button) { padding-inline: 4px; font-size: 13px; }
+    html[lang="ka"] header a:has(+ .mobile-header-actions) { font-size: 22px; }
+}
+@media (max-width: 374px) {
+    html[lang="ka"] .mobile-header-actions > :is(a:not([aria-label]), button) { padding-inline: 2px; font-size: 12px; }
+    html[lang="ka"] header a:has(+ .mobile-header-actions) { font-size: 19px; }
+    html[lang="ka"] .pdp-header-actions .mobile-help-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[lang="ka"] .pdp-header-actions .mobile-help-icon { display: inline-flex; }
+}
+
 /* --- Триггер поиска в шапке --- */
 .home-header-search-text {
     font-size: 1rem;

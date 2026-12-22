@@ -23,7 +23,7 @@
                     exereto
                 </a>
 
-                <div class="flex items-center gap-1 min-[390px]:gap-2 sm:gap-2.5 shrink-0 {{ $productHeader ? 'pdp-header-actions' : '' }}">
+                <div class="mobile-header-actions flex items-center gap-1 min-[390px]:gap-2 sm:gap-2.5 shrink-0 {{ $productHeader ? 'pdp-header-actions' : '' }}">
                     @if($productHeader)
                         <button type="button" class="w-9 h-10 flex items-center justify-center"
                                 aria-label="{{ __('Поиск') }}"
@@ -49,7 +49,13 @@
 
                     <a href="{{ route('help') }}"
                        class="inline-flex items-center h-10 px-2 min-[390px]:px-2.5 rounded-full text-[13px] min-[390px]:text-[14px] font-medium text-[#1d1d1f] hover:bg-black/[0.05] active:bg-black/[0.08] transition-colors whitespace-nowrap shrink-0 {{ request()->routeIs(['help', '*.help']) ? 'text-[#0066cc]' : '' }}">
-                        {{ __('Помощь') }}
+                        <span class="mobile-help-label">{{ __('Помощь') }}</span>
+                        <span aria-hidden="true" class="mobile-help-icon hidden w-9 items-center justify-center">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 12.6 12 14m0 3h.01" />
+                            </svg>
+                        </span>
                     </a>
 
                     @auth
