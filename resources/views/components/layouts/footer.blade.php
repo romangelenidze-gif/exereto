@@ -1,6 +1,8 @@
 @php
     $links = [];
-    $telegramChannel = \App\Services\SupportContacts::telegramChannel();
+    $telegramChannel = request()->routeIs('ka.feed-product.show')
+        ? \App\Services\SupportContacts::telegramChannel()
+        : null;
     $links[] = ['route' => 'categories.index', 'label' => __('Все категории')];
     $links[] = ['route' => 'help',    'label' => __('Помощь')];
     $links[] = ['route' => 'terms',   'label' => __('Условия обслуживания')];

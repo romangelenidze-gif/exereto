@@ -73,6 +73,7 @@ class ProductPageTest extends TestCase
             ->assertSee('href="https://t.me/exereto?direct"', false)
             ->assertSee('href="https://t.me/exereto"', false);
         $this->get('/product/notos/CHANNEL')->assertOk()->assertDontSee('https://t.me/exereto', false);
+        $this->get('/ka/help')->assertOk()->assertDontSee('href="https://t.me/exereto"', false);
     }
 
     public function test_product_support_excludes_placeholders_and_private_query_parameters(): void
