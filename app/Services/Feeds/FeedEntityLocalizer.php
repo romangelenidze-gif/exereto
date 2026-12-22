@@ -424,7 +424,7 @@ class FeedEntityLocalizer
      *
      * @param  array<string, array<string, string|EntityTranslation|array<string, string>>>  $dict
      */
-    public static function translateTextWithDictionary(string $text, string $locale, array $dict = []): string
+    public static function translateTextWithDictionary(string $text, string $locale, array $dict = [], ?array &$spanCache = null): string
     {
         if ($locale === 'el' || $text === '') {
             return $text;
@@ -447,22 +447,27 @@ class FeedEntityLocalizer
         // 2. Иначе переводим каждый греческий спан внутри строки
         $translated = (string) preg_replace_callback(
             '/[\x{0370}-\x{03FF}\x{1F00}-\x{1FFF}]+(?:\s+[\x{0370}-\x{03FF}\x{1F00}-\x{1FFF}]+)*/u',
-            function (array $m) use ($locale, $dict): string {
+            static function (array $m) use ($locale, $dict, &$spanCache): string {
                 $fullSpan = trim($m[0]);
+                if (isset($spanCache[$locale][$fullSpan])) {
+                    return $spanCache[$locale][$fullSpan];
+                }
 
                 // Проверяем спан целиком до отделения цвета
                 $direct = self::lookupInDict($fullSpan, $locale, $dict);
-                if ($direct !== null && ! self::containsGreek($direct)) {
-                    return $direct;
+                if ($direct === null || self::containsGreek($direct)) {
+                    $parts = self::splitTrailingColorFromSpan($fullSpan);
+                    $outParts = [];
+                    foreach ($parts as $part) {
+                        $outParts[] = self::translateSingleSpan($part, $locale, $dict);
+                    }
+                    $direct = trim(implode(' ', array_filter($outParts, fn ($s) => $s !== '')));
+                }
+                if ($spanCache !== null) {
+                    $spanCache[$locale][$fullSpan] = $direct;
                 }
 
-                $parts = self::splitTrailingColorFromSpan($fullSpan);
-                $outParts = [];
-                foreach ($parts as $part) {
-                    $outParts[] = self::translateSingleSpan($part, $locale, $dict);
-                }
-
-                return trim(implode(' ', array_filter($outParts, fn ($s) => $s !== '')));
+                return $direct;
             },
             $text
         );

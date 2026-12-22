@@ -78,6 +78,9 @@ class AwinFeedImporter
         $variants = $network === 'linkwise' && ($cfg['merge_variants'] ?? true)
             ? new LinkwiseVariantMerger($feedKey, $this->gatekeeper)
             : null;
+        $buffer = $variants !== null && in_array($feedKey, ['modivo', 'epapoutsia'], true)
+            ? new LinkwiseWriteBuffer
+            : null;
         if ($variants !== null && $feedKey === 'notos' && $limit === 0) {
             $variants->prepareNotosSkus($this->reader->rows($path, $network), $cfg, $startedAt);
             $timings->finish('merge');
@@ -117,15 +120,13 @@ class AwinFeedImporter
             }
 
             if (count($batch) >= self::BATCH) {
-                $timings->wroteBatch($this->flush($batch));
+                $this->writeBatch($batch, $buffer, $timings, false);
                 $batch = [];
             }
         }
 
         $timings->finish('csv');
-        if ($batch !== []) {
-            $timings->wroteBatch($this->flush($batch));
-        }
+        $this->writeBatch($batch, $buffer, $timings, true);
 
         if ($imported === 0) {
             throw new \RuntimeException('В фиде не нашлось ни одного пригодного товара: база не изменена.');
@@ -163,6 +164,26 @@ class AwinFeedImporter
         Log::info('Feed import finished', ['feed' => $feedKey, 'valid_rows' => $validRows] + $stats);
 
         return $stats + ['timings' => $timings->summary()];
+    }
+
+    private function writeBatch(array $batch, ?LinkwiseWriteBuffer $buffer, FeedImportTimings $timings, bool $final): void
+    {
+        if ($buffer === null) {
+            if ($batch !== []) {
+                $timings->wroteBatch($this->flush($batch));
+            }
+
+            return;
+        }
+
+        $buffer->append($batch);
+        $timings->finish('merge');
+        if ($final || $buffer->full()) {
+            foreach ($buffer->drain(self::BATCH) as $rows) {
+                $timings->finish('merge');
+                $timings->wroteBatch($this->flush($rows));
+            }
+        }
     }
 
     protected function flush(array $batch): int

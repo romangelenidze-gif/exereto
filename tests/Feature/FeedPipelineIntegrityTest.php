@@ -7,6 +7,7 @@ use App\Services\Feeds\AwinFeedImporter;
 use App\Services\Feeds\FeedDeduplicator;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\Feeds\FeedText;
+use App\Services\Feeds\LinkwiseWriteBuffer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Meilisearch\Client;
@@ -141,6 +142,43 @@ class FeedPipelineIntegrityTest extends TestCase
         $this->importRows('notos', $rows);
         $this->travel(2)->seconds();
         $this->assertSame(3, $this->importRows('notos', [$rows[0]], 0, true)['deactivated']);
+    }
+
+    public function test_buffer_drains_bounded_batches_and_reuses_space_for_later_variants(): void
+    {
+        $buffer = new LinkwiseWriteBuffer(1);
+        $buffer->append(['A' => ['price' => 80.0], 'B' => ['price' => 70.0]]);
+        $buffer->append(['A' => ['price' => 65.0]]);
+        $this->assertTrue($buffer->full());
+        $this->assertSame([['A' => ['price' => 65.0]], ['B' => ['price' => 70.0]]], iterator_to_array($buffer->drain(1)));
+        $this->assertFalse($buffer->full());
+        $buffer->append(['A' => ['price' => 60.0]]);
+        $this->assertSame([['A' => ['price' => 60.0]]], iterator_to_array($buffer->drain(500)));
+    }
+
+    public function test_large_linkwise_feeds_write_the_final_offer_once_across_sql_batches(): void
+    {
+        $rows = [];
+        foreach (['40' => '90', '41' => '80', '42' => '55'] as $size => $price) {
+            foreach (range(1, 501) as $id) {
+                $row = $this->variant('SHOES'.$id.'-'.$size, $price, $size === 42 ? 'N' : 'Y');
+                $row['size'] = (string) $size;
+                $rows[] = $row;
+            }
+        }
+        foreach (['modivo', 'epapoutsia'] as $feed) {
+            config(["feed_rules.stores.{$feed}" => []]);
+            $stats = $this->importRows($feed, $rows);
+            $this->assertSame(501, $stats['imported']);
+            $this->assertSame(501, $stats['timings']['upsert_rows']);
+            $this->assertSame(2, $stats['timings']['upsert_batches']);
+            $product = FeedProduct::query()->where('feed', $feed)->where('sku', 'SHOES501')->sole();
+            $this->assertSame(['40', '41', '42'], array_column($product->sizes, 'size'));
+            $this->assertSame(80.0, (float) $product->price);
+            $this->assertSame($rows[1001]['tracking_url'], $product->deep_link);
+            $this->assertSame($rows[1001]['site_url'], $product->merchant_url);
+            $this->assertStringContainsString('shoes501 42', $product->search_text);
+        }
     }
 
     public function test_linkwise_merged_price_and_both_urls_follow_the_in_stock_winner_across_batches(): void

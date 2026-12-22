@@ -105,7 +105,7 @@ class FeedProduct extends Model
     }
 
     /**
-     * @param  array{categories?:array<string,string>,colors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
+     * @param  array{spans?:array<string,array<string,string>>,categories?:array<string,string>,colors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
      */
     public function searchDocument(array &$cache): array
     {
@@ -113,9 +113,10 @@ class FeedProduct extends Model
 
         $rawName = trim((string) $this->name);
         $titleEl = $rawName;
-        $titleEn = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'en', $dict);
-        $titleRu = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ru', $dict);
-        $titleKa = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ka', $dict);
+        $cache['spans'] ??= [];
+        $titleEn = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'en', $dict, $cache['spans']);
+        $titleRu = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ru', $dict, $cache['spans']);
+        $titleKa = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ka', $dict, $cache['spans']);
 
         $path = (string) $this->category_path;
         $colour = (string) $this->colour;

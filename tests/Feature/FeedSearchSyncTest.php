@@ -243,6 +243,26 @@ class FeedSearchSyncTest extends TestCase
         $this->assertSame('Black White', $cache['colors']['Black / White']);
     }
 
+    public function test_index_reuses_greek_phrases_per_locale_but_keeps_volume_and_full_title_overrides(): void
+    {
+        foreach (['σαμπουάν' => 'Shampoo', 'Aveda σαμπουάν 500 ml' => 'Special'] as $source => $translation) {
+            DB::table('entity_translations')->insert([
+                'entity_type' => 'title_prefix', 'source_text' => $source,
+                'source_hash' => EntityTranslation::hash($source), 'text_en' => $translation,
+                'text_ru' => 'Шампунь', 'text_ka' => 'შამპუნი',
+            ]);
+        }
+        $cache = [];
+        foreach ([50, 200, 500] as $volume) {
+            $expected = $this->product($volume, ['name' => "Aveda σαμπουάν {$volume} ml"]);
+            $actual = FeedProduct::findOrFail($volume)->searchDocument($cache);
+            $this->assertSame($expected, $actual);
+            $this->assertSame($volume === 500 ? 'Special' : "Aveda Shampoo {$volume} ml", $actual['title_en']);
+        }
+        $this->assertSame(['en', 'ru', 'ka'], array_keys($cache['spans']));
+        $this->assertCount(1, $cache['spans']['en']);
+    }
+
     public function test_matching_index_skips_writes_and_keeps_translation_fallbacks(): void
     {
         DB::table('entity_translations')->insert([
