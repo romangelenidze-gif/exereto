@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Services\CurrencyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -31,6 +33,34 @@ class TelegramDealsPreviewTest extends TestCase
             ->doesntExpectOutputToContain('/demo/HIDDEN')->doesntExpectOutputToContain('/demo/SMALL')
             ->assertSuccessful();
         Http::assertNothingSent();
+    }
+
+    public function test_private_test_sends_one_photo_with_gel_and_georgian_button(): void
+    {
+        config(['services.telegram_deals.bot_token' => 'demo', 'services.telegram.admin_chat_id' => '123']);
+        app(CurrencyService::class)->putRateCache(2.8, today()->toDateString());
+        Http::fake(['https://api.telegram.org/botdemo/sendPhoto' => Http::response(['ok' => true])]);
+        $this->deal('GOOD', 75, ['name' => 'A & B']);
+        $this->deal('NEXT', 75, ['brand' => 'Other']);
+        $this->artisan('deals:preview --test-private')->assertSuccessful();
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request): bool => $request['chat_id'] === '123'
+            && $request['photo'] === 'https://example.test/a.jpg'
+            && str_contains($request['caption'], '210.00 ₾')
+            && str_contains($request['caption'], 'A &amp; B')
+            && str_ends_with($request['reply_markup']['inline_keyboard'][0][0]['url'], '/ka/product/demo/GOOD'));
+    }
+
+    public function test_private_test_refuses_channels_and_does_not_retry_failed_sends(): void
+    {
+        $this->deal('GOOD', 75);
+        config(['services.telegram_deals.bot_token' => 'demo', 'services.telegram.admin_chat_id' => '@exereto']);
+        Http::fake(['*' => Http::response(['ok' => false], 400)]);
+        $this->artisan('deals:preview --test-private')->assertFailed();
+        Http::assertNothingSent();
+        config(['services.telegram.admin_chat_id' => '123']);
+        $this->artisan('deals:preview --test-private')->assertFailed();
+        Http::assertSentCount(1);
     }
 
     public function test_preview_skips_rebounds_and_missing_history(): void
