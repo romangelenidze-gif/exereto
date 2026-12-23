@@ -125,6 +125,34 @@ class TitleTranslationPilotTest extends TestCase
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-0.json');
     }
 
+    public function test_unavailable_batch_is_retried_with_backoff_and_saved_only_once(): void
+    {
+        $this->seedCatalog(1);
+        $this->freezeTime();
+        config(['services.gemini.api_key' => 'fake']);
+        $rows = [['id' => 1, 'title' => 'Example Alpha მაისური 1', 'review' => false]];
+        Http::fakeSequence()
+            ->push([], 503, ['Retry-After' => '22'])
+            ->push([], 503)
+            ->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        $this->artisan('translations:pilot --run-free --batches=3')->expectsOutputToContain('Requests=3 compared=1')->assertSuccessful();
+        Sleep::assertSlept(fn (CarbonInterval $duration): bool => $duration->totalSeconds == 22);
+        Sleep::assertSlept(fn (CarbonInterval $duration): bool => $duration->totalSeconds == 30);
+        $this->assertSame(3, Storage::disk('local')->json('translations/ka-v2/quota.json')['attempts']);
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('Requests=0 compared=1')->assertSuccessful();
+        Http::assertSentCount(3);
+    }
+
+    public function test_persistent_unavailability_stops_after_three_attempts(): void
+    {
+        $this->seedCatalog(1);
+        config(['services.gemini.api_key' => 'fake']);
+        Http::fake(['*' => Http::response([], 503)]);
+        $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('Batch 0 not saved')->assertFailed();
+        Http::assertSentCount(3);
+        Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-0.json');
+    }
+
     public function test_daily_cap_includes_existing_batches_and_resets_at_pacific_midnight(): void
     {
         $this->seedCatalog(1);
@@ -173,6 +201,7 @@ class TitleTranslationPilotTest extends TestCase
     public function test_review_detects_lost_identifiers_quantity_and_broken_georgian(): void
     {
         $translator = app(CatalogTitleTranslator::class);
+        $this->assertNotContains('greek', $translator->signals('M·A·C Pencil', 'M·A·C ფანქარი', 'M·A·C', ''));
         $this->assertSame([], $translator->signals('K2 100μg', 'ვიტამინი K2 100μg', '', ''));
         $this->assertContains('greek', $translator->signals('K2 100μg', 'ვიტამინი K2 100μg για', '', ''));
         $this->assertSame(['mixed'], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი Sweatshirt', 'Example', 'Alpha'));

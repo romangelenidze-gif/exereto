@@ -77,13 +77,21 @@ class PilotTitleTranslations extends Command
                     break;
                 }
                 $inputs = array_column($batch, 'input');
-                try {
-                    $requests++;
-                    $results = $translator->translate($inputs, $key);
-                } catch (RuntimeException $error) {
-                    $this->error($error->getMessage().' Batch '.$index.' not saved. Previous batches retained.');
+                for ($attempt = 1; ; $attempt++) {
+                    try {
+                        $requests++;
+                        $results = $translator->translate($inputs, $key, $attempt);
+                        break;
+                    } catch (RuntimeException $error) {
+                        if ($error->getCode() === 503 && $attempt < 3 && $requests < $limit) {
+                            $this->warn($error->getMessage()." Retrying batch {$index}.");
 
-                    return self::FAILURE;
+                            continue;
+                        }
+                        $this->error($error->getMessage().' Batch '.$index.' not saved. Previous batches retained.');
+
+                        return self::FAILURE;
+                    }
                 }
                 foreach ($batch as &$row) {
                     $row['candidate'] = $results[$row['input']['id']];

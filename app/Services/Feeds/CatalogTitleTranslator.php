@@ -32,7 +32,7 @@ PROMPT;
      * @param  list<array{id:int,source:string,brand:string,model:string,category:string}>  $items
      * @return array<int,array{title:string,flags:list<string>}>
      */
-    public function translate(array $items, #[\SensitiveParameter] string $key): array
+    public function translate(array $items, #[\SensitiveParameter] string $key, int $attempt = 1): array
     {
         $payload = [];
         foreach ($items as $index => $item) {
@@ -79,8 +79,8 @@ PROMPT;
             throw new RuntimeException('Gemini connection failed.');
         }
 
-        if ($response->status() === 429) {
-            $this->quota->block($response);
+        if (in_array($response->status(), [429, 503], true)) {
+            $this->quota->block($response, $attempt);
         }
         if (! $response->successful()) {
             throw new RuntimeException('Gemini HTTP '.$response->status().'. Stopped without fallback.');
@@ -150,7 +150,7 @@ PROMPT;
             $flags[] = 'numbers';
         }
         $withoutMicroUnits = preg_replace('/(?<=\d)\s*μ(?:g|l|m|s|A|F|W)(?!\pL)/iu', '', $title);
-        if (preg_match('/\p{Greek}/u', $withoutMicroUnits)) {
+        if (preg_match('/(?=\p{L})\p{Greek}/u', $withoutMicroUnits)) {
             $flags[] = 'greek';
         }
         if (! preg_match('/\p{Georgian}/u', $title)) {

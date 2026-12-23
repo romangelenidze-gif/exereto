@@ -47,7 +47,7 @@ class TranslationPilotQuota
         $this->save($state);
     }
 
-    public function block(Response $response): never
+    public function block(Response $response, int $attempt = 1): never
     {
         $now = now(self::TIMEZONE);
         $header = trim((string) $response->header('Retry-After'));
@@ -62,9 +62,17 @@ class TranslationPilotQuota
         }
 
         $state = $this->read();
+        if ($response->status() === 503) {
+            $seconds = max($seconds, 15 * (2 ** min(2, $attempt - 1)));
+            if ($seconds <= 60) {
+                $state['next_at'] = $now->timestamp + $seconds;
+                $this->save($state);
+                throw new RuntimeException("Gemini HTTP 503. Wait {$seconds}s before another attempt.", 503);
+            }
+        }
         $state['blocked_until'] = $now->timestamp + max(300, $seconds);
         $this->save($state);
-        throw new RuntimeException('Gemini HTTP 429. Cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
+        throw new RuntimeException('Gemini HTTP '.$response->status().'. Cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
     }
 
     /** @return array{day:string,attempts:int,next_at:int,blocked_until:int} */
