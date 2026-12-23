@@ -9,6 +9,13 @@ use RuntimeException;
 
 class TranslationPilotQuota
 {
+    public const INTERVAL_SECONDS = 10;
+
+    public static function dailyLimit(): int
+    {
+        return max(0, (int) config('services.gemini.pilot_daily_limit'));
+    }
+
     private const STATE = 'translations/ka-v2/quota.json';
 
     private const TIMEZONE = 'America/Los_Angeles';
@@ -21,7 +28,7 @@ class TranslationPilotQuota
         if ($state['blocked_until'] > $now->timestamp) {
             throw new RuntimeException('Gemini cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
         }
-        $limit = max(0, (int) config('services.gemini.pilot_daily_limit', 10));
+        $limit = self::dailyLimit();
         if ($limit === 0) {
             throw new RuntimeException('Pilot requests disabled.');
         }
@@ -36,7 +43,7 @@ class TranslationPilotQuota
         $now = now(self::TIMEZONE);
         $state['attempts'] = $state['day'] === $now->toDateString() ? $state['attempts'] + 1 : 1;
         $state['day'] = $now->toDateString();
-        $state['next_at'] = $now->timestamp + 30;
+        $state['next_at'] = $now->timestamp + self::INTERVAL_SECONDS;
         $this->save($state);
     }
 
@@ -75,7 +82,7 @@ class TranslationPilotQuota
                 }
             }
 
-            return ['day' => $today->toDateString(), 'attempts' => $attempts, 'next_at' => min(now()->timestamp, $latest) + 30, 'blocked_until' => 0];
+            return ['day' => $today->toDateString(), 'attempts' => $attempts, 'next_at' => min(now()->timestamp, $latest) + self::INTERVAL_SECONDS, 'blocked_until' => 0];
         }
 
         return json_decode($disk->get(self::STATE), true, flags: JSON_THROW_ON_ERROR);

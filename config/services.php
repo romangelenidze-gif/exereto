@@ -54,7 +54,7 @@ return [
 
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
-        'pilot_daily_limit' => (int) env('GEMINI_PILOT_DAILY_LIMIT', 10),
+        'pilot_daily_limit' => (int) env('GEMINI_PILOT_DAILY_LIMIT', 350),
         'model' => env('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
         'cache_ttl' => env('GEMINI_CACHE_TTL', 10800),
     ],

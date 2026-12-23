@@ -6,6 +6,7 @@ use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\TranslationPilotQuota;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -63,9 +64,11 @@ class PilotTitleTranslations extends Command
         $rows = json_decode($disk->get($sample), true, flags: JSON_THROW_ON_ERROR);
         $this->info('Sample='.count($rows).' feeds='.count(array_unique(array_column($rows, 'feed'))).' path='.$disk->path($sample));
         if ($run) {
-            $this->line('20 titles/request, interval 30s, pilot daily cap: '.config('services.gemini.pilot_daily_limit', 10));
+            $this->line('20 titles/request, interval '.TranslationPilotQuota::INTERVAL_SECONDS.'s, pilot daily cap: '.TranslationPilotQuota::dailyLimit());
         }
         $requests = $compared = $changed = $before = $after = 0;
+        $newSignals = [];
+        $newTitles = 0;
         foreach (array_chunk($rows, 20) as $index => $batch) {
             $path = self::DIRECTORY.'/revision-2/batch-'.$index.'.json';
             $newBatch = ! $disk->exists($path);
@@ -103,6 +106,12 @@ class PilotTitleTranslations extends Command
                     }
                     $row[$side]['flags'] = $flags;
                 }
+                if ($newBatch) {
+                    $newTitles++;
+                    foreach ($row['candidate']['flags'] as $flag) {
+                        $newSignals[$flag] = ($newSignals[$flag] ?? 0) + 1;
+                    }
+                }
                 if ($show) {
                     $this->line(OutputFormatter::escape(json_encode([
                         'feed' => $row['feed'], 'source' => $row['input']['source'],
@@ -116,6 +125,9 @@ class PilotTitleTranslations extends Command
             }
         }
         $this->info("Requests={$requests} compared={$compared} changed={$changed} flagged_before={$before} flagged_after={$after}");
+        if ($newTitles > 0) {
+            $this->line("New titles={$newTitles} flags=".json_encode((object) $newSignals, JSON_THROW_ON_ERROR));
+        }
         $this->line('Review flags are signals only. No catalog changes.');
 
         return self::SUCCESS;

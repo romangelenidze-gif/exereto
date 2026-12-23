@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Feeds\CatalogTitleTranslator;
+use Carbon\CarbonInterval;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -73,16 +74,40 @@ class TitleTranslationPilotTest extends TestCase
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
-        $this->artisan('translations:pilot --run-free --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
+        $this->freezeTime();
+        $this->artisan('translations:pilot --run-free --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->expectsOutputToContain('New titles=20 flags={}')->assertSuccessful();
         $this->artisan('translations:pilot --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=0')->assertSuccessful();
         $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('HTTP 429')->assertFailed();
         Sleep::assertSleptTimes(1);
+        Sleep::assertSlept(fn (CarbonInterval $duration): bool => $duration->totalSeconds == 10);
         $this->travel(610)->seconds();
         $this->artisan('translations:pilot --run-free')->expectsOutputToContain('cooldown until')->assertFailed();
         Http::assertSentCount(2);
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-1.json');
         $this->assertDatabaseCount('entity_translations', 0);
         $this->assertDatabaseHas('feed_products', ['sku' => 'T1', 'name' => 'Example Alpha T-Shirt 1']);
+    }
+
+    public function test_only_identifiers_in_the_source_are_sent_and_additions_are_flagged(): void
+    {
+        $input = ['id' => 1, 'source' => 'Fleece The North Face', 'brand' => 'THE NORTH FACE', 'model' => 'Glacier NF0A8D0Q', 'category' => 'Clothing'];
+        Http::fake(function (Request $request) {
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertSame('THE NORTH FACE', $items[0]['brand']);
+            $this->assertArrayNotHasKey('model', $items[0]);
+            $this->assertArrayNotHasKey('brand', $items[1]);
+            $rows = [
+                ['id' => 1, 'title' => 'The North Face Glacier NF0A8D0Q ფლისი', 'review' => false],
+                ['id' => 2, 'title' => 'Energiers ზურგჩანთა', 'review' => false],
+            ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $results = app(CatalogTitleTranslator::class)->translate([
+            $input, ['id' => 2, 'source' => 'Backpack', 'brand' => 'Energiers', 'model' => '', 'category' => 'Bags'],
+        ], 'fake');
+        $this->assertContains('added_model', $results[1]['flags']);
+        $this->assertContains('added_brand', $results[2]['flags']);
     }
 
     public function test_duplicate_ids_reject_the_whole_batch(): void
