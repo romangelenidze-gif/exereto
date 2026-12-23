@@ -507,6 +507,7 @@ class FeedProduct extends Model
             'sku' => (string) ($this->sku ?? ''),
             'price_key' => $this->priceKey(),
             'title' => ProductSeo::displayTitle($this, $title),
+            'original_title' => (string) $this->name,
             'brand' => $this->brand,
             'colour' => $colour,
             'variant_label' => $this->variant_label,

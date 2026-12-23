@@ -48,6 +48,80 @@ class TitleTranslationPilotTest extends TestCase
         }
     }
 
+    public function test_v3_freezes_context_and_retries_only_suspect_rows_without_replacing_candidates(): void
+    {
+        $this->seedCatalog(2);
+        config(['services.gemini.api_key' => 'fake']);
+        $disk = Storage::disk('local');
+        $disk->put('translations/ka-v2/export.json', json_encode([
+            ['feed' => 'small', 'source' => 'Example Alpha T-Shirt 1', 'after' => 'old'],
+            ['feed' => 'small', 'source' => 'Example Alpha T-Shirt 2', 'after' => 'old'],
+            ['feed' => 'large', 'source' => 'ABC123 Shirt', 'after' => 'old'],
+        ]));
+        $cmd = 'translations:pilot-v3';
+        $this->artisan($cmd)->expectsOutputToContain('Sample=3 context=1')->assertSuccessful();
+        $this->artisan($cmd.' --stage=retry')->expectsOutputToContain('Complete the translation')->assertFailed();
+        Http::assertNothingSent();
+        $calls = 0;
+        Http::fake(function (Request $request) use (&$calls) {
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $calls++;
+            if ($calls === 1) {
+                $this->assertSame('Example', $items[0]['context']['brand']);
+                $this->assertSame([], $items[1]['context']);
+                $this->assertArrayNotHasKey('candidate', $items[0]);
+                $rows = [
+                    ['id' => 1, 'title' => 'Example Alpha მაისური 1', 'review' => false],
+                    ['id' => 2, 'title' => 'Example Alpha T-Shirt 2', 'review' => false],
+                    ['id' => 3, 'title' => 'XYZ123 პერანგი', 'review' => false],
+                ];
+            } elseif ($calls === 2) {
+                $this->assertSame('Alpha', $items[0]['context']['model']);
+                $rows = [
+                    ['id' => 1, 'issue' => 'ok', 'reason' => '', 'suggestion' => ''],
+                    ['id' => 2, 'issue' => 'untranslated', 'reason' => 'T-Shirt', 'suggestion' => 'Example Alpha მაისური 2'],
+                    ['id' => 3, 'issue' => 'ok', 'reason' => '', 'suggestion' => ''],
+                ];
+            } else {
+                $this->assertSame(['Example Alpha T-Shirt 2', 'ABC123 Shirt'], array_column($items, 'source'));
+                $this->assertContains('codes', $items[1]['checks']);
+                $rows = [['id' => 1, 'title' => 'Example Alpha მაისური 2', 'review' => false], ['id' => 2, 'title' => 'ABC123 პერანგი', 'review' => false]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        foreach (['translate', 'translate', 'review', 'retry', 'retry'] as $stage) {
+            $this->artisan($cmd.' --run-free --stage='.$stage)->assertSuccessful();
+        }
+        $this->artisan($cmd.' --stage=review --only=1,3')->expectsOutputToContain('Eligible=2')->expectsOutputToContain('processed=0')->assertSuccessful();
+        $this->artisan($cmd.' --stage=review --only=4')->assertFailed();
+        $this->artisan($cmd.' --stage=retry --only=1,3')->assertFailed();
+        Http::assertSentCount(3);
+        $root = $disk->directories('translations/ka-v3')[0];
+        $this->assertSame('XYZ123 პერანგი', $disk->json($root.'/translate-0.json')[3]['title']);
+        $retry = collect($disk->files($root))->first(fn (string $file): bool => str_contains($file, '/retry-'));
+        $this->assertSame('ABC123 პერანგი', $disk->json($retry)[3]['title']);
+    }
+
+    public function test_retry_excludes_unsupported_identifiers_but_still_checks_the_result(): void
+    {
+        Http::fake(function (Request $request) {
+            $payload = $request['contents'][0]['parts'][0]['text'];
+            $this->assertStringNotContainsString('Adidas', $payload);
+            $this->assertStringNotContainsString('IF261', $payload);
+            $this->assertStringContainsString('Clothing', $payload);
+            $rows = [['id' => 1, 'title' => 'Adidas შარვალი', 'review' => false]];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $result = app(CatalogTitleTranslator::class)->translateWithContext([[
+            'id' => 58, 'source' => 'CANVAS LOOSE TROUSERS',
+            'context' => ['brand' => 'Adidas', 'model' => 'IF261', 'category' => 'Clothing'],
+            'candidate' => 'Adidas IF261 შარვალი', 'reason' => 'Added IF261', 'checks' => ['added_brand', 'added_model'],
+        ]], 'fake');
+        $this->assertContains('added_brand', $result[58]['flags']);
+    }
+
     public function test_offline_sample_is_capped_and_includes_small_feeds_without_using_site_key(): void
     {
         $this->seedCatalog(505);

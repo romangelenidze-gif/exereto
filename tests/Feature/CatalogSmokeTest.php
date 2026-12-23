@@ -6,6 +6,7 @@ use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use App\Services\Autocomplete\AutocompleteBuilder;
 use App\Services\CurrencyService;
+use App\Services\Feeds\CatalogTitleMemory;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -129,6 +130,11 @@ class CatalogSmokeTest extends TestCase
         $kaResponse->assertSee('ქურთუკი SmokeRunner Pro');
         $kaResponse->assertSee('ძირითადი შავი / ღრუბლის თეთრი');
         $kaResponse->assertSee('სტანდარტული თარგი');
+
+        $product = FeedProduct::where('feed', 'adidas')->where('sku', $this->testSku)->firstOrFail();
+        app(CatalogTitleMemory::class)->confirm($product, 'ka', 'SmokeRunner Pro ქურთუკი', 1, null);
+        $this->get(route('ka.feed-product.show', ['feed' => 'adidas', 'sku' => $this->testSku]))
+            ->assertOk()->assertViewHas('title', 'SmokeRunner Pro ქურთუკი');
     }
 
     public function test_materialized_autocomplete_rebuild_and_multilingual_lookup(): void

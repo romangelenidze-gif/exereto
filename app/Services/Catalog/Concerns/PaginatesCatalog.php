@@ -5,6 +5,7 @@ namespace App\Services\Catalog\Concerns;
 use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\CatalogListing;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -43,7 +44,7 @@ trait PaginatesCatalog
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
-        $pageCacheKey = "catalog_page:v3:{$locale}:{$key}";
+        $pageCacheKey = "catalog_page:v3:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
         $cached = Cache::get($pageCacheKey);
         if ($cached !== null) {
             return $cached;

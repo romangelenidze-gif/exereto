@@ -340,6 +340,13 @@ class FeedEntityLocalizer
         'ταμπα', 'χρυσο', 'ασημι', 'εκρου', 'πολυχρωμο', 'ταρταρουγα', 'διαφανο',
     ];
 
+    public static function knownColour(string $colour, string $locale): ?string
+    {
+        $key = EntityTranslation::normalizeKey($colour);
+
+        return in_array($key, self::COLOR_NORMS, true) ? (self::CORE_LEXICON[$key][$locale] ?? null) : null;
+    }
+
     /**
      * Извлекает непрерывные греческие спаны из любой строки (заголовка или характеристики).
      *
@@ -760,9 +767,12 @@ class FeedEntityLocalizer
         }
 
         $dict = TranslationDictionary::lookup(array_values(array_unique($allHashes)), $locale);
+        $saved = app(CatalogTitleMemory::class)->cardTitles($cards, $locale);
         foreach ($cards as $i => $card) {
             $rawTitle = (string) ($card['title'] ?? '');
-            if ($rawTitle !== '') {
+            if (isset($saved[$i])) {
+                $cards[$i]['title'] = $saved[$i];
+            } elseif ($rawTitle !== '') {
                 $decodedTitle = html_entity_decode($rawTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $cards[$i]['title'] = self::containsGreek($decodedTitle)
                     ? self::translateTextWithDictionary($rawTitle, $locale, $dict)

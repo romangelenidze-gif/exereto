@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\ProductBreadcrumbs;
 use App\Services\Feeds\ProductOffers;
@@ -80,7 +81,8 @@ class FeedProductController extends Controller
         );
 
         $outboundUrl = $product->outboundUrl();
-        $localized['title'] = ProductSeo::displayTitle($product, $localized['title']);
+        $localized['title'] = app(CatalogTitleMemory::class)->published($product, $locale)
+            ?? ProductSeo::displayTitle($product, $localized['title']);
 
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);
 

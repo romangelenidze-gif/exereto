@@ -42,7 +42,7 @@ class RelatedProducts
         }
 
         $locale = app()->getLocale();
-        $fingerprint = hash('sha256', serialize($selected->all()));
+        $fingerprint = hash('sha256', serialize([$selected->all(), CatalogTitleMemory::version($locale)]));
         $cards = Cache::remember("product:related_cards:v3:{$version}:{$locale}:{$fingerprint}", now()->addHours(4),
             function () use ($selected, $locale): array {
                 $products = FeedProduct::hydrate($selected->all());

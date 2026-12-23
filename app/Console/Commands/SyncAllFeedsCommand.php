@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\CatalogTitleReviewQueue;
 use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
@@ -146,6 +147,16 @@ class SyncAllFeedsCommand extends Command
 
         if (! $this->finishShowcase($rank, $failed)) {
             return $this->stopCycle($failed);
+        }
+
+        try {
+            $queued = app(CatalogTitleReviewQueue::class)->afterSync($imported);
+            if ($queued > 0) {
+                $this->info("На проверку переводов добавлено товаров: {$queued}.");
+            }
+        } catch (\Throwable $error) {
+            report($error);
+            $this->warn('Каталог обновлён. Не удалось завершить сбор переводов для проверки.');
         }
 
         $elapsed = round(microtime(true) - $started, 1);

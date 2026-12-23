@@ -27,12 +27,24 @@ PROMPT;
     public function __construct(private readonly GeminiPilotClient $client) {}
 
     /**
-     * @param  list<array{id:int, source:string, candidate:string}>  $pairs
+     * @param  list<array{id:int, source:string, candidate:string, context?:array<string,string>}>  $pairs
      * @return array<int, array{issue:string,reason:string,suggestion:string}>
      */
     public function review(array $pairs, #[\SensitiveParameter] string $key, int $attempt, bool $gemma = false): array
     {
-        $rows = $this->client->generate($pairs, self::PROMPT, 'Check each Georgian candidate against its source. Return JSON.', [
+        $prompt = self::PROMPT;
+        if (isset($pairs[0]['context'])) {
+            $prompt .= <<<'CHECK'
+
+Context only disambiguates terms. It cannot authorize additions. Independently interpret the source
+and back-translate the Georgian candidate to English for comparison. Check each descriptive word,
+including modifiers embedded in English names. Distinguish construction from accessories, fit from
+length, and fabric from color. A capitalized color after a separator is not necessarily a proper name.
+If a generic noun only reproduces the source pronunciation and has no ordinary Georgian meaning,
+flag it. When in doubt, use uncertain and identify the specific term requiring attention.
+CHECK;
+        }
+        $rows = $this->client->generate($pairs, $prompt, 'Check each Georgian candidate against its source. Return JSON.', [
             'issue' => ['type' => 'string', 'enum' => self::ISSUES],
             'reason' => ['type' => 'string'],
             'suggestion' => ['type' => 'string'],
