@@ -9,6 +9,7 @@ use App\Services\Feeds\FeedVariantGrouper;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use SplPriorityQueue;
@@ -21,6 +22,21 @@ class PilotTitleTranslations extends Command
     private const DIRECTORY = 'translations/ka-v2';
 
     public function handle(FeedEntityLocalizer $localizer, CatalogTitleTranslator $translator): int
+    {
+        $lock = Cache::lock('translations:pilot:ka-v2', 3600);
+        if (! $lock->get()) {
+            $this->error('Another translation pilot is already running.');
+
+            return self::FAILURE;
+        }
+        try {
+            return $this->runPilot($localizer, $translator);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function runPilot(FeedEntityLocalizer $localizer, CatalogTitleTranslator $translator): int
     {
         $limit = filter_var($this->option('batches'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 25]]);
         $run = $this->option('run-free');
@@ -46,6 +62,9 @@ class PilotTitleTranslations extends Command
         }
         $rows = json_decode($disk->get($sample), true, flags: JSON_THROW_ON_ERROR);
         $this->info('Sample='.count($rows).' feeds='.count(array_unique(array_column($rows, 'feed'))).' path='.$disk->path($sample));
+        if ($run) {
+            $this->line('20 titles/request, interval 30s, pilot daily cap: '.config('services.gemini.pilot_daily_limit', 10));
+        }
         $requests = $compared = $changed = $before = $after = 0;
         foreach (array_chunk($rows, 20) as $index => $batch) {
             $path = self::DIRECTORY.'/revision-2/batch-'.$index.'.json';

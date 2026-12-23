@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Services\Feeds\CatalogTitleTranslator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class TitleTranslationPilotTest extends TestCase
@@ -22,11 +24,13 @@ class TitleTranslationPilotTest extends TestCase
         $this->originalKey = getenv('GEMINI_FREE_API_KEY');
         putenv('GEMINI_FREE_API_KEY');
         Storage::fake('local');
+        Sleep::fake(true, true);
         Http::preventStrayRequests();
     }
 
     protected function tearDown(): void
     {
+        Sleep::fake(false);
         putenv($this->originalKey === false ? 'GEMINI_FREE_API_KEY' : 'GEMINI_FREE_API_KEY='.$this->originalKey);
         parent::tearDown();
     }
@@ -63,7 +67,7 @@ class TitleTranslationPilotTest extends TestCase
             $this->assertSame('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent', $request->url());
             $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
             if (count($items) === 1) {
-                return Http::response([], 429);
+                return Http::response(['error' => ['details' => [['retryDelay' => '610.5s']]]], 429, ['Retry-After' => '400']);
             }
             $rows = array_map(fn (array $item): array => ['id' => $item['id'], 'review' => false, 'title' => str_replace('T-Shirt', 'მაისური', $item['source'])], array_reverse($items));
 
@@ -72,6 +76,9 @@ class TitleTranslationPilotTest extends TestCase
         $this->artisan('translations:pilot --run-free --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
         $this->artisan('translations:pilot --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=0')->assertSuccessful();
         $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('HTTP 429')->assertFailed();
+        Sleep::assertSleptTimes(1);
+        $this->travel(610)->seconds();
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('cooldown until')->assertFailed();
         Http::assertSentCount(2);
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-1.json');
         $this->assertDatabaseCount('entity_translations', 0);
@@ -86,6 +93,33 @@ class TitleTranslationPilotTest extends TestCase
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
         $this->artisan('translations:pilot --run-free')->assertFailed();
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-0.json');
+    }
+
+    public function test_daily_cap_includes_existing_batches_and_resets_at_pacific_midnight(): void
+    {
+        $this->seedCatalog(1);
+        $this->travelTo(now('America/Los_Angeles')->startOfDay()->addHour());
+        config(['services.gemini.api_key' => 'free-test', 'services.gemini.pilot_daily_limit' => 1]);
+        Storage::disk('local')->put('translations/ka-v2/batch-0.json', '[]');
+        Http::fake(['*' => Http::response([], 503)]);
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('daily limit reached')->assertFailed();
+        Http::assertNothingSent();
+        $this->travelTo(now('America/Los_Angeles')->addDay()->startOfDay());
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('HTTP 503')->assertFailed();
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('daily limit reached')->assertFailed();
+        Http::assertSentCount(1);
+    }
+
+    public function test_parallel_pilot_cannot_send_duplicate_requests(): void
+    {
+        $lock = Cache::lock('translations:pilot:ka-v2', 3600);
+        $this->assertTrue($lock->get());
+        try {
+            $this->artisan('translations:pilot --run-free')->expectsOutputToContain('already running')->assertFailed();
+            Http::assertNothingSent();
+        } finally {
+            $lock->release();
+        }
     }
 
     public function test_wrong_language_stops_the_pilot_and_keeps_the_previous_revision(): void
@@ -108,12 +142,12 @@ class TitleTranslationPilotTest extends TestCase
 
     public function test_review_detects_lost_identifiers_quantity_and_broken_georgian(): void
     {
-        $translator = new CatalogTitleTranslator;
+        $translator = app(CatalogTitleTranslator::class);
         $this->assertSame([], $translator->signals('K2 100μg', 'ვიტამინი K2 100μg', '', ''));
         $this->assertContains('greek', $translator->signals('K2 100μg', 'ვიტამინი K2 100μg για', '', ''));
         $this->assertSame(['mixed'], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი Sweatshirt', 'Example', 'Alpha'));
         $this->assertSame([], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი სვიტშოტი', 'Example', 'Alpha'));
         $this->assertSame(['brand', 'model', 'numbers', 'greek', 'suffix'],
-            (new CatalogTitleTranslator)->signals('Example Alpha 50ml', 'კრემი -ით για 30ml', 'Example', 'Alpha'));
+            $translator->signals('Example Alpha 50ml', 'კრემი -ით για 30ml', 'Example', 'Alpha'));
     }
 }

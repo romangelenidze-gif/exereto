@@ -1,0 +1,91 @@
+<?php
+
+namespace App\Services\Feeds;
+
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
+use RuntimeException;
+
+class TranslationPilotQuota
+{
+    private const STATE = 'translations/ka-v2/quota.json';
+
+    private const TIMEZONE = 'America/Los_Angeles';
+
+    /** Called under the pilot command lock, before each outgoing attempt. */
+    public function reserve(): void
+    {
+        $state = $this->read();
+        $now = now(self::TIMEZONE);
+        if ($state['blocked_until'] > $now->timestamp) {
+            throw new RuntimeException('Gemini cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
+        }
+        $limit = max(0, (int) config('services.gemini.pilot_daily_limit', 10));
+        if ($limit === 0) {
+            throw new RuntimeException('Pilot requests disabled.');
+        }
+        if ($state['day'] === $now->toDateString() && $state['attempts'] >= $limit) {
+            throw new RuntimeException('Pilot daily limit reached. Next reset '.$now->copy()->addDay()->startOfDay()->utc()->toDateTimeString().' UTC.');
+        }
+        $delay = $state['next_at'] - $now->timestamp;
+        if ($delay > 0) {
+            Sleep::sleep($delay);
+        }
+
+        $now = now(self::TIMEZONE);
+        $state['attempts'] = $state['day'] === $now->toDateString() ? $state['attempts'] + 1 : 1;
+        $state['day'] = $now->toDateString();
+        $state['next_at'] = $now->timestamp + 30;
+        $this->save($state);
+    }
+
+    public function block(Response $response): never
+    {
+        $now = now(self::TIMEZONE);
+        $header = trim((string) $response->header('Retry-After'));
+        $seconds = ctype_digit($header) ? (int) $header : (strtotime($header) ?: 0) - $now->timestamp;
+        foreach ((array) $response->json('error.details', []) as $detail) {
+            if (preg_match('/^(\d+(?:\.\d+)?)s$/', (string) ($detail['retryDelay'] ?? ''), $matches)) {
+                $seconds = max($seconds, (int) ceil((float) $matches[1]));
+            }
+        }
+        if (preg_match('/per[_ -]?day|daily|requests_per_day/i', $response->body())) {
+            $seconds = max($seconds, $now->copy()->addDay()->startOfDay()->timestamp - $now->timestamp);
+        }
+
+        $state = $this->read();
+        $state['blocked_until'] = $now->timestamp + max(300, $seconds);
+        $this->save($state);
+        throw new RuntimeException('Gemini HTTP 429. Cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
+    }
+
+    /** @return array{day:string,attempts:int,next_at:int,blocked_until:int} */
+    private function read(): array
+    {
+        $disk = Storage::disk('local');
+        if (! $disk->exists(self::STATE)) {
+            $today = now(self::TIMEZONE)->startOfDay();
+            $attempts = $latest = 0;
+            foreach ($disk->allFiles(dirname(self::STATE)) as $path) {
+                if (preg_match('~/batch-\d+\.json$~', $path)) {
+                    $modified = $disk->lastModified($path);
+                    $attempts += (int) ($modified >= $today->timestamp);
+                    $latest = max($latest, $modified);
+                }
+            }
+
+            return ['day' => $today->toDateString(), 'attempts' => $attempts, 'next_at' => min(now()->timestamp, $latest) + 30, 'blocked_until' => 0];
+        }
+
+        return json_decode($disk->get(self::STATE), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** @param array{day:string,attempts:int,next_at:int,blocked_until:int} $state */
+    private function save(array $state): void
+    {
+        if (! Storage::disk('local')->put(self::STATE, json_encode($state, JSON_THROW_ON_ERROR))) {
+            throw new RuntimeException('Cannot persist pilot quota.');
+        }
+    }
+}
