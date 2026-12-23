@@ -1,0 +1,97 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\Feeds\CatalogTitleTranslator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class TitleTranslationPilotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string|false $originalKey;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->originalKey = getenv('GEMINI_FREE_API_KEY');
+        putenv('GEMINI_FREE_API_KEY');
+        Storage::fake('local');
+        Http::preventStrayRequests();
+    }
+
+    protected function tearDown(): void
+    {
+        putenv($this->originalKey === false ? 'GEMINI_FREE_API_KEY' : 'GEMINI_FREE_API_KEY='.$this->originalKey);
+        parent::tearDown();
+    }
+
+    private function seedCatalog(int $count): void
+    {
+        foreach (range(1, $count) as $id) {
+            DB::table('feed_products')->insert([
+                'sku' => 'T'.$id, 'feed' => $id === 1 ? 'small' : 'large',
+                'name' => 'Example Alpha T-Shirt '.$id, 'brand' => 'Example',
+                'model_code' => 'Alpha', 'price' => 80, 'in_stock' => true,
+                'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+            ]);
+        }
+    }
+
+    public function test_offline_sample_is_capped_and_includes_small_feeds_without_using_site_key(): void
+    {
+        $this->seedCatalog(505);
+        config(['services.gemini.api_key' => 'site-key']);
+        $this->artisan('translations:pilot')->expectsOutputToContain('Sample=500 feeds=2')->assertSuccessful();
+        $this->artisan('translations:pilot --run-free')->assertExitCode(2);
+        $this->artisan('translations:pilot --batches=26')->assertExitCode(2);
+        Http::assertNothingSent();
+    }
+
+    public function test_matches_by_id_resumes_and_stops_on_quota_without_switching_providers(): void
+    {
+        $this->seedCatalog(21);
+        putenv('GEMINI_FREE_API_KEY=free-test');
+        Http::fake(function (Request $request) {
+            $this->assertTrue($request->hasHeader('x-goog-api-key', 'free-test'));
+            $this->assertSame('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent', $request->url());
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (count($items) === 1) {
+                return Http::response([], 429);
+            }
+            $rows = array_map(fn (array $item): array => ['id' => $item['id'], 'review' => false, 'title' => str_replace('T-Shirt', 'მაისური', $item['source'])], array_reverse($items));
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
+        $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('HTTP 429')->assertFailed();
+        Http::assertSentCount(2);
+        Storage::disk('local')->assertMissing('translations/ka-v2/batch-1.json');
+        $this->assertDatabaseCount('entity_translations', 0);
+        $this->assertDatabaseHas('feed_products', ['sku' => 'T1', 'name' => 'Example Alpha T-Shirt 1']);
+    }
+
+    public function test_duplicate_ids_reject_the_whole_batch(): void
+    {
+        $this->seedCatalog(2);
+        putenv('GEMINI_FREE_API_KEY=free-test');
+        $rows = array_fill(0, 2, ['id' => 1, 'title' => 'მაისური', 'review' => false]);
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+        $this->artisan('translations:pilot --run-free')->assertFailed();
+        Storage::disk('local')->assertMissing('translations/ka-v2/batch-0.json');
+    }
+
+    public function test_review_detects_lost_identifiers_quantity_and_broken_georgian(): void
+    {
+        $translator = new CatalogTitleTranslator;
+        $this->assertSame(['mixed'], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი Sweatshirt', 'Example', 'Alpha'));
+        $this->assertSame([], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი სვიტშოტი', 'Example', 'Alpha'));
+        $this->assertSame(['brand', 'model', 'numbers', 'greek', 'suffix'],
+            (new CatalogTitleTranslator)->signals('Example Alpha 50ml', 'კრემი -ით για 30ml', 'Example', 'Alpha'));
+    }
+}

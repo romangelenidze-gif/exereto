@@ -1,0 +1,136 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTitleTranslator;
+use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\FeedVariantGrouper;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use SplPriorityQueue;
+
+#[Signature('translations:pilot {--run-free : Use only a verified Free Tier key from GEMINI_FREE_API_KEY} {--batches=1 : Maximum new requests (1-25)}')]
+#[Description('Compare Georgian titles on a frozen sample of up to 500 products. Offline by default.')]
+class PilotTitleTranslations extends Command
+{
+    private const DIRECTORY = 'translations/ka-v2';
+
+    public function handle(FeedEntityLocalizer $localizer, CatalogTitleTranslator $translator): int
+    {
+        $limit = filter_var($this->option('batches'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 25]]);
+        $run = $this->option('run-free');
+        $key = trim((string) getenv('GEMINI_FREE_API_KEY'));
+        if ($limit === false || ($run && $key === '')) {
+            $this->error('Use --batches=1..25. For --run-free supply GEMINI_FREE_API_KEY from a verified Free Tier project in the process environment.');
+
+            return self::INVALID;
+        }
+
+        $disk = Storage::disk('local');
+        $sample = self::DIRECTORY.'/sample.json';
+        if (! $disk->exists($sample)) {
+            $rows = $this->sample($localizer, $translator);
+            if (! $rows || ! $disk->put($sample, json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
+                $this->error('Empty catalog or sample write failed.');
+
+                return self::FAILURE;
+            }
+        }
+        $rows = json_decode($disk->get($sample), true, flags: JSON_THROW_ON_ERROR);
+        $this->info('Sample='.count($rows).' feeds='.count(array_unique(array_column($rows, 'feed'))).' path='.$disk->path($sample));
+        $requests = $compared = $changed = $before = $after = 0;
+        foreach (array_chunk($rows, 20) as $index => $batch) {
+            $path = self::DIRECTORY.'/batch-'.$index.'.json';
+            if (! $disk->exists($path)) {
+                if (! $run || $requests >= $limit) {
+                    break;
+                }
+                $inputs = array_column($batch, 'input');
+                try {
+                    $requests++;
+                    $results = $translator->translate($inputs, $key);
+                } catch (RuntimeException $error) {
+                    $this->error($error->getMessage().' Batch '.$index.' not saved. Previous batches retained.');
+
+                    return self::FAILURE;
+                }
+                foreach ($batch as &$row) {
+                    $row['candidate'] = $results[$row['input']['id']];
+                }
+                unset($row);
+                if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR))) {
+                    $this->error('Cannot write '.$path);
+
+                    return self::FAILURE;
+                }
+            }
+            foreach (json_decode($disk->get($path), true, flags: JSON_THROW_ON_ERROR) as $row) {
+                $compared++;
+                $changed += (int) ($row['current']['title'] !== $row['candidate']['title']);
+                $before += (int) ($row['current']['flags'] !== []);
+                $after += (int) ($row['candidate']['flags'] !== []);
+            }
+        }
+        $this->info("Requests={$requests} compared={$compared} changed={$changed} flagged_before={$before} flagged_after={$after}");
+        $this->line('Review flags are signals only. No catalog changes.');
+
+        return self::SUCCESS;
+    }
+
+    /** @return list<array{feed:string,input:array{id:int,source:string,brand:string,model:string,category:string},current:array{title:string,flags:list<string>}}> */
+    private function sample(FeedEntityLocalizer $localizer, CatalogTitleTranslator $translator): array
+    {
+        $catalog = FeedProduct::query()->visible()->where('in_stock', true)->where('name', '!=', '');
+        $pools = [];
+        foreach ((clone $catalog)->select(['id', 'feed'])->toBase()->lazyById(2000) as $product) {
+            $pool = $pools[$product->feed] ??= new SplPriorityQueue;
+            $pool->insert($product->id, hash('sha256', 'ka-v2:'.$product->id));
+            if ($pool->count() > 500) {
+                $pool->extract();
+            }
+        }
+        ksort($pools);
+        foreach ($pools as $feed => $pool) {
+            $pools[$feed] = iterator_to_array($pool, false);
+        }
+        $ids = [];
+        while ($pools && count($ids) < 500) {
+            foreach (array_keys($pools) as $feed) {
+                $ids[] = array_pop($pools[$feed]);
+                if (! $pools[$feed]) {
+                    unset($pools[$feed]);
+                }
+                if (count($ids) === 500) {
+                    break;
+                }
+            }
+        }
+        $products = $catalog->whereIn('id', $ids)->get(['id', 'feed', 'name', 'brand', 'model_code', 'category_path', 'colour', 'specs'])->keyBy('id');
+        $dictionary = FeedProduct::loadTranslationDictionary('ka', stream: true);
+        $rows = [];
+        foreach ($ids as $id) {
+            $product = $products->get($id);
+            if (! $product) {
+                continue;
+            }
+            $title = $localizer->localizeProduct($product, 'ka', $dictionary)['title'];
+            $source = html_entity_decode(trim($product->name), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $brand = trim((string) $product->brand);
+            $model = trim((string) $product->model_code);
+            if (str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX)) {
+                $model = '';
+            }
+            $rows[] = [
+                'feed' => $product->feed,
+                'input' => ['id' => (int) $id, 'source' => $source, 'brand' => $brand, 'model' => $model, 'category' => (string) $product->category_path],
+                'current' => ['title' => $title, 'flags' => $translator->signals($source, $title, $brand, $model)],
+            ];
+        }
+
+        return $rows;
+    }
+}
