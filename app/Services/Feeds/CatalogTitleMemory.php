@@ -60,6 +60,11 @@ final class CatalogTitleMemory
         return $this->record($product, $locale, $title, $reasons, null, null);
     }
 
+    public function publishIfMissing(FeedProduct $product, string $locale, string $title): bool
+    {
+        return $this->record($product, $locale, $title, [], null, null, onlyMissing: true) > 0;
+    }
+
     public function confirm(FeedProduct $product, string $locale, string $title, int $editorId, ?int $expectedRevision): int
     {
         if ($editorId < 1) {
@@ -77,21 +82,29 @@ final class CatalogTitleMemory
     }
 
     /** @param list<string> $reasons */
-    private function record(FeedProduct $product, string $locale, string $title, array $reasons, ?int $editorId, ?int $expectedRevision): int
+    private function record(FeedProduct $product, string $locale, string $title, array $reasons, ?int $editorId, ?int $expectedRevision, bool $onlyMissing = false): int
     {
         $title = trim($title);
         if ($title === '' || ! in_array($locale, ['ka', 'ru', 'en'], true)) {
             throw new InvalidArgumentException('Invalid title or locale.');
         }
 
-        return DB::transaction(function () use ($product, $locale, $title, $reasons, $editorId, $expectedRevision): int {
+        return DB::transaction(function () use ($product, $locale, $title, $reasons, $editorId, $expectedRevision, $onlyMissing): int {
             $fresh = FeedProduct::query()->lockForUpdate()->findOrFail($product->getKey());
             $key = $this->key($fresh, $locale);
+            if ($onlyMissing && ($fresh->name !== $product->name || $key !== $this->key($product, $locale)
+                || $fresh->brand !== $product->brand || $fresh->model_code !== $product->model_code
+                || ! $fresh->in_stock || ! $fresh->is_active || $fresh->cascade_hidden)) {
+                return 0;
+            }
             if ($fresh->name !== $product->name || $key !== $this->key($product, $locale)) {
                 throw new RuntimeException('Product source changed. Reload before saving.');
             }
 
             $previous = DB::table(self::TABLE)->where('current_key', $key)->lockForUpdate()->first();
+            if ($onlyMissing && $previous) {
+                return 0;
+            }
             if ($editorId !== null) {
                 if ($previous?->id !== $expectedRevision) {
                     throw new RuntimeException('Translation changed. Reload before saving.');

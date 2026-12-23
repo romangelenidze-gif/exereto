@@ -18,6 +18,53 @@ class CatalogTermDictionaryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_complete_phrase_preserves_localized_words_and_rejects_lost_identifiers_and_sizes(): void
+    {
+        $dictionary = app(CatalogTermDictionary::class);
+        $product = new FeedProduct;
+        $product->brand = 'COMME DES GARÇONS PLAY';
+        $product->name = 'COMME DES GARÇONS PLAY Ανδρικό Μπεζ Full Zip Hoodie 42';
+        $terms = ['full zip hoodie' => 'ჰუდი მთელ სიგრძეზე ელვაშესაკრავით'];
+        $title = 'COMME DES GARÇONS PLAY მამაკაცის კრემისფერი Full Zip Hoodie 42';
+        $this->assertSame('COMME DES GARÇONS PLAY მამაკაცის კრემისფერი ჰუდი მთელ სიგრძეზე ელვაშესაკრავით 42',
+            $dictionary->completeTitle($product, $title, 'ka', $terms));
+        $this->assertNull($dictionary->completeTitle($product, str_replace('42', '43', $title), 'ka', $terms));
+        $this->assertNull($dictionary->completeTitle($product, 'Full Zip Hoodie 42', 'ka', $terms));
+        $this->assertNull($dictionary->completeTitle($product, $title, 'ru', $terms));
+    }
+
+    public function test_glossary_preview_and_application_only_fill_complete_unclaimed_titles(): void
+    {
+        Http::fake();
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        foreach (['Full-Zip Hoodie', 'Unknown Hoodie', 'Hoodie', 'Hoodie', 'Hoodie', 'Hoodie'] as $i => $name) {
+            DB::table('feed_products')->insert([
+                'sku' => 'TEST'.$i, 'feed' => $i === 5 ? 'other' : 'demo', 'name' => 'PLAY '.$name.' A12',
+                'brand' => 'PLAY', 'model_code' => 'A12', 'in_stock' => $i !== 4,
+                'price' => 80, 'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+            ]);
+        }
+        $memory = app(CatalogTitleMemory::class);
+        $editor = User::factory()->create();
+        $memory->confirm(FeedProduct::where('sku', 'TEST2')->firstOrFail(), 'ru', 'Редакция', $editor->id, null);
+        $memory->propose(FeedProduct::where('sku', 'TEST3')->firstOrFail(), 'ru', 'Черновик', ['manual']);
+
+        $this->artisan('translations:apply-terms demo ru')->expectsOutputToContain('Candidates=1')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 2);
+        $this->artisan('translations:apply-terms demo ru --apply')->expectsOutputToContain('Applied=1')->assertSuccessful();
+        $this->artisan('translations:apply-terms demo ru --apply')->expectsOutputToContain('Applied=0')->assertSuccessful();
+        $this->artisan('translations:apply-terms demo ka --apply --limit=1')->expectsOutputToContain('Applied=1')->assertSuccessful();
+        $product = FeedProduct::where('sku', 'TEST0')->firstOrFail();
+        $this->assertSame('PLAY худи с молнией по всей длине A12', $memory->published($product, 'ru'));
+        $this->assertSame('PLAY ჰუდი მთელ სიგრძეზე ელვაშესაკრავით A12', $memory->published($product, 'ka'));
+        $edited = FeedProduct::where('sku', 'TEST2')->firstOrFail();
+        $this->assertFalse($memory->publishIfMissing($edited, 'ru', 'Автоматический перевод'));
+        $this->assertSame('Редакция', $memory->published($edited, 'ru'));
+        $this->assertFalse($memory->publishIfMissing($product, 'ru', 'Повторный перевод'));
+        $this->assertDatabaseCount('catalog_title_memories', 4);
+        Http::assertNothingSent();
+    }
+
     public function test_bilingual_import_only_fills_missing_fields_and_handles_accents(): void
     {
         $dictionary = app(CatalogTermDictionary::class);
