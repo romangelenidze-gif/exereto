@@ -76,10 +76,10 @@ PROMPT;
                     ],
                 ]);
         } catch (ConnectionException) {
-            throw new RuntimeException('Gemini connection failed.');
+            $this->quota->block(null, $attempt);
         }
 
-        if (in_array($response->status(), [429, 503], true)) {
+        if (in_array($response->status(), [429, 502, 503, 504], true)) {
             $this->quota->block($response, $attempt);
         }
         if (! $response->successful()) {

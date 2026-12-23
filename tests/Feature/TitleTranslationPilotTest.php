@@ -143,6 +143,29 @@ class TitleTranslationPilotTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_connection_failure_and_gateway_timeout_share_retry_budget_and_preserve_summary(): void
+    {
+        $this->seedCatalog(1);
+        $this->freezeTime();
+        config(['services.gemini.api_key' => 'fake']);
+        $rows = [['id' => 1, 'title' => 'Example Alpha მაისური 1', 'review' => false]];
+        Http::fakeSequence()
+            ->pushFailedConnection()
+            ->pushStatus(504)
+            ->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        $this->artisan('translations:pilot --run-free --batches=3')
+            ->expectsOutputToContain('Gemini connection failed')
+            ->expectsOutputToContain('Requests=3 compared=1')
+            ->assertSuccessful();
+        Sleep::assertSlept(fn (CarbonInterval $duration): bool => $duration->totalSeconds == 15);
+        Sleep::assertSlept(fn (CarbonInterval $duration): bool => $duration->totalSeconds == 30);
+        $this->artisan('translations:pilot')
+            ->expectsOutputToContain('All current flags={"no_georgian":1}')
+            ->expectsOutputToContain('All candidate flags={}')
+            ->assertSuccessful();
+        $this->assertSame(3, Storage::disk('local')->json('translations/ka-v2/quota.json')['attempts']);
+    }
+
     public function test_persistent_unavailability_stops_after_three_attempts(): void
     {
         $this->seedCatalog(1);

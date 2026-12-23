@@ -11,6 +11,8 @@ class TranslationPilotQuota
 {
     public const INTERVAL_SECONDS = 10;
 
+    public const RETRYABLE = 1001;
+
     public static function dailyLimit(): int
     {
         return max(0, (int) config('services.gemini.pilot_daily_limit'));
@@ -47,32 +49,33 @@ class TranslationPilotQuota
         $this->save($state);
     }
 
-    public function block(Response $response, int $attempt = 1): never
+    public function block(?Response $response, int $attempt = 1): never
     {
         $now = now(self::TIMEZONE);
-        $header = trim((string) $response->header('Retry-After'));
+        $reason = $response === null ? 'Gemini connection failed' : 'Gemini HTTP '.$response->status();
+        $header = trim((string) $response?->header('Retry-After'));
         $seconds = ctype_digit($header) ? (int) $header : (strtotime($header) ?: 0) - $now->timestamp;
-        foreach ((array) $response->json('error.details', []) as $detail) {
+        foreach ((array) $response?->json('error.details', []) as $detail) {
             if (preg_match('/^(\d+(?:\.\d+)?)s$/', (string) ($detail['retryDelay'] ?? ''), $matches)) {
                 $seconds = max($seconds, (int) ceil((float) $matches[1]));
             }
         }
-        if (preg_match('/per[_ -]?day|daily|requests_per_day/i', $response->body())) {
+        if (preg_match('/per[_ -]?day|daily|requests_per_day/i', (string) $response?->body())) {
             $seconds = max($seconds, $now->copy()->addDay()->startOfDay()->timestamp - $now->timestamp);
         }
 
         $state = $this->read();
-        if ($response->status() === 503) {
+        if ($response?->status() !== 429) {
             $seconds = max($seconds, 15 * (2 ** min(2, $attempt - 1)));
             if ($seconds <= 60) {
                 $state['next_at'] = $now->timestamp + $seconds;
                 $this->save($state);
-                throw new RuntimeException("Gemini HTTP 503. Wait {$seconds}s before another attempt.", 503);
+                throw new RuntimeException("{$reason}. Wait {$seconds}s before another attempt.", self::RETRYABLE);
             }
         }
         $state['blocked_until'] = $now->timestamp + max(300, $seconds);
         $this->save($state);
-        throw new RuntimeException('Gemini HTTP '.$response->status().'. Cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
+        throw new RuntimeException($reason.'. Cooldown until '.gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC.');
     }
 
     /** @return array{day:string,attempts:int,next_at:int,blocked_until:int} */

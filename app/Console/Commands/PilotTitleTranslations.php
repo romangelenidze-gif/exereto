@@ -68,6 +68,7 @@ class PilotTitleTranslations extends Command
         }
         $requests = $compared = $changed = $before = $after = 0;
         $newSignals = [];
+        $signals = ['current' => [], 'candidate' => []];
         $newTitles = 0;
         foreach (array_chunk($rows, 20) as $index => $batch) {
             $path = self::DIRECTORY.'/revision-2/batch-'.$index.'.json';
@@ -83,12 +84,13 @@ class PilotTitleTranslations extends Command
                         $results = $translator->translate($inputs, $key, $attempt);
                         break;
                     } catch (RuntimeException $error) {
-                        if ($error->getCode() === 503 && $attempt < 3 && $requests < $limit) {
+                        if ($error->getCode() === TranslationPilotQuota::RETRYABLE && $attempt < 3 && $requests < $limit) {
                             $this->warn($error->getMessage()." Retrying batch {$index}.");
 
                             continue;
                         }
                         $this->error($error->getMessage().' Batch '.$index.' not saved. Previous batches retained.');
+                        $this->line("Saved={$compared} remaining=".(count($rows) - $compared));
 
                         return self::FAILURE;
                     }
@@ -113,6 +115,9 @@ class PilotTitleTranslations extends Command
                         $flags[] = 'ambiguous';
                     }
                     $row[$side]['flags'] = $flags;
+                    foreach ($flags as $flag) {
+                        $signals[$side][$flag] = ($signals[$side][$flag] ?? 0) + 1;
+                    }
                 }
                 if ($newBatch) {
                     $newTitles++;
@@ -133,6 +138,9 @@ class PilotTitleTranslations extends Command
             }
         }
         $this->info("Requests={$requests} compared={$compared} changed={$changed} flagged_before={$before} flagged_after={$after}");
+        foreach ($signals as $side => $counts) {
+            $this->line("All {$side} flags=".json_encode((object) $counts, JSON_THROW_ON_ERROR));
+        }
         if ($newTitles > 0) {
             $this->line("New titles={$newTitles} flags=".json_encode((object) $newSignals, JSON_THROW_ON_ERROR));
         }
