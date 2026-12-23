@@ -90,10 +90,15 @@ class TitleTranslationPilotTest extends TestCase
 
     public function test_only_identifiers_in_the_source_are_sent_and_additions_are_flagged(): void
     {
-        $input = ['id' => 1, 'source' => 'Fleece The North Face', 'brand' => 'THE NORTH FACE', 'model' => 'Glacier NF0A8D0Q', 'category' => 'Clothing'];
+        $input = ['id' => 9504732, 'source' => 'Fleece The North Face', 'brand' => 'THE NORTH FACE', 'model' => 'Glacier NF0A8D0Q', 'category' => 'Clothing'];
         Http::fake(function (Request $request) {
             $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
             $this->assertSame('THE NORTH FACE', $items[0]['brand']);
+            $this->assertSame([1, 2], array_column($items, 'id'));
+            $schema = $request['generationConfig']['responseJsonSchema'];
+            $this->assertSame(2, $schema['minItems']);
+            $this->assertSame(2, $schema['maxItems']);
+            $this->assertSame(['id', 'title', 'review'], $schema['items']['required']);
             $this->assertArrayNotHasKey('model', $items[0]);
             $this->assertArrayNotHasKey('brand', $items[1]);
             $rows = [
@@ -106,7 +111,7 @@ class TitleTranslationPilotTest extends TestCase
         $results = app(CatalogTitleTranslator::class)->translate([
             $input, ['id' => 2, 'source' => 'Backpack', 'brand' => 'Energiers', 'model' => '', 'category' => 'Bags'],
         ], 'fake');
-        $this->assertContains('added_model', $results[1]['flags']);
+        $this->assertContains('added_model', $results[9504732]['flags']);
         $this->assertContains('added_brand', $results[2]['flags']);
     }
 
@@ -116,7 +121,7 @@ class TitleTranslationPilotTest extends TestCase
         putenv('GEMINI_FREE_API_KEY=free-test');
         $rows = array_fill(0, 2, ['id' => 1, 'title' => 'მაისური', 'review' => false]);
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
-        $this->artisan('translations:pilot --run-free')->assertFailed();
+        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('Duplicate Gemini ID 1')->assertFailed();
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-0.json');
     }
 

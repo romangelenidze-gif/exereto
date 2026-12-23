@@ -34,15 +34,21 @@ PROMPT;
      */
     public function translate(array $items, #[\SensitiveParameter] string $key): array
     {
-        $payload = array_map(function (array $item): array {
+        $payload = [];
+        foreach ($items as $index => $item) {
+            $item['id'] = $index + 1;
             foreach (['brand', 'model'] as $field) {
                 if ($item[$field] === '' || ! preg_match($this->identifierPattern($item[$field]), $item['source'])) {
                     unset($item[$field]);
                 }
             }
 
-            return $item;
-        }, $items);
+            $payload[] = $item;
+        }
+        $count = count($items);
+        if ($count === 0 || count(array_unique(array_column($items, 'id'))) !== $count) {
+            throw new RuntimeException('Expected a non-empty batch of unique product IDs.');
+        }
         $this->quota->reserve();
         try {
             $response = Http::withHeaders(['x-goog-api-key' => $key])->connectTimeout(5)->timeout(60)
@@ -52,7 +58,22 @@ PROMPT;
                         ['text' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
                         ['text' => 'თარგმნე ყველა სათაური ქართულად. შეინარჩუნე ყველა კოდი, ზომა და რიცხვი. Output Georgian titles in JSON.'],
                     ]]],
-                    'generationConfig' => ['temperature' => 0, 'responseMimeType' => 'application/json', 'maxOutputTokens' => 8192],
+                    'generationConfig' => [
+                        'temperature' => 0, 'responseMimeType' => 'application/json', 'maxOutputTokens' => 8192,
+                        'responseJsonSchema' => [
+                            'type' => 'array', 'minItems' => $count, 'maxItems' => $count,
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'integer', 'minimum' => 1, 'maximum' => $count],
+                                    'title' => ['type' => 'string'],
+                                    'review' => ['type' => 'boolean'],
+                                ],
+                                'required' => ['id', 'title', 'review'],
+                                'additionalProperties' => false,
+                            ],
+                        ],
+                    ],
                 ]);
         } catch (ConnectionException) {
             throw new RuntimeException('Gemini connection failed.');
@@ -67,20 +88,31 @@ PROMPT;
 
         $text = $response->json('candidates.0.content.parts.0.text');
         $rows = is_string($text) ? json_decode($text, true) : null;
-        if ($response->json('candidates.0.finishReason') !== 'STOP' || ! is_array($rows) || ! array_is_list($rows) || count($rows) !== count($items)) {
-            throw new RuntimeException('Incomplete Gemini batch.');
+        if ($response->json('candidates.0.finishReason') !== 'STOP' || ! is_array($rows) || ! array_is_list($rows)) {
+            throw new RuntimeException('Incomplete Gemini response or invalid JSON array.');
+        }
+        if (count($rows) !== $count) {
+            throw new RuntimeException('Gemini returned '.count($rows)." rows, expected {$count}.");
         }
 
-        $inputs = array_column($items, null, 'id');
         $results = [];
-        foreach ($rows as $row) {
-            $id = $row['id'] ?? null;
-            if (! is_int($id) || ! isset($inputs[$id]) || isset($results[$id]) || ! is_string($row['title'] ?? null)
-                || trim($row['title']) === '' || ! is_bool($row['review'] ?? null)) {
-                throw new RuntimeException('Invalid Gemini item or duplicate ID.');
+        foreach ($rows as $index => $row) {
+            $slot = $row['id'] ?? null;
+            if (! is_int($slot) || $slot < 1 || $slot > $count) {
+                throw new RuntimeException('Invalid Gemini ID at row '.($index + 1).'.');
+            }
+            $input = $items[$slot - 1];
+            $id = $input['id'];
+            if (isset($results[$id])) {
+                throw new RuntimeException("Duplicate Gemini ID {$slot}.");
+            }
+            if (! is_string($row['title'] ?? null) || trim($row['title']) === '') {
+                throw new RuntimeException("Invalid title for Gemini ID {$slot}.");
+            }
+            if (! is_bool($row['review'] ?? null)) {
+                throw new RuntimeException("Invalid review flag for Gemini ID {$slot}.");
             }
             $title = trim($row['title']);
-            $input = $inputs[$id];
             $flags = $this->signals($input['source'], $title, $input['brand'], $input['model']);
             if ($row['review']) {
                 $flags[] = 'ambiguous';
