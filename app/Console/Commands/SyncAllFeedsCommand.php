@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Schema;
 class SyncAllFeedsCommand extends Command
 {
     protected $signature = 'feeds:sync-all
+        {--feed=* : Импортировать только указанные фиды, повторяя параметр для каждого магазина}
         {--skip-import : Выполнить обработку и сверку индекса по текущим данным без загрузки фидов}
         {--resume-showcase : После сегодняшнего сбоя витрины повторить аудит и сборку, разрешить плановые sitemap и уведомления}';
 
@@ -23,6 +24,24 @@ class SyncAllFeedsCommand extends Command
 
     public function handle(FeedCategoryTiles $categoryTiles, FeedSearchSync $search, FeedAuditSnapshot $audit): int
     {
+        $selected = $this->option('feed');
+        if ($selected !== []) {
+            if ($this->option('skip-import') || $this->option('resume-showcase')) {
+                $this->error('Выбор фидов требует обычного импорта.');
+
+                return self::INVALID;
+            }
+            $available = config('feeds.feeds', []);
+            foreach ($selected as $key) {
+                if (! is_string($key) || empty($available[$key]['url']) || ! $this->feedEnabled($key)) {
+                    $this->error('В списке есть неизвестный, отключённый или ненастроенный фид.');
+
+                    return self::INVALID;
+                }
+            }
+            $this->info('Выборочный импорт: '.implode(', ', array_unique($selected)));
+        }
+
         $result = Cache::lock('catalog:sync-all:running', 14400)->get(function () use ($audit, $categoryTiles, $search): int {
             if ($this->option('resume-showcase')) {
                 return $this->resumeShowcase();
@@ -86,19 +105,20 @@ class SyncAllFeedsCommand extends Command
         $deduplication = ['--no-warm' => true];
         if (config('scout.driver') === 'meilisearch') {
             // Deduplication also changes active offers outside the downloaded feeds.
-            $active = FeedProduct::query()->active()->distinct()->pluck('feed')->all();
+            $active = $this->option('feed') ? [] : FeedProduct::query()->active()->distinct()->pluck('feed')->all();
             $searchFeeds = $imported ?: array_values(array_filter($active, $this->feedEnabled(...)));
             if ($searchFeeds === []) {
                 return $this->reportFailure('Нет активных фидов для сверки индекса.');
             }
             $deduplication['--defer-search'] = array_values(array_unique([...$imported, ...$active]));
         }
+        $enrichment = $this->option('feed') ? ['--feed' => $imported] : [];
         if (! $this->runStage('feeds:deduplicate', $failed, $deduplication)
-            || ! $this->runStage('feeds:enrich-specs', $failed)) {
+            || ! $this->runStage('feeds:enrich-specs', $failed, $enrichment)) {
             return $this->stopCycle($failed);
         }
 
-        $rank = CatalogRankerService::rankingDue();
+        $rank = ! $this->option('feed') && CatalogRankerService::rankingDue();
         if (! $rank) {
             $restored = CatalogRankerService::restoreRestockedScores($searchFeeds ?: $imported);
             $this->info("Сохранён рейтинг текущего периода. Возвращено в базовый рейтинг: {$restored}.");
@@ -129,7 +149,8 @@ class SyncAllFeedsCommand extends Command
         }
 
         $elapsed = round(microtime(true) - $started, 1);
-        $this->info("Ночной цикл завершён за {$elapsed} сек. Импортировано фидов: ".count($imported).' | Ошибок: 0');
+        $cycle = $this->option('feed') ? 'Выборочный цикл' : 'Ночной цикл';
+        $this->info("{$cycle} завершён за {$elapsed} сек. Импортировано фидов: ".count($imported).' | Ошибок: 0');
 
         return self::SUCCESS;
     }
@@ -158,7 +179,11 @@ class SyncAllFeedsCommand extends Command
     private function importFeeds(array &$failed): array
     {
         $imported = [];
+        $selected = $this->option('feed');
         foreach ((array) config('feeds.feeds', []) as $key => $cfg) {
+            if ($selected !== [] && ! in_array($key, $selected, true)) {
+                continue;
+            }
             if (! $this->feedEnabled($key) || empty($cfg['url'])) {
                 continue;
             }

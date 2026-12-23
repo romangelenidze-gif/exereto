@@ -23,6 +23,15 @@ class FeedSpecEnrichmentTest extends TestCase
         ];
     }
 
+    public function test_selected_enrichment_only_writes_requested_feeds(): void
+    {
+        foreach (['notos', 'notino'] as $id => $feed) {
+            DB::table('feed_products')->insert($this->product($id + 1, ['feed' => $feed, 'sizes' => '["75 ml"]']));
+        }
+        $this->artisan('feeds:enrich-specs --feed=notos')->assertSuccessful();
+        $this->assertSame(['75 ml', null], DB::table('feed_products')->orderBy('id')->pluck('variant_label')->all());
+    }
+
     public function test_grouping_keeps_current_feed_measures_without_creating_models_or_retaining_stale_labels(): void
     {
         foreach ([

@@ -7,7 +7,8 @@ use Illuminate\Console\Command;
 
 class EnrichFeedSpecsCommand extends Command
 {
-    protected $signature = 'feeds:enrich-specs {--dry-run : Рассчитать изменения без записи в БД}';
+    protected $signature = 'feeds:enrich-specs {--dry-run : Рассчитать изменения без записи в БД}
+        {--feed=* : Ограничить запись указанными фидами, сохранив сравнение по всему каталогу}';
 
     protected $description = 'Кросс-фидовое обогащение характеристик и объёма/веса по EAN + нормализация фасовок';
 
@@ -21,7 +22,7 @@ class EnrichFeedSpecsCommand extends Command
         $started = microtime(true);
         $this->info('Запуск кросс-фидового обогащения спецификаций и объёма/веса...');
 
-        $stats = $enricher->run($dryRun);
+        $stats = $enricher->run($dryRun, $this->option('feed'));
 
         $this->info(sprintf(
             'Готово за %.2f сек | EAN-групп: %d | Изменений specs: %d | Изменений variant_label: %d',

@@ -16,7 +16,7 @@ final class FeedSpecEnricher
     public function __construct(private readonly FeedAuditSnapshot $audit) {}
 
     /** @return array{ean_groups:int, conflicts:int, specs_enriched:int, variants_enriched:int, by_feed:array<string,int>, scan_ms:int} */
-    public function run(bool $dryRun = false): array
+    public function run(bool $dryRun = false, array $feeds = []): array
     {
         $started = hrtime(true);
         [$groups, $singles] = $this->candidates();
@@ -28,6 +28,9 @@ final class FeedSpecEnricher
 
         $updates = [];
         foreach ($this->changes($groups, $singles, $stats) as $id => $change) {
+            if ($feeds !== [] && ! in_array($change['feed'], $feeds, true)) {
+                continue;
+            }
             $stats['specs_enriched'] += (int) isset($change['specs']);
             $stats['variants_enriched'] += (int) isset($change['variant_label']);
             $feed = $change['feed'];

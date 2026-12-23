@@ -219,6 +219,35 @@ class NightlyCatalogTest extends TestCase
         ], $calls);
     }
 
+    public function test_selected_sync_validates_the_whole_list_and_reconciles_only_requested_feeds(): void
+    {
+        $feed = ['enabled' => true, 'url' => 'https://example.test'];
+        config(['feeds.feeds' => ['one' => $feed, 'two' => $feed, 'other' => $feed], 'scout.driver' => 'meilisearch']);
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once();
+        $search = $this->mock(FeedSearchSync::class);
+        $search->shouldReceive('sync')->with('one')->once();
+        $search->shouldReceive('sync')->with('two')->once();
+        $calls = [];
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $sync->method('call')->willReturnCallback(static function (string $command, array $arguments) use (&$calls): int {
+            $calls[$command][] = $arguments;
+
+            return 0;
+        });
+        foreach ([['--feed' => ['one', 'missing']], ['--feed' => ['one'], '--skip-import' => true],
+            ['--feed' => ['one'], '--resume-showcase' => true]] as $invalid) {
+            $this->assertSame(2, $sync->run(new ArrayInput($invalid), new BufferedOutput));
+        }
+        $this->assertSame([], $calls);
+        $this->assertSame(0, $sync->run(new ArrayInput(['--feed' => ['one', 'two', 'one']]), new BufferedOutput));
+        $this->assertSame(['one', 'two'], array_column($calls['feeds:import'], 'feed'));
+        $this->assertSame(['one', 'two'], array_column($calls['feeds:group-variants'], '--feed'));
+        $this->assertSame(['one', 'two'], $calls['feeds:deduplicate'][0]['--defer-search']);
+        $this->assertSame(['one', 'two'], $calls['feeds:enrich-specs'][0]['--feed']);
+        $this->assertTrue($calls['showcase:rebuild'][0]['--no-rank']);
+    }
+
     public function test_incomplete_import_collects_feed_errors_and_stops_before_cross_feed_work(): void
     {
         $feed = ['enabled' => true, 'url' => 'https://example.test'];
