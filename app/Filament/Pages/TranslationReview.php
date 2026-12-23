@@ -132,13 +132,13 @@ class TranslationReview extends Page
     private function suggest(object $row): string
     {
         $title = (string) $row->title;
-        if ($row->locale !== 'ka') {
+        if (! in_array($row->locale, ['ka', 'ru'], true)) {
             return $title;
         }
         $product = FeedProduct::query()->where('feed', $row->feed)->where('sku', $row->sku)->first();
 
         return $product && $product->name === $row->source
-            ? app(CatalogTermDictionary::class)->draft($product, $title)
+            ? app(CatalogTermDictionary::class)->draft($product, $title, $row->locale)
             : $title;
     }
 

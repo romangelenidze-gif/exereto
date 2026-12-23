@@ -18,6 +18,22 @@ class CatalogTermDictionaryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_bilingual_import_only_fills_missing_fields_and_handles_accents(): void
+    {
+        $dictionary = app(CatalogTermDictionary::class);
+        $dictionary->install(['hoodie' => 11]);
+        DB::table('entity_translations')->where('source_text', 'hoodie')->update(['text_ka' => 'ჩემი ჰუდი']);
+        $this->artisan('translations:import-terms')->assertSuccessful();
+        $this->assertDatabaseCount('entity_translations', 1);
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        $this->artisan('translations:import-terms --apply')->expectsOutputToContain('updated=0')->assertSuccessful();
+        $this->assertDatabaseHas('entity_translations', ['source_text' => 'hoodie', 'text_ka' => 'ჩემი ჰუდი', 'text_ru' => 'худи']);
+        $product = new FeedProduct;
+        $product->name = 'Γυαλιά Ηλίου';
+        $this->assertSame('солнцезащитные очки', $dictionary->draft($product, $product->name, 'ru'));
+        $this->assertSame('მზის სათვალე', $dictionary->draft($product, $product->name));
+    }
+
     public function test_threshold_counts_products_and_prefills_existing_reviews_without_publishing(): void
     {
         Storage::fake('local');

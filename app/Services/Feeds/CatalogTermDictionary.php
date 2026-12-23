@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 final class CatalogTermDictionary
 {
-    private const TYPE = 'title_term';
+    public const TYPE = 'title_term';
 
     /** Georgian draft terminology. Only entries reaching the inventory threshold are imported. */
     public const TERMS = [
@@ -103,23 +103,30 @@ final class CatalogTermDictionary
         return $rows ? DB::table('entity_translations')->insertOrIgnore($rows) : 0;
     }
 
-    public function draft(FeedProduct $product, string $title): string
+    public function draft(FeedProduct $product, string $title, string $locale = 'ka'): string
     {
+        if (! in_array($locale, ['ka', 'ru'], true)) {
+            return $title;
+        }
         $phrases = array_map(EntityTranslation::hash(...), TitlePhraseCoverage::terms($this->description($product)));
         if (! $phrases) {
             return $title;
         }
 
         $terms = DB::table('entity_translations')->where('entity_type', self::TYPE)
-            ->whereIn('source_hash', $phrases)->whereNotNull('text_ka')
-            ->pluck('text_ka', 'source_text')->filter()->all();
+            ->whereIn('source_hash', $phrases)->whereNotNull('text_'.$locale)
+            ->pluck('text_'.$locale, 'source_text')->filter()->all();
         if (! $terms) {
             return $title;
         }
 
         $patterns = [];
         foreach (array_keys($terms) as $source) {
-            $patterns[] = str_replace(['full zip', ' '], ['full[\s‐‑–-]+zip', '\s+'], preg_quote($source, '~'));
+            $pattern = strtr(preg_quote($source, '~'), [
+                'α' => '[αά]', 'ε' => '[εέ]', 'η' => '[ηή]', 'ι' => '[ιίϊΐ]',
+                'ο' => '[οό]', 'υ' => '[υύϋΰ]', 'ω' => '[ωώ]', 'σ' => '[σς]',
+            ]);
+            $patterns[] = str_replace(['full zip', ' '], ['full[\s‐‑–-]+zip', '\s+'], $pattern);
         }
         usort($patterns, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
         $pattern = '~'.$this->identifiers($product).'(*SKIP)(*F)|(?<![\pL\pN-])(?:'.implode('|', $patterns).')(?![\pL\pN-])~iu';
