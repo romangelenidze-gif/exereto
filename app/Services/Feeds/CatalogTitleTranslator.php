@@ -97,7 +97,8 @@ PROMPT;
         if ($this->numbers($source) !== $this->numbers($title)) {
             $flags[] = 'numbers';
         }
-        if (preg_match('/\p{Greek}/u', $title)) {
+        $withoutMicroUnits = preg_replace('/(?<=\d)\s*μ(?:g|l|m|s|A|F|W)(?!\pL)/iu', '', $title);
+        if (preg_match('/\p{Greek}/u', $withoutMicroUnits)) {
             $flags[] = 'greek';
         }
         if (! preg_match('/\p{Georgian}/u', $title)) {

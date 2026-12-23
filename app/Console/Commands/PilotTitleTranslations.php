@@ -14,7 +14,7 @@ use RuntimeException;
 use SplPriorityQueue;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
-#[Signature('translations:pilot {--run-free : Use only a verified Free Tier key from GEMINI_FREE_API_KEY} {--batches=1 : Maximum new requests (1-25)} {--show : Print comparisons for the first batch}')]
+#[Signature('translations:pilot {--run-free : Confirm Free Tier for GEMINI_FREE_API_KEY or the configured GEMINI_API_KEY} {--batches=1 : Maximum new requests (1-25)} {--show : Print new batches or the last saved batch when offline}')]
 #[Description('Compare Georgian titles on a frozen sample of up to 500 products. Offline by default.')]
 class PilotTitleTranslations extends Command
 {
@@ -24,9 +24,12 @@ class PilotTitleTranslations extends Command
     {
         $limit = filter_var($this->option('batches'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 25]]);
         $run = $this->option('run-free');
-        $key = trim((string) getenv('GEMINI_FREE_API_KEY'));
+        $key = $run ? trim((string) getenv('GEMINI_FREE_API_KEY')) : '';
+        if ($run && $key === '') {
+            $key = trim((string) config('services.gemini.api_key'));
+        }
         if ($limit === false || ($run && $key === '')) {
-            $this->error('Use --batches=1..25. For --run-free supply GEMINI_FREE_API_KEY from a verified Free Tier project in the process environment.');
+            $this->error('Use --batches=1..25. For --run-free configure GEMINI_API_KEY or set GEMINI_FREE_API_KEY for a Free Tier project.');
 
             return self::INVALID;
         }
@@ -46,7 +49,8 @@ class PilotTitleTranslations extends Command
         $requests = $compared = $changed = $before = $after = 0;
         foreach (array_chunk($rows, 20) as $index => $batch) {
             $path = self::DIRECTORY.'/revision-2/batch-'.$index.'.json';
-            if (! $disk->exists($path)) {
+            $newBatch = ! $disk->exists($path);
+            if ($newBatch) {
                 if (! $run || $requests >= $limit) {
                     break;
                 }
@@ -69,9 +73,18 @@ class PilotTitleTranslations extends Command
                     return self::FAILURE;
                 }
             }
+            $show = $this->option('show') && ($newBatch || (! $run && ! $disk->exists(self::DIRECTORY.'/revision-2/batch-'.($index + 1).'.json')));
             foreach (json_decode($disk->get($path), true, flags: JSON_THROW_ON_ERROR) as $row) {
                 $compared++;
-                if ($index === 0 && $this->option('show')) {
+                $input = $row['input'];
+                foreach (['current', 'candidate'] as $side) {
+                    $flags = $translator->signals($input['source'], $row[$side]['title'], $input['brand'], $input['model']);
+                    if (in_array('ambiguous', $row[$side]['flags'], true)) {
+                        $flags[] = 'ambiguous';
+                    }
+                    $row[$side]['flags'] = $flags;
+                }
+                if ($show) {
                     $this->line(OutputFormatter::escape(json_encode([
                         'feed' => $row['feed'], 'source' => $row['input']['source'],
                         'before' => $row['current']['title'], 'after' => $row['candidate']['title'],

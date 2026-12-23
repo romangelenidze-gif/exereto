@@ -48,6 +48,7 @@ class TitleTranslationPilotTest extends TestCase
         $this->seedCatalog(505);
         config(['services.gemini.api_key' => 'site-key']);
         $this->artisan('translations:pilot')->expectsOutputToContain('Sample=500 feeds=2')->assertSuccessful();
+        config(['services.gemini.api_key' => null]);
         $this->artisan('translations:pilot --run-free')->assertExitCode(2);
         $this->artisan('translations:pilot --batches=26')->assertExitCode(2);
         Http::assertNothingSent();
@@ -56,7 +57,7 @@ class TitleTranslationPilotTest extends TestCase
     public function test_matches_by_id_resumes_and_stops_on_quota_without_switching_providers(): void
     {
         $this->seedCatalog(21);
-        putenv('GEMINI_FREE_API_KEY=free-test');
+        config(['services.gemini.api_key' => 'free-test']);
         Http::fake(function (Request $request) {
             $this->assertTrue($request->hasHeader('x-goog-api-key', 'free-test'));
             $this->assertSame('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent', $request->url());
@@ -68,7 +69,8 @@ class TitleTranslationPilotTest extends TestCase
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
-        $this->artisan('translations:pilot --run-free')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
+        $this->artisan('translations:pilot --run-free --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
+        $this->artisan('translations:pilot --show')->expectsOutputToContain('მაისური')->expectsOutputToContain('Requests=0')->assertSuccessful();
         $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('HTTP 429')->assertFailed();
         Http::assertSentCount(2);
         Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-1.json');
@@ -107,6 +109,8 @@ class TitleTranslationPilotTest extends TestCase
     public function test_review_detects_lost_identifiers_quantity_and_broken_georgian(): void
     {
         $translator = new CatalogTitleTranslator;
+        $this->assertSame([], $translator->signals('K2 100μg', 'ვიტამინი K2 100μg', '', ''));
+        $this->assertContains('greek', $translator->signals('K2 100μg', 'ვიტამინი K2 100μg για', '', ''));
         $this->assertSame(['mixed'], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი Sweatshirt', 'Example', 'Alpha'));
         $this->assertSame([], $translator->signals('Example Alpha Sweatshirt', 'Example Alpha ლურჯი სვიტშოტი', 'Example', 'Alpha'));
         $this->assertSame(['brand', 'model', 'numbers', 'greek', 'suffix'],
