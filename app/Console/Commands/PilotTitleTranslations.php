@@ -12,8 +12,9 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use SplPriorityQueue;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
-#[Signature('translations:pilot {--run-free : Use only a verified Free Tier key from GEMINI_FREE_API_KEY} {--batches=1 : Maximum new requests (1-25)}')]
+#[Signature('translations:pilot {--run-free : Use only a verified Free Tier key from GEMINI_FREE_API_KEY} {--batches=1 : Maximum new requests (1-25)} {--show : Print comparisons for the first batch}')]
 #[Description('Compare Georgian titles on a frozen sample of up to 500 products. Offline by default.')]
 class PilotTitleTranslations extends Command
 {
@@ -44,7 +45,7 @@ class PilotTitleTranslations extends Command
         $this->info('Sample='.count($rows).' feeds='.count(array_unique(array_column($rows, 'feed'))).' path='.$disk->path($sample));
         $requests = $compared = $changed = $before = $after = 0;
         foreach (array_chunk($rows, 20) as $index => $batch) {
-            $path = self::DIRECTORY.'/batch-'.$index.'.json';
+            $path = self::DIRECTORY.'/revision-2/batch-'.$index.'.json';
             if (! $disk->exists($path)) {
                 if (! $run || $requests >= $limit) {
                     break;
@@ -70,6 +71,13 @@ class PilotTitleTranslations extends Command
             }
             foreach (json_decode($disk->get($path), true, flags: JSON_THROW_ON_ERROR) as $row) {
                 $compared++;
+                if ($index === 0 && $this->option('show')) {
+                    $this->line(OutputFormatter::escape(json_encode([
+                        'feed' => $row['feed'], 'source' => $row['input']['source'],
+                        'before' => $row['current']['title'], 'after' => $row['candidate']['title'],
+                        'flags' => $row['candidate']['flags'],
+                    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)));
+                }
                 $changed += (int) ($row['current']['title'] !== $row['candidate']['title']);
                 $before += (int) ($row['current']['flags'] !== []);
                 $after += (int) ($row['candidate']['flags'] !== []);

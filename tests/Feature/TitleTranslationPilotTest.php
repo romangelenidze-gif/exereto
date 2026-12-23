@@ -71,7 +71,7 @@ class TitleTranslationPilotTest extends TestCase
         $this->artisan('translations:pilot --run-free')->expectsOutputToContain('Requests=1 compared=20 changed=20 flagged_before=20 flagged_after=0')->assertSuccessful();
         $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('HTTP 429')->assertFailed();
         Http::assertSentCount(2);
-        Storage::disk('local')->assertMissing('translations/ka-v2/batch-1.json');
+        Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-1.json');
         $this->assertDatabaseCount('entity_translations', 0);
         $this->assertDatabaseHas('feed_products', ['sku' => 'T1', 'name' => 'Example Alpha T-Shirt 1']);
     }
@@ -83,7 +83,25 @@ class TitleTranslationPilotTest extends TestCase
         $rows = array_fill(0, 2, ['id' => 1, 'title' => 'მაისური', 'review' => false]);
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
         $this->artisan('translations:pilot --run-free')->assertFailed();
-        Storage::disk('local')->assertMissing('translations/ka-v2/batch-0.json');
+        Storage::disk('local')->assertMissing('translations/ka-v2/revision-2/batch-0.json');
+    }
+
+    public function test_wrong_language_stops_the_pilot_and_keeps_the_previous_revision(): void
+    {
+        $this->seedCatalog(21);
+        putenv('GEMINI_FREE_API_KEY=free-test');
+        $disk = Storage::disk('local');
+        $disk->put('translations/ka-v2/batch-0.json', '[]');
+        Http::fake(function (Request $request) {
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $rows = array_map(fn (array $item): array => ['id' => $item['id'], 'review' => false, 'title' => 'Παπούτσια Adidas Barreda'], $items);
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:pilot --run-free --batches=25')->expectsOutputToContain('No Georgian text')->assertFailed();
+        Http::assertSentCount(1);
+        $disk->assertMissing('translations/ka-v2/revision-2/batch-0.json');
+        $this->assertSame('[]', $disk->get('translations/ka-v2/batch-0.json'));
     }
 
     public function test_review_detects_lost_identifiers_quantity_and_broken_georgian(): void
