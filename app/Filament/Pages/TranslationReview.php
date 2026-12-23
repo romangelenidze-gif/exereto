@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
@@ -105,7 +106,7 @@ class TranslationReview extends Page
         }
         $this->resetValidation();
         $this->revision = $id;
-        $this->draft = $row->title;
+        $this->draft = $this->suggest($row);
     }
 
     private function queue(): Builder
@@ -125,7 +126,20 @@ class TranslationReview extends Page
         $row = $after ? (clone $query)->where('id', '>', $after)->first() : null;
         $row ??= $query->first();
         $this->revision = $row?->id;
-        $this->draft = (string) $row?->title;
+        $this->draft = $row ? $this->suggest($row) : '';
+    }
+
+    private function suggest(object $row): string
+    {
+        $title = (string) $row->title;
+        if ($row->locale !== 'ka') {
+            return $title;
+        }
+        $product = FeedProduct::query()->where('feed', $row->feed)->where('sku', $row->sku)->first();
+
+        return $product && $product->name === $row->source
+            ? app(CatalogTermDictionary::class)->draft($product, $title)
+            : $title;
     }
 
     /** @return array{0:object|null,1:FeedProduct|null} */

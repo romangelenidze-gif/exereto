@@ -12,9 +12,9 @@ class TitlePhraseCoverage
 
     private int $products = 0;
 
-    public function add(string $description): void
+    /** @return list<string> */
+    public static function terms(string $description): array
     {
-        $this->products++;
         $terms = [];
         $previous = [];
         foreach (explode(' ', EntityTranslation::normalizeKey($description)) as $token) {
@@ -32,9 +32,15 @@ class TitlePhraseCoverage
             }
         }
 
+        return array_keys($terms);
+    }
+
+    public function add(string $description): void
+    {
+        $this->products++;
         // All occurrences of a term share a temporary file, so only one partition needs to fit in RAM.
         $lines = [];
-        foreach ($terms as $term => $_) {
+        foreach (self::terms($description) as $term) {
             $bucket = crc32($term) & 15;
             $lines[$bucket][] = $term;
         }
@@ -47,11 +53,9 @@ class TitlePhraseCoverage
         }
     }
 
-    /** @return array<string,array{distinct:int,repeated:int,top:array<string,int>,covered:array<int,int>}> */
-    public function report(): array
+    /** @return \Generator<int,array<string,array<string,int>>> */
+    private function counts(): \Generator
     {
-        $empty = ['distinct' => 0, 'repeated' => 0, 'top' => [], 'covered' => []];
-        $stats = ['words' => $empty, 'phrases' => $empty];
         foreach ($this->partitions as $file) {
             $counts = ['words' => [], 'phrases' => []];
             foreach ($this->lines($file) as $terms) {
@@ -60,6 +64,36 @@ class TitlePhraseCoverage
                     $counts[$kind][$term] = ($counts[$kind][$term] ?? 0) + 1;
                 }
             }
+            yield $counts;
+            unset($counts);
+        }
+    }
+
+    /** @return array<string,int> */
+    public function frequent(int $minimum): array
+    {
+        $terms = [];
+        foreach ($this->counts() as $counts) {
+            foreach ($counts as $values) {
+                foreach ($values as $term => $count) {
+                    if ($count >= $minimum) {
+                        $terms[$term] = $count;
+                    }
+                }
+            }
+        }
+        ksort($terms, SORT_STRING);
+        arsort($terms, SORT_NUMERIC);
+
+        return $terms;
+    }
+
+    /** @return array<string,array{distinct:int,repeated:int,top:array<string,int>,covered:array<int,int>}> */
+    public function report(): array
+    {
+        $empty = ['distinct' => 0, 'repeated' => 0, 'top' => [], 'covered' => []];
+        $stats = ['words' => $empty, 'phrases' => $empty];
+        foreach ($this->counts() as $counts) {
             foreach ($counts as $kind => $values) {
                 $stats[$kind]['distinct'] += count($values);
                 $repeated = array_filter($values, static fn (int $count): bool => $count > 1);

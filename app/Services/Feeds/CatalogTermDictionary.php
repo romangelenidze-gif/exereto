@@ -1,0 +1,129 @@
+<?php
+
+namespace App\Services\Feeds;
+
+use App\Models\EntityTranslation;
+use App\Models\FeedProduct;
+use Illuminate\Support\Facades\DB;
+
+final class CatalogTermDictionary
+{
+    private const TYPE = 'title_term';
+
+    /** Georgian draft terminology. Only entries reaching the inventory threshold are imported. */
+    public const TERMS = [
+        'full zip hoodie' => 'ჰუდი მთელ სიგრძეზე ელვაშესაკრავით',
+        'zip hoodie' => 'ჰუდი ელვაშესაკრავით',
+        'full zip' => 'მთელ სიგრძეზე ელვაშესაკრავით',
+        'heart logo t-shirt' => 'მაისური გულის ფორმის ლოგოთი',
+        'heart logo sweatshirt' => 'სვიტშოტი გულის ფორმის ლოგოთი',
+        'heart patch t-shirt' => 'მაისური გულის ფორმის აპლიკაციით',
+        'graphic t-shirt' => 'მაისური პრინტით',
+        'polo shirt' => 'პოლოს მაისური',
+        'bomber jacket' => 'ბომბერის ტიპის ქურთუკი',
+        'leather wallet' => 'ტყავის საფულე',
+        'running shoes' => 'სარბენი ფეხსაცმელი',
+        'hiking shoes' => 'სალაშქრო ფეხსაცმელი',
+        'tennis shoes' => 'ჩოგბურთის ფეხსაცმელი',
+        'golf shoes' => 'გოლფის ფეხსაცმელი',
+        'indoor shoes' => 'დარბაზის ფეხსაცმელი',
+        'elastic lace shoes' => 'ფეხსაცმელი ელასტიკური თასმებით',
+        'elastic laces shoes' => 'ფეხსაცმელი ელასტიკური თასმებით',
+        'graphic tee' => 'მაისური პრინტით',
+        'long sleeve tee' => 'გრძელმკლავიანი მაისური',
+        'training tee' => 'სავარჯიშო მაისური',
+        'logo tee' => 'მაისური ლოგოთი',
+        'logo hoodie' => 'ჰუდი ლოგოთი',
+        'small logo hoodie' => 'ჰუდი პატარა ლოგოთი',
+        'loose hoodie' => 'თავისუფალი ჭრის ჰუდი',
+        'fleece hoodie' => 'ფლისის ჰუდი',
+        'crew socks' => 'საშუალო სიგრძის წინდები',
+        'ankle socks' => 'კოჭამდე წინდები',
+        'track pants' => 'სპორტული შარვალი',
+        'sweat pants' => 'სპორტული შარვალი',
+        'training pants' => 'სავარჯიშო შარვალი',
+        'training shorts' => 'სავარჯიშო შორტი',
+        'swim shorts' => 'საცურაო შორტი',
+        'training jacket' => 'სავარჯიშო ქურთუკი',
+        'track jacket' => 'სპორტული ქურთუკი',
+        'home jersey' => 'საშინაო ფორმის მაისური',
+        'away jersey' => 'გასვლითი ფორმის მაისური',
+        'training jersey' => 'სავარჯიშო მაისური',
+        'football boots' => 'ფეხბურთის ბუცები',
+        'ankle boots' => 'კოჭამდე ჩექმები',
+        'hoodie' => 'ჰუდი', 'sweatshirt' => 'სვიტშოტი', 't-shirt' => 'მაისური',
+        'tee' => 'მაისური', 'shirt' => 'პერანგი', 'jacket' => 'ქურთუკი',
+        'sweater' => 'სვიტერი', 'cardigan' => 'კარდიგანი', 'shorts' => 'შორტი',
+        'trousers' => 'შარვალი', 'jeans' => 'ჯინსი', 'leggings' => 'ლეგინსები',
+        'skirt' => 'ქვედაბოლო', 'dress' => 'კაბა', 'socks' => 'წინდები',
+        'shoes' => 'ფეხსაცმელი', 'sneakers' => 'სპორტული ფეხსაცმელი',
+        'sandals' => 'სანდლები', 'backpack' => 'ზურგჩანთა', 'wallet' => 'საფულე',
+    ];
+
+    private function identifiers(FeedProduct $product): string
+    {
+        $parts = [];
+        foreach ([$product->brand, $product->model_code, $product->sku] as $value) {
+            $value = trim((string) $value);
+            if ($value !== '' && ! str_starts_with($value, FeedVariantGrouper::GENERATED_PREFIX)) {
+                $parts[] = preg_quote($value, '~');
+            }
+        }
+        usort($parts, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+
+        return $parts ? '(?<![\pL\pN])(?:'.implode('|', $parts).')(?![\pL\pN])' : '(?!)';
+    }
+
+    private function normalize(string $text): string
+    {
+        $text = preg_replace('/(?<!\pL)full[\s‐‑–-]+zip(?!\pL)/iu', 'full zip', $text);
+
+        return EntityTranslation::normalizeKey($text);
+    }
+
+    public function description(FeedProduct $product): string
+    {
+        $source = html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $source = preg_replace('~'.$this->identifiers($product).'~iu', ' | ', $source);
+
+        return $this->normalize(preg_replace("/[^\pL\pM\pN\s’'-]+/u", ' | ', str_replace(['‐', '‑', '–'], '-', $source)));
+    }
+
+    /** @param array<string,int> $terms */
+    public function install(array $terms): int
+    {
+        $rows = [];
+        foreach (array_intersect_key(self::TERMS, $terms) as $source => $translation) {
+            $rows[] = [
+                'entity_type' => self::TYPE, 'source_hash' => EntityTranslation::hash($source),
+                'source_text' => $source, 'text_ka' => $translation, 'created_at' => now(), 'updated_at' => now(),
+            ];
+        }
+
+        return $rows ? DB::table('entity_translations')->insertOrIgnore($rows) : 0;
+    }
+
+    public function draft(FeedProduct $product, string $title): string
+    {
+        $phrases = array_map(EntityTranslation::hash(...), TitlePhraseCoverage::terms($this->description($product)));
+        if (! $phrases) {
+            return $title;
+        }
+
+        $terms = DB::table('entity_translations')->where('entity_type', self::TYPE)
+            ->whereIn('source_hash', $phrases)->whereNotNull('text_ka')
+            ->pluck('text_ka', 'source_text')->filter()->all();
+        if (! $terms) {
+            return $title;
+        }
+
+        $patterns = [];
+        foreach (array_keys($terms) as $source) {
+            $patterns[] = str_replace(['full zip', ' '], ['full[\s‐‑–-]+zip', '\s+'], preg_quote($source, '~'));
+        }
+        usort($patterns, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        $pattern = '~'.$this->identifiers($product).'(*SKIP)(*F)|(?<![\pL\pN-])(?:'.implode('|', $patterns).')(?![\pL\pN-])~iu';
+
+        return preg_replace_callback($pattern, fn (array $match): string => $terms[$this->normalize($match[0])] ?? $match[0], $title);
+    }
+}
