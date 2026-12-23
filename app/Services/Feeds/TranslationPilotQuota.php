@@ -23,7 +23,7 @@ class TranslationPilotQuota
     private const TIMEZONE = 'America/Los_Angeles';
 
     /** Called under the pilot command lock, before each outgoing attempt. */
-    public function reserve(): void
+    public function reserve(int $interval = self::INTERVAL_SECONDS): void
     {
         $state = $this->read();
         $now = now(self::TIMEZONE);
@@ -45,7 +45,7 @@ class TranslationPilotQuota
         $now = now(self::TIMEZONE);
         $state['attempts'] = $state['day'] === $now->toDateString() ? $state['attempts'] + 1 : 1;
         $state['day'] = $now->toDateString();
-        $state['next_at'] = $now->timestamp + self::INTERVAL_SECONDS;
+        $state['next_at'] = $now->timestamp + max(self::INTERVAL_SECONDS, $interval);
         $this->save($state);
     }
 

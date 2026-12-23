@@ -2,15 +2,11 @@
 
 namespace App\Services\Feeds;
 
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class CatalogTitleTranslator
 {
-    public const MODEL = 'gemini-3.1-flash-lite';
-
-    public function __construct(private readonly TranslationPilotQuota $quota) {}
+    public function __construct(private readonly GeminiPilotClient $client) {}
 
     private const PROMPT = <<<'PROMPT'
 Your target language is ქართული (Georgian, ka-GE, Mkhedruli script). Greek (Ελληνικά) is a source language only.
@@ -35,8 +31,7 @@ PROMPT;
     public function translate(array $items, #[\SensitiveParameter] string $key, int $attempt = 1): array
     {
         $payload = [];
-        foreach ($items as $index => $item) {
-            $item['id'] = $index + 1;
+        foreach ($items as $item) {
             foreach (['brand', 'model'] as $field) {
                 if ($item[$field] === '' || ! preg_match($this->identifierPattern($item[$field]), $item['source'])) {
                     unset($item[$field]);
@@ -45,67 +40,15 @@ PROMPT;
 
             $payload[] = $item;
         }
-        $count = count($items);
-        if ($count === 0 || count(array_unique(array_column($items, 'id'))) !== $count) {
-            throw new RuntimeException('Expected a non-empty batch of unique product IDs.');
-        }
-        $this->quota->reserve();
-        try {
-            $response = Http::withHeaders(['x-goog-api-key' => $key])->connectTimeout(5)->timeout(60)
-                ->post('https://generativelanguage.googleapis.com/v1beta/models/'.self::MODEL.':generateContent', [
-                    'systemInstruction' => ['parts' => [['text' => self::PROMPT]]],
-                    'contents' => [['role' => 'user', 'parts' => [
-                        ['text' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
-                        ['text' => 'თარგმნე ყველა სათაური ქართულად. შეინარჩუნე ყველა კოდი, ზომა და რიცხვი. Output Georgian titles in JSON.'],
-                    ]]],
-                    'generationConfig' => [
-                        'temperature' => 0, 'responseMimeType' => 'application/json', 'maxOutputTokens' => 8192,
-                        'responseJsonSchema' => [
-                            'type' => 'array', 'minItems' => $count, 'maxItems' => $count,
-                            'items' => [
-                                'type' => 'object',
-                                'properties' => [
-                                    'id' => ['type' => 'integer', 'minimum' => 1, 'maximum' => $count],
-                                    'title' => ['type' => 'string'],
-                                    'review' => ['type' => 'boolean'],
-                                ],
-                                'required' => ['id', 'title', 'review'],
-                                'additionalProperties' => false,
-                            ],
-                        ],
-                    ],
-                ]);
-        } catch (ConnectionException) {
-            $this->quota->block(null, $attempt);
-        }
-
-        if (in_array($response->status(), [429, 502, 503, 504], true)) {
-            $this->quota->block($response, $attempt);
-        }
-        if (! $response->successful()) {
-            throw new RuntimeException('Gemini HTTP '.$response->status().'. Stopped without fallback.');
-        }
-
-        $text = $response->json('candidates.0.content.parts.0.text');
-        $rows = is_string($text) ? json_decode($text, true) : null;
-        if ($response->json('candidates.0.finishReason') !== 'STOP' || ! is_array($rows) || ! array_is_list($rows)) {
-            throw new RuntimeException('Incomplete Gemini response or invalid JSON array.');
-        }
-        if (count($rows) !== $count) {
-            throw new RuntimeException('Gemini returned '.count($rows)." rows, expected {$count}.");
-        }
-
+        $rows = $this->client->generate($payload, self::PROMPT, 'თარგმნე ყველა სათაური ქართულად. შეინარჩუნე ყველა კოდი, ზომა და რიცხვი. Output Georgian titles in JSON.', [
+            'title' => ['type' => 'string'],
+            'review' => ['type' => 'boolean'],
+        ], $key, $attempt);
         $results = [];
-        foreach ($rows as $index => $row) {
-            $slot = $row['id'] ?? null;
-            if (! is_int($slot) || $slot < 1 || $slot > $count) {
-                throw new RuntimeException('Invalid Gemini ID at row '.($index + 1).'.');
-            }
-            $input = $items[$slot - 1];
+        foreach ($items as $input) {
             $id = $input['id'];
-            if (isset($results[$id])) {
-                throw new RuntimeException("Duplicate Gemini ID {$slot}.");
-            }
+            $row = $rows[$id];
+            $slot = $row['id'];
             if (! is_string($row['title'] ?? null) || trim($row['title']) === '') {
                 throw new RuntimeException("Invalid title for Gemini ID {$slot}.");
             }
