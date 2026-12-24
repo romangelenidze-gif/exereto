@@ -145,7 +145,7 @@ final class CatalogTermDictionary
         }
         [$phrase, $offset] = $matches[0][0];
         $key = $this->normalize(str_replace(['‐', '‑', '–'], '-', $phrase));
-        $translation = $terms[$key] ?? null;
+        $translation = $terms[$key] ?? ApparelGlossary::compose($key, $locale, $terms);
         if (! $translation) {
             return ['reason' => 'missing_phrase', 'phrase' => $key];
         }
@@ -175,7 +175,8 @@ final class CatalogTermDictionary
         if (! in_array($locale, ['ka', 'ru'], true)) {
             return $title;
         }
-        $phrases = array_map(EntityTranslation::hash(...), TitlePhraseCoverage::terms($this->description($product)));
+        $sources = TitlePhraseCoverage::terms($this->description($product));
+        $phrases = array_map(EntityTranslation::hash(...), $sources);
         if (! $phrases) {
             return $title;
         }
@@ -185,6 +186,15 @@ final class CatalogTermDictionary
             ->pluck('text_'.$locale, 'source_text')->filter()->all();
         if (! $terms) {
             return $title;
+        }
+
+        foreach ($sources as $source) {
+            if (! isset($terms[$source])) {
+                $translation = ApparelGlossary::compose($source, $locale, $terms);
+                if ($translation !== null) {
+                    $terms[$source] = $translation;
+                }
+            }
         }
 
         $patterns = [];

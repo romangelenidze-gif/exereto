@@ -10,7 +10,7 @@ final class RussianTitleAgreement
         'm' => 'бомбер свитшот блейзер кошелёк кошелек свитер пуловер кардиган ремень пиджак костюм жилет рюкзак шарф комбинезон лонгслив топ бюстгальтер',
         'f' => 'футболка куртка рубашка юбка обувь сумка кепка толстовка пижама блузка шапка ветровка парка',
         'n' => 'худи поло платье пальто боди',
-        'p' => 'брюки шорты джинсы носки кроссовки легинсы сандалии ботинки сапоги очки серьги кеды плавки трусы перчатки колготки тапочки',
+        'p' => 'брюки шорты джинсы носки кроссовки лоферы легинсы сандалии ботинки сапоги очки серьги кеды плавки трусы перчатки колготки тапочки',
     ];
 
     /** @param string $masked Title with protected identifiers replaced by byte-length placeholders. */
@@ -51,7 +51,7 @@ final class RussianTitleAgreement
         return $title;
     }
 
-    private static function nounForm(string $translation): ?string
+    public static function nounForm(string $translation): ?string
     {
         foreach (explode(' ', mb_strtolower($translation)) as $word) {
             foreach (self::NOUNS as $form => $nouns) {

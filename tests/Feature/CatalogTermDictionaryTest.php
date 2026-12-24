@@ -18,6 +18,43 @@ class CatalogTermDictionaryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_apparel_composition_requires_a_known_modifier_and_product_type_and_prefers_exact_terms(): void
+    {
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        $dictionary = app(CatalogTermDictionary::class);
+        $product = new FeedProduct;
+        $product->brand = 'PLAY';
+        foreach (['ka', 'ru'] as $locale) {
+            $terms = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
+                ->pluck('text_'.$locale, 'source_text')->all();
+            foreach ([
+                ['Single-Breasted Blazer', 'ერთბორტიანი ბლეიზერი', 'однобортный блейзер'],
+                ['Double Breasted Blazer', 'ორბორტიანი ბლეიზერი', 'двубортный блейзер'],
+                ['Long Sleeved Shirt', 'გრძელმკლავიანი პერანგი', 'рубашка с длинными рукавами'],
+                ['Round Neck T-Shirt', 'მაისური მრგვალი საყელოთი', 'футболка с круглым вырезом'],
+                ['Crewneck T-Shirt', 'მაისური მრგვალი საყელოთი', 'футболка с круглым вырезом'],
+                ['Knitted T-Shirt', 'ნაქსოვი მაისური', 'вязаная футболка'],
+                ['Leather Loafers', 'ტყავის ლოფერები', 'кожаные лоферы'],
+                ['Wool Scarf', 'შალის შარფი', 'шерстяной шарф'],
+                ['Cotton Hoodie', 'ბამბის ჰუდი', 'хлопковое худи'],
+                ['Logo T-Shirt', 'მაისური ლოგოთი', 'футболка с логотипом'],
+            ] as [$phrase, $ka, $ru]) {
+                $product->name = 'PLAY '.$phrase;
+                $expected = 'PLAY '.($locale === 'ka' ? $ka : $ru);
+                $this->assertSame($expected, $dictionary->completeTitle($product, $product->name, $locale, $terms), $phrase);
+                $this->assertSame($expected, $dictionary->draft($product, $product->name, $locale), $phrase);
+            }
+            foreach (['GEL-NYC Sneakers', 'T-Shirt M TS', 'Hooded Wallet', 'Unknown Cotton Shirt'] as $unknown) {
+                $product->name = 'PLAY '.$unknown;
+                $this->assertNull($dictionary->completeTitle($product, $product->name, $locale, $terms));
+            }
+        }
+        $product->name = 'PLAY Мужской Синий Cotton T-Shirt';
+        $this->assertSame('PLAY мужская синяя хлопковая футболка', $dictionary->completeTitle($product, $product->name, 'ru', $terms));
+        $terms['cotton t-shirt'] = 'футболка из хлопка';
+        $this->assertSame('PLAY мужская синяя футболка из хлопка', $dictionary->completeTitle($product, $product->name, 'ru', $terms));
+    }
+
     public function test_report_includes_unmatched_products_beyond_limit_and_never_publishes(): void
     {
         Http::fake();
