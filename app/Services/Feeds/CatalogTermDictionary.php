@@ -116,6 +116,10 @@ final class CatalogTermDictionary
         }
 
         $source = html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $brand = trim((string) $product->brand);
+        if ($brand !== '' && preg_match_all('~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu', $title) > 1) {
+            return null;
+        }
         $identifiers = '~'.$this->identifiers($product).'|\d+(?:[.,]\d+)?~iu';
         preg_match_all($identifiers, $source, $original);
         preg_match_all($identifiers, $title, $current);
@@ -138,6 +142,12 @@ final class CatalogTermDictionary
         }
 
         $candidate = substr_replace($title, $translation, $offset, strlen($phrase));
+        if ($locale === 'ru') {
+            $candidate = RussianTitleAgreement::apply($candidate, substr_replace($masked, str_repeat('|', strlen($translation)), $offset, strlen($phrase)), $translation);
+            if ($candidate === null) {
+                return null;
+            }
+        }
         preg_match_all($identifiers, $candidate, $result);
         $remaining = preg_replace($identifiers, ' ', $candidate);
         if ($original[0] !== $result[0] || preg_match('~(?!'.$script.')\p{L}|[/<>]~u', $remaining)) {

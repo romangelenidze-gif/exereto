@@ -18,6 +18,40 @@ class CatalogTermDictionaryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_russian_glossary_agrees_with_the_product_and_preserves_identifiers(): void
+    {
+        $dictionary = app(CatalogTermDictionary::class);
+        $product = new FeedProduct;
+        $product->brand = 'G-STAR';
+        foreach ([
+            ['Мужской Синий', 'Heart Logo T-Shirt', 'футболка с логотипом в форме сердца', 'мужская синяя'],
+            ['Мужской Белый', 'Track Pants', 'спортивные брюки', 'мужские белые'],
+            ['Мужской Синий 3301', 'Shorts', 'шорты', 'мужские синие 3301'],
+            ['Мужской Чёрный', 'Track Jacket', 'спортивная куртка', 'мужская чёрная'],
+            ['Мужской Чёрный', 'Leather Wallet', 'кожаный кошелёк', 'мужской чёрный'],
+            ['Мужской Бежевый', 'Full Zip Hoodie', 'худи с молнией по всей длине', 'мужское бежевое'],
+            ['Мужской Голубой', 'Polo Shirt', 'поло', 'мужское голубое'],
+            ['Женское Тёмно-синее', 'T-Shirt', 'футболка', 'женская тёмно-синяя'],
+        ] as [$prefix, $phrase, $translation, $expected]) {
+            $product->name = "G-STAR $prefix $phrase";
+            $this->assertSame("G-STAR $expected $translation", $dictionary->completeTitle(
+                $product, $product->name, 'ru', [strtolower($phrase) => $translation]
+            ));
+        }
+        $product->name = 'G-STAR Мужской Black';
+        $this->assertNull($dictionary->completeTitle($product, $product->name, 'ru', ['black' => 'чёрный']));
+    }
+
+    public function test_repeated_brand_is_not_automatically_published_in_either_language(): void
+    {
+        $product = new FeedProduct;
+        $product->brand = "I'M BRIAN";
+        $product->name = "I'M BRIAN Ανδρικό Πράσινο I'm Brian Shirt";
+        $dictionary = app(CatalogTermDictionary::class);
+        $this->assertNull($dictionary->completeTitle($product, "I'M BRIAN Мужской Зелёный I'm Brian Shirt", 'ru', ['shirt' => 'рубашка']));
+        $this->assertNull($dictionary->completeTitle($product, "I'M BRIAN მამაკაცის მწვანე I'm Brian Shirt", 'ka', ['shirt' => 'პერანგი']));
+    }
+
     public function test_complete_phrase_preserves_localized_words_and_rejects_lost_identifiers_and_sizes(): void
     {
         $dictionary = app(CatalogTermDictionary::class);
