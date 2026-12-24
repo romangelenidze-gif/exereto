@@ -227,6 +227,7 @@ PROMPT;
                 $flags = $this->previewFlags($item, $title, $locale, $row['review']);
                 $results[$item['id']][$locale] = compact('title', 'flags');
             }
+            $results[$item['id']] = $this->classifyRetainedName($item, $results[$item['id']]);
         }
 
         return $results;
@@ -255,6 +256,54 @@ PROMPT;
         }
 
         return $flags;
+    }
+
+    /**
+     * A shared name is a review hint, never permission to publish.
+     *
+     * @param  array{source:string,brand:string,model:string,terms?:array<string,array{ka:string,ru:string}>}  $item
+     * @param  array<string,array{title:string,flags:list<string>}>  $results
+     * @return array<string,array{title:string,flags:list<string>}>
+     */
+    public function classifyRetainedName(array $item, array $results): array
+    {
+        if (trim($item['brand']) === '' || $results['ka']['flags'] !== ['mixed'] || $results['ru']['flags'] !== ['mixed']) {
+            return $results;
+        }
+
+        $name = null;
+        foreach (['ka', 'ru'] as $locale) {
+            $text = $results[$locale]['title'];
+            foreach ([$item['brand'], $item['model']] as $identifier) {
+                if ($identifier !== '') {
+                    $text = preg_replace($this->identifierPattern($identifier), ' | ', $text);
+                }
+            }
+            if (preg_match_all('/\p{Latin}+(?:[ -]\p{Latin}+)*/u', $text, $matches) !== 1) {
+                return $results;
+            }
+            $phrase = $matches[0][0];
+            if (($name !== null && $name !== $phrase) || ! preg_match('/^[A-Z][a-z]+(?:[ -][A-Z][a-z]+){0,2}$/D', $phrase)) {
+                return $results;
+            }
+            $name = $phrase;
+        }
+
+        $source = preg_replace($this->identifierPattern($item['brand']), ' | ', $item['source']);
+        if (! preg_match('~(?<![\pL\pN])'.preg_quote($name, '~').'\s+\p{Latin}~u', $source)
+            || preg_match('/\b(?:fit|regular|slim|tapered|relaxed|oversized|classic|straight|short|long|sleeve|cotton|leather|wool|logo|oxford)\b/i', $name)) {
+            return $results;
+        }
+        foreach (array_keys($item['terms'] ?? []) as $term) {
+            if (preg_match($this->identifierPattern((string) $term), $name)) {
+                return $results;
+            }
+        }
+        foreach (['ka', 'ru'] as $locale) {
+            $results[$locale]['flags'] = ['possible_model:'.$name];
+        }
+
+        return $results;
     }
 
     private function containsTerm(string $title, string $term, string $locale): bool

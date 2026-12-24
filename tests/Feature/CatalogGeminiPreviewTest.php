@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Feeds\CatalogTitleTranslator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,32 @@ use Tests\TestCase;
 class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', false, 'possible_model:Cloudtilt'],
+            ['Louis Junior Spikes', 'Louis Junior Spikes Sneakers', 'Louis Junior Spikes', false, 'possible_model:Louis Junior Spikes'],
+            ['Regular Tapered Fit', 'Regular Tapered Fit Jeans', 'Regular Tapered Fit', false, 'mixed'],
+            ['Oxford', 'Oxford Long Sleeved Shirt', 'Oxford', false, 'mixed'],
+            ['Berry purple', 'Cap in Berry purple', 'Berry purple', false, 'mixed'],
+            ['Cloudtilt', 'Cloudtilt Sneakers', 'Other', false, 'mixed'],
+            ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', true, 'mixed'],
+            ['Sneakers', 'Sneakers New', 'Sneakers', false, 'mixed'],
+        ] as [$ka, $source, $ru, $review, $expected]) {
+            $item = ['source' => 'PLAY '.$source, 'brand' => 'PLAY', 'model' => '',
+                'terms' => ['sneakers' => ['ka' => 'ფეხსაცმელი', 'ru' => 'кроссовки']]];
+            $pair = [];
+            foreach (['ka' => "PLAY $ka ფეხსაცმელი", 'ru' => "кроссовки PLAY $ru"] as $locale => $title) {
+                $pair[$locale] = ['title' => $title, 'flags' => $translator->previewFlags($item, $title, $locale, $review)];
+            }
+            $checked = $translator->classifyRetainedName($item, $pair);
+            foreach (['ka', 'ru'] as $locale) {
+                $this->assertSame($review ? ['mixed', 'ambiguous'] : [$expected], $checked[$locale]['flags'], $source);
+            }
+        }
+    }
 
     protected function setUp(): void
     {

@@ -97,6 +97,7 @@ class PreviewCatalogTranslations extends Command
                             $inputs[$i], $saved['title'], $locale, in_array('ambiguous', $saved['flags'], true)
                         );
                     }
+                    $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
                 }
 
                 return $this->displayRows($batch, 0);
@@ -193,15 +194,19 @@ class PreviewCatalogTranslations extends Command
     private function displayRows(array $rows, int $requests): int
     {
         $flagged = 0;
+        $possibleModels = 0;
         foreach ($rows as $row) {
             $result = $row['result'] ?? null;
             if ($result && ($result['ka']['flags'] || $result['ru']['flags'])) {
                 $flagged++;
+                if (str_starts_with($result['ka']['flags'][0] ?? '', 'possible_model:')) {
+                    $possibleModels++;
+                }
             }
             $this->line(json_encode(['sku' => $row['sku'], 'source' => $row['input']['source'], 'before' => $row['before'], 'result' => $result],
                 JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
         }
-        $this->info('Rows='.count($rows)." Requests={$requests} Flagged={$flagged} Published=0");
+        $this->info('Rows='.count($rows)." Requests={$requests} Flagged={$flagged} Published=0 PossibleModels={$possibleModels}");
 
         return self::SUCCESS;
     }
