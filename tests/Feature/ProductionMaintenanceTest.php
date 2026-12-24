@@ -10,6 +10,7 @@ use App\Services\Feeds\FeedAuditQuery;
 use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSearchSync;
+use App\Services\LlmStatistics;
 use App\Services\ServerActivity;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
@@ -387,7 +388,9 @@ class ProductionMaintenanceTest extends TestCase
             'command' => 'site:warm', 'started_at' => now(), 'status' => 'ok',
         ]));
         DB::enableQueryLog();
+        LlmStatistics::recordTitleBatch('demo-feed', 2, 1, 2, 1, true);
         Livewire::test(SystemCommandCenter::class)
+            ->assertSee('Автопубликация')->assertSee('demo-feed')->assertSee('75%')
             ->assertSee('Этапы импорта')->assertSee('feeds:import')
             ->assertSee('Время обработки фидов')->assertSee('3.219')->assertSee('501 / 2')
             ->assertSee('Требует внимания')->assertSee('HTTP 503')->assertSee('2.8029');

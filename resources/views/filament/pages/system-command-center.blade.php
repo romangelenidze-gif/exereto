@@ -304,6 +304,41 @@
         </div>
 
         <div class="ex-cc-card">
+            <strong>Перевод названий · KA и RU за 24 часа</strong>
+            <div class="ex-cc-sub">
+                Ротация каждые 10 минут · {{ match (config('services.gemini.title_feeds', '')) {
+                    '' => 'выключена', '*' => 'все активные фиды', default => str_replace(',', ', ', config('services.gemini.title_feeds')),
+                } }}
+            </div>
+            @if (!empty($data['title_batches']))
+                <div style="overflow-x:auto">
+                    <table class="ex-cc-tbl">
+                        <thead><tr>
+                            <th>Фид</th><th>Последний запуск · UTC</th><th>Запуски</th><th>Ошибки</th>
+                            <th>Попытки API</th><th>Словарь</th><th>Gemini</th><th>Редактору</th><th>Автопубликация</th>
+                        </tr></thead>
+                        <tbody>
+                            @foreach ($data['title_batches'] as $feed => $batch)
+                                <tr>
+                                    <td><b>{{ $feed }}</b></td>
+                                    <td>{{ $batch['last'] }} · {{ $batch['completed'] ? 'OK' : 'Ошибка' }}</td>
+                                    <td>{{ $batch['runs'] }}</td><td>{{ $batch['errors'] }}</td>
+                                    <td>{{ $batch['attempts'] }}</td><td>{{ $batch['dictionary'] }}</td>
+                                    <td>{{ $batch['gemini'] }}</td><td>{{ $batch['queued'] }}</td>
+                                    <td><b>{{ $batch['percent'] === null ? '—' : $batch['percent'].'%' }}</b></td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                <div class="ex-cc-sub">Словарь и Gemini показывают опубликованные переводы. Доля автопубликации считается от суммы опубликованных и переданных редактору переводов. Каждый язык учитывается отдельно.</div>
+            @else
+                <div class="ex-cc-sub">За 24 часа нет данных о запусках.</div>
+            @endif
+            <div class="ex-cc-sub">Учитываются запуски ротации и ручная обработка с --window. Предпросмотры исключены.</div>
+        </div>
+
+        <div class="ex-cc-card">
             <strong>Скидки · сегодня по Тбилиси</strong>
             @foreach(['telegram' => 'Telegram', 'facebook' => 'Facebook'] as $channel => $label)
             <div class="ex-cc-sub">

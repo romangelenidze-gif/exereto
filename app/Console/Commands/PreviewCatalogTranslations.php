@@ -12,6 +12,7 @@ use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
 use App\Services\Feeds\GeminiConnectionFailure;
 use App\Services\Feeds\GeminiPilotClient;
+use App\Services\LlmStatistics;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -46,10 +47,21 @@ class PreviewCatalogTranslations extends Command
 
     private int $nextCursor = 0;
 
+    private int $attempts = 0;
+
+    private int $dictionaryTitles = 0;
+
+    private int $automaticTitles = 0;
+
+    private int $queuedTitles = 0;
+
+    private bool $completed = false;
+
     /** @return array<int,mixed> */
     private function request(callable $send, int &$requests): array
     {
         $requests++;
+        $this->attempts++;
         try {
             return $send();
         } catch (GeminiConnectionFailure $error) {
@@ -59,6 +71,7 @@ class PreviewCatalogTranslations extends Command
             $this->retried = true;
             $this->warn('Gemini connection failed. Retrying once after quota delay.');
             $requests++;
+            $this->attempts++;
 
             return $send();
         }
@@ -69,6 +82,8 @@ class PreviewCatalogTranslations extends Command
         $feed = $this->argument('feed');
         $this->retried = false;
         $this->nextCursor = 0;
+        $this->attempts = $this->dictionaryTitles = $this->automaticTitles = $this->queuedTitles = 0;
+        $this->completed = false;
         $recover = $this->option('recover-last-review');
         $publish = $this->option('publish-last');
         $queue = $this->option('queue-last');
@@ -165,6 +180,7 @@ class PreviewCatalogTranslations extends Command
             if ($window && ! $resume && (! $process || ! $batch)) {
                 if ($process) {
                     Cache::forever('translations:rotation:cursor:'.$feed, $this->nextCursor);
+                    $this->completed = true;
                 }
 
                 return self::SUCCESS;
@@ -230,6 +246,11 @@ class PreviewCatalogTranslations extends Command
 
             return self::FAILURE;
         } finally {
+            if ($window && $process) {
+                rescue(fn () => LlmStatistics::recordTitleBatch(
+                    $feed, $this->attempts, $this->dictionaryTitles, $this->automaticTitles, $this->queuedTitles, $this->completed
+                ));
+            }
             $lock->release();
         }
     }
@@ -411,6 +432,7 @@ class PreviewCatalogTranslations extends Command
         if (! $disk->move($pending, $archive)) {
             throw new RuntimeException('Cannot archive completed batch.');
         }
+        $this->completed = true;
 
         return self::SUCCESS;
     }
@@ -485,6 +507,7 @@ class PreviewCatalogTranslations extends Command
                         $glossary++;
                         if ($write && $memory->publishIfMissing($product, $locale, $translation)) {
                             $published++;
+                            $this->dictionaryTitles++;
                         }
                     }
                 }
@@ -581,7 +604,9 @@ class PreviewCatalogTranslations extends Command
 
             return $counts;
         });
-        $this->info('Published='.($counts['ka'] + $counts['ru']).' Requests='.$requests.' Queued='.($counts['queued_ka'] + $counts['queued_ru']).' '.json_encode($counts, JSON_THROW_ON_ERROR));
+        $this->automaticTitles = $counts['ka'] + $counts['ru'];
+        $this->queuedTitles = $counts['queued_ka'] + $counts['queued_ru'];
+        $this->info('Published='.$this->automaticTitles.' Requests='.$requests.' Queued='.$this->queuedTitles.' '.json_encode($counts, JSON_THROW_ON_ERROR));
     }
 
     /** @return array{source:string,brand:string,model:string,category:string} */

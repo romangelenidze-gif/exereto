@@ -41,6 +41,7 @@ class SystemCommandCenter extends Page
     {
         $this->data = app(SystemMonitorService::class)->getDashboardData();
         $this->data['title_counts'] = LlmStatistics::catalogTitles();
+        $this->data['title_batches'] = LlmStatistics::titleBatches();
         $this->data['pilot_quota'] = app(TranslationPilotQuota::class)->usage();
     }
 

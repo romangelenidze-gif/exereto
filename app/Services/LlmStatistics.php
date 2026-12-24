@@ -2,11 +2,54 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 final class LlmStatistics
 {
+    private const TITLE_BATCHES = 'translations:rotation:batches:v1';
+
+    /** Called under the shared translation pilot lock. */
+    public static function recordTitleBatch(string $feed, int $attempts, int $dictionary, int $gemini, int $queued, bool $completed): void
+    {
+        $batches = self::recentTitleBatches();
+        $time = now()->timestamp;
+        $batches[] = compact('feed', 'time', 'attempts', 'dictionary', 'gemini', 'queued', 'completed');
+        Cache::put(self::TITLE_BATCHES, array_values($batches), 86400);
+    }
+
+    /** @return array<int,array{feed:string,time:int,attempts:int,dictionary:int,gemini:int,queued:int,completed:bool}> */
+    private static function recentTitleBatches(): array
+    {
+        $cutoff = now()->timestamp - 86400;
+
+        return array_filter(Cache::get(self::TITLE_BATCHES, []), static fn (array $batch): bool => $batch['time'] > $cutoff);
+    }
+
+    /** @return array<string,array{runs:int,errors:int,attempts:int,dictionary:int,gemini:int,queued:int,last:string,completed:bool,percent:?float}> */
+    public static function titleBatches(): array
+    {
+        $totals = [];
+        foreach (self::recentTitleBatches() as $batch) {
+            $feed = $batch['feed'];
+            $row = $totals[$feed] ?? ['runs' => 0, 'errors' => 0, 'attempts' => 0, 'dictionary' => 0, 'gemini' => 0, 'queued' => 0];
+            $row['runs']++;
+            $row['errors'] += (int) ! $batch['completed'];
+            foreach (['attempts', 'dictionary', 'gemini', 'queued'] as $field) {
+                $row[$field] += $batch[$field];
+            }
+            $row['last'] = gmdate('d.m H:i', $batch['time']);
+            $row['completed'] = $batch['completed'];
+            $published = $row['dictionary'] + $row['gemini'];
+            $total = $published + $row['queued'];
+            $row['percent'] = $total ? round(100 * $published / $total, 1) : null;
+            $totals[$feed] = $row;
+        }
+
+        return $totals;
+    }
+
     /** @return array<string,array<string,int>> */
     public static function catalogTitles(): array
     {

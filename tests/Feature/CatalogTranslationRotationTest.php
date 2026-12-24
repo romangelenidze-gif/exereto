@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
+use App\Services\LlmStatistics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -91,6 +92,7 @@ class CatalogTranslationRotationTest extends TestCase
         $this->artisan('translations:rotate --run-free')->assertSuccessful();
         $this->assertDatabaseCount('catalog_title_memories', 0);
         $this->assertFalse(Cache::has('translations:rotation:last'));
+        $this->assertSame([], LlmStatistics::titleBatches());
         Http::assertNothingSent();
     }
 
@@ -113,6 +115,11 @@ class CatalogTranslationRotationTest extends TestCase
         $this->assertSame('PLAY ручной перевод', $memory->published($first, 'ru'));
         $this->artisan('translations:rotate --run-free')->expectsOutput('Feed=second')->assertSuccessful();
         $this->assertDatabaseCount('catalog_title_memories', 4);
+        $stats = LlmStatistics::titleBatches();
+        $this->assertSame(1, $stats['first']['dictionary']);
+        $this->assertSame(1, $stats['second']['dictionary']);
+        $this->assertSame(0, $stats['second']['attempts']);
+        $this->assertSame(2, $stats['second']['runs']);
         Http::assertNothingSent();
     }
 
@@ -167,5 +174,23 @@ class CatalogTranslationRotationTest extends TestCase
         config(['services.gemini.pilot_daily_limit' => 4]);
         $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Waiting for quota')->assertSuccessful();
         Http::assertSentCount(2);
+        $stats = LlmStatistics::titleBatches()['first'];
+        $this->assertSame(2, $stats['runs']);
+        $this->assertSame(1, $stats['errors']);
+        $this->assertFalse($stats['completed']);
+        $this->assertSame(2, $stats['attempts']);
+        $this->assertSame(40, $stats['gemini']);
+        $this->assertSame(100.0, $stats['percent']);
+    }
+
+    public function test_title_batch_share_includes_new_reviews_and_expires_after_24_hours(): void
+    {
+        LlmStatistics::recordTitleBatch('first', 2, 1, 2, 1, true);
+        $this->assertSame(75.0, LlmStatistics::titleBatches()['first']['percent']);
+        $this->travel(2)->hours();
+        LlmStatistics::recordTitleBatch('second', 0, 0, 0, 0, true);
+        $this->travel(22)->hours();
+        $this->assertSame(['second'], array_keys(LlmStatistics::titleBatches()));
+        $this->assertNull(LlmStatistics::titleBatches()['second']['percent']);
     }
 }
