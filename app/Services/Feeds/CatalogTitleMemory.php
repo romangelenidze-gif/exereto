@@ -13,6 +13,8 @@ final class CatalogTitleMemory
 {
     private const TABLE = 'catalog_title_memories';
 
+    public function __construct(private readonly CatalogTitleHints $hints) {}
+
     public static function version(string $locale): string
     {
         return (string) Cache::get('titles:version:'.$locale, '0');
@@ -158,7 +160,7 @@ final class CatalogTitleMemory
                 DB::table(self::TABLE)->where('id', $previous->id)->update(['current_key' => null]);
             }
 
-            $term = $editorId !== null && $locale === 'ka' ? $this->phrase($fresh, $title) : null;
+            $term = $editorId !== null ? $this->hints->extract($fresh, $locale, $title) : null;
 
             $id = DB::table(self::TABLE)->insertGetId([
                 'feed' => $fresh->feed, 'sku' => $fresh->sku, 'locale' => $locale,
@@ -191,56 +193,15 @@ final class CatalogTitleMemory
         return self::identity($product->feed, $product->sku, $locale);
     }
 
-    /** @return array{key:string,translation:string}|null */
-    private function phrase(FeedProduct $product, string $title): ?array
+    public function hintFor(FeedProduct $product, string $locale = 'ka'): ?string
     {
-        $brand = trim((string) $product->brand);
-        $category = trim((string) $product->category_path);
-        if ($brand === '' || $category === '') {
-            return null;
-        }
-        $prefix = '~^'.preg_quote($brand, '~').'\s+~iu';
-        $source = preg_replace($prefix, '', trim($product->name), 1, $sourceMatches);
-        $translation = preg_replace($prefix, '', $title, 1, $targetMatches);
-        if (! $sourceMatches || ! $targetMatches
-            || ! preg_match('/^[a-zA-Z\p{Greek}]+(?: [a-zA-Z\p{Greek}]+){0,2}$/u', $source)
-            || ! preg_match('/^[ა-ჰ]+(?: [ა-ჰ]+){0,3}$/u', $translation)) {
-            return null;
-        }
-
-        return ['key' => $this->termKey($category, $source), 'translation' => $translation];
-    }
-
-    private function termKey(string $category, string $source): string
-    {
-        return hash('sha256', serialize([trim($category), mb_strtolower(trim($source))]));
-    }
-
-    public function hintFor(FeedProduct $product): ?string
-    {
-        $category = trim((string) $product->category_path);
-        $brand = trim((string) $product->brand);
-        if ($category === '') {
-            return null;
-        }
-        $source = trim($product->name);
-        if ($brand !== '') {
-            $source = preg_replace('~^'.preg_quote($brand, '~').'\s+~iu', '', $source, 1);
-        }
-
-        return $this->georgianHint($category, $source);
+        return $this->hints->forProduct($product)[$locale] ?? null;
     }
 
     public function georgianHint(string $category, string $source): ?string
     {
-        $evidence = DB::table(self::TABLE)
-            ->where('term_key', $this->termKey($category, $source))
-            ->whereNotNull('current_key')
-            ->where('status', 'confirmed')
-            ->get(['brand', 'term_translation']);
-        $translations = $evidence->pluck('term_translation')->uniqueStrict();
+        $key = $this->hints->key($category, $source);
 
-        return $translations->count() === 1 && $evidence->pluck('brand')->uniqueStrict()->count() >= 3
-            ? $translations->first() : null;
+        return $this->hints->consensus([$key])[$key]['ka'] ?? null;
     }
 }

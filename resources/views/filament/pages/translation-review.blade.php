@@ -62,6 +62,13 @@
                                         </div>
                                     </div>
                                     <div><span class="tr-label">{{ $entry?->status === 'review' ? 'Предложенный перевод' : 'Текущее название' }}</span>{{ $entry?->title ?? $initial[$lang] ?? '—' }}</div>
+                                    @if (isset($suggestions[$lang]) && (! $entry || $entry->status === 'review'))
+                                        <div>
+                                            <span class="tr-label">Подтверждено для трёх и более брендов</span>
+                                            <div lang="{{ $lang }}">{{ $suggestions[$lang] }}</div>
+                                            <x-filament::button type="button" color="gray" outlined wire:click="useSuggestion('{{ $lang }}')" wire:confirm="Заменить черновик {{ strtoupper($lang) }} подсказкой?" wire:loading.attr="disabled">Вставить в черновик</x-filament::button>
+                                        </div>
+                                    @endif
                                     <label>
                                         <span class="tr-label">Ваш перевод · {{ strtoupper($lang) }}</span>
                                         <textarea class="tr-input" lang="{{ $lang }}" wire:model="drafts.{{ $lang }}" maxlength="1000" required wire:loading.attr="readonly"></textarea>

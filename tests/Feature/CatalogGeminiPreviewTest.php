@@ -468,6 +468,35 @@ class CatalogGeminiPreviewTest extends TestCase
         }
     }
 
+    public function test_bilingual_batch_uses_editor_hints_only_for_matching_descriptions_and_rechecks_the_response(): void
+    {
+        DB::table('feed_products')->where('sku', 'S3')->update(['category_path' => 'Tops']);
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['One', 'Two', 'Three'] as $brand) {
+            $id = DB::table('feed_products')->insertGetId([
+                'sku' => $brand, 'feed' => 'other', 'name' => "$brand Classic Top", 'brand' => $brand,
+                'category_path' => 'Tops', 'price' => 80, 'in_stock' => true,
+                'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+            ]);
+            $memory->confirm(FeedProduct::findOrFail($id), 'ru', "$brand классический топ", 1, null);
+        }
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertArrayNotHasKey('editor_terms', $payload[0]);
+            $this->assertSame(['ru' => 'классический топ'], $payload[1]['editor_terms']);
+            $rows = [
+                ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
+                ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'классический топ', 'review' => false],
+            ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --run-free --process-next')
+            ->expectsOutputToContain('Published=3 Requests=1 Queued=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'locale' => 'ru', 'status' => 'review', 'reasons' => '["brand"]']);
+        Http::assertSentCount(1);
+    }
+
     public function test_preview_deduplicates_and_replays_both_languages_without_publication(): void
     {
         Http::fake(function (Request $request) {

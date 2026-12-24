@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleReviewer;
 use App\Services\Feeds\CatalogTitleTranslator;
@@ -174,7 +175,13 @@ class PreviewCatalogTranslations extends Command
                 throw new RuntimeException('GEMINI_API_KEY is missing.');
             }
             $requests = 0;
-            $results = $this->request(fn (): array => $translator->bilingualPreview($inputs, $key), $requests);
+            $translationInputs = $inputs;
+            foreach (app(CatalogTitleHints::class)->forBatch($inputs) as $index => $hints) {
+                if ($hints) {
+                    $translationInputs[$index]['editor_terms'] = $hints;
+                }
+            }
+            $results = $this->request(fn (): array => $translator->bilingualPreview($translationInputs, $key), $requests);
             foreach ($batch as $i => $item) {
                 $batch[$i]['result'] = $results[$item['input']['id']];
             }

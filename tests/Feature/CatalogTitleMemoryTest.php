@@ -92,4 +92,50 @@ class CatalogTitleMemoryTest extends TestCase
         $memory->confirm($third, 'ka', 'Gamma X-20', 1, $id);
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => '3', 'title' => 'Gamma X-20', 'term_key' => null]);
     }
+
+    public function test_indexing_earlier_editor_translations_is_optional_idempotent_and_language_specific(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        $phrase = 'Ανδρικό Μπλε Heart Logo T-Shirt';
+        foreach (['Alpha', 'Beta', 'Gamma'] as $brand) {
+            $product = $this->product($brand, $brand, $phrase);
+            $memory->confirm($product, 'ru', "Мужская синяя футболка с сердцем $brand", 1, null);
+            $memory->confirm($product, 'ka', "$brand მამაკაცის ლურჯი მაისური გულით", 1, null);
+        }
+        $target = $this->product('Target', 'Delta', $phrase);
+        DB::table('catalog_title_memories')->where('locale', 'ru')->update(['term_key' => null, 'term_translation' => null, 'brand' => null]);
+        $this->artisan('translations:learn')
+            ->expectsOutput('Locale=ka Eligible=0 Indexed=0 Ready=1')
+            ->expectsOutput('Locale=ru Eligible=3 Indexed=0 Ready=0')->assertSuccessful();
+        $this->assertNull($memory->hintFor($target, 'ru'));
+        $this->artisan('translations:learn --apply')
+            ->expectsOutput('Locale=ru Eligible=3 Indexed=3 Ready=1')->assertSuccessful();
+        $this->artisan('translations:learn --apply')
+            ->expectsOutput('Locale=ru Eligible=0 Indexed=0 Ready=1')->assertSuccessful();
+        $this->assertSame('мужская синяя футболка с сердцем', $memory->hintFor($target, 'ru'));
+        $this->assertSame('მამაკაცის ლურჯი მაისური გულით', $memory->hintFor($target));
+        $this->assertNull($memory->published($target, 'ru'));
+        $this->assertSame('Мужская синяя футболка с сердцем Gamma', $memory->published($product, 'ru'));
+        $this->assertDatabaseCount('catalog_title_memories', 6);
+        DB::table('feed_products')->where('sku', 'Gamma')->update(['name' => 'Gamma New']);
+        $this->assertNull($memory->hintFor($target, 'ru'));
+        $this->assertNull($memory->hintFor($target));
+    }
+
+    public function test_protected_identifiers_and_mixed_or_repeated_brands_never_become_hints(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([
+            ['Shoes X42', 'Alpha туфли', ''],
+            ['Orion Shoes', 'Alpha туфли', 'Orion'],
+            ['Alpha Shoes', 'Alpha туфли', ''],
+            ['Shoes', 'Alpha туфли Alpha', ''],
+            ['Shoes', 'Alpha зимние Shoes', ''],
+        ] as $sku => [$phrase, $title, $model]) {
+            $product = $this->product((string) $sku, 'Alpha', $phrase);
+            DB::table('feed_products')->where('id', $product->id)->update(['model_code' => $model]);
+            $id = $memory->confirm($product->refresh(), 'ru', $title, 1, null);
+            $this->assertDatabaseHas('catalog_title_memories', ['id' => $id, 'status' => 'confirmed', 'term_key' => null]);
+        }
+    }
 }

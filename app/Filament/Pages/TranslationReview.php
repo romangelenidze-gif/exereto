@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
@@ -37,6 +38,10 @@ class TranslationReview extends Page
     /** @var array<string,string> */
     #[Locked]
     public array $initial = [];
+
+    /** @var array<string,string> */
+    #[Locked]
+    public array $suggestions = [];
 
     /** @var array<string,int|null> */
     #[Locked]
@@ -152,11 +157,12 @@ class TranslationReview extends Page
     private function openProduct(?int $revision): void
     {
         $this->revision = $revision;
-        $this->versions = $this->drafts = $this->initial = [];
+        $this->versions = $this->drafts = $this->initial = $this->suggestions = [];
         [, $product, $translations] = $this->current();
         if (! $product) {
             return;
         }
+        $hints = $this->english ? [] : app(CatalogTitleHints::class)->forProduct($product);
         foreach ($this->locales() as $locale) {
             $entry = $translations[$locale] ?? null;
             $this->versions[$locale] = $entry?->id;
@@ -165,6 +171,9 @@ class TranslationReview extends Page
                 : app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
             if ($locale !== 'en' && (! $entry || $entry->status === 'review')) {
                 $title = app(CatalogTermDictionary::class)->draft($product, $title, $locale);
+                if (isset($hints[$locale])) {
+                    $this->suggestions[$locale] = trim($product->brand).' '.$hints[$locale];
+                }
             }
             $this->initial[$locale] = $this->drafts[$locale] = $title;
         }
@@ -226,6 +235,25 @@ class TranslationReview extends Page
         $this->advance($row->id);
     }
 
+    public function useSuggestion(string $locale): void
+    {
+        abort_unless(! $this->english && in_array($locale, ['ka', 'ru'], true), 403);
+        [, $product, $translations] = $this->current();
+        $entry = $translations[$locale] ?? null;
+        $hint = $product ? app(CatalogTitleMemory::class)->hintFor($product, $locale) : null;
+        if ($hint === null || ($this->suggestions[$locale] ?? null) !== trim($product->brand).' '.$hint
+            || $entry?->id !== ($this->versions[$locale] ?? null)
+            || ($entry && ($entry->status !== 'review' || $entry->source !== $product->name))) {
+            unset($this->suggestions[$locale]);
+            $this->addError('drafts.'.$locale, 'Подсказка или запись изменилась. Обновите очередь.');
+
+            return;
+        }
+
+        $this->resetValidation('drafts.'.$locale);
+        $this->drafts[$locale] = $this->suggestions[$locale];
+    }
+
     public function retryTranslation(string $locale = 'ka'): void
     {
         abort_unless(! $this->english && in_array($locale, ['ka', 'ru'], true), 403);
@@ -248,10 +276,10 @@ class TranslationReview extends Page
         }
 
         try {
-            $hint = $locale === 'ka' ? app(CatalogTitleMemory::class)->hintFor($product) : null;
+            $hint = app(CatalogTitleMemory::class)->hintFor($product, $locale);
             $result = app(CatalogTitleTranslator::class)->translateWithContext([[
                 'id' => 1, 'source' => $product->name, 'candidate' => $row?->title ?? $this->initial[$locale],
-                ...($hint === null ? [] : ['georgian_term' => $hint]),
+                ...($hint === null ? [] : ['editor_term' => $hint]),
                 'checks' => json_decode($row?->reasons ?? '[]', true, flags: JSON_THROW_ON_ERROR),
                 'context' => ['brand' => (string) $product->brand, 'model' => (string) $product->model_code,
                     'category' => (string) $product->category_path],

@@ -83,6 +83,28 @@ class TranslationReviewTest extends TestCase
         $this->assertDatabaseHas('catalog_title_memories', ['status' => 'review', 'title' => 'First']);
     }
 
+    public function test_reusing_a_hint_requires_confirmation_and_a_conflict_disables_the_open_suggestion(): void
+    {
+        Http::fake();
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['Beta', 'Gamma', 'Delta'] as $brand) {
+            $product = $this->product($brand);
+            DB::table('feed_products')->where('id', $product->id)->update(['name' => "$brand Leather Wallet", 'brand' => $brand]);
+            $id = $memory->confirm($product->refresh(), 'ru', "$brand кожаный кошелёк", 1, null);
+        }
+        $target = $this->product('Target');
+        $memory->propose($target, 'ru', 'Alpha Leather Wallet', ['mixed']);
+        $page = Livewire::test(TranslationReview::class)
+            ->assertSee('Вставить в черновик')->assertSee('Alpha кожаный кошелёк')
+            ->set('drafts.ka', 'Unsaved')->call('useSuggestion', 'ru')->assertHasNoErrors()
+            ->assertSet('drafts.ka', 'Unsaved')->assertSet('drafts.ru', 'Alpha кожаный кошелёк');
+        $this->assertNull($memory->published($target, 'ru'));
+        $memory->confirm($product, 'ru', 'Delta кошелёк из кожи', 2, $id);
+        $page->set('drafts.ru', 'Unsaved')->call('useSuggestion', 'ru')->assertHasErrors('drafts.ru')
+            ->assertSet('drafts.ru', 'Unsaved')->assertDontSee('Вставить в черновик');
+        Http::assertNothingSent();
+    }
+
     public function test_russian_retry_without_memory_preserves_unsaved_ka_and_requires_confirmation(): void
     {
         Storage::fake('local');
