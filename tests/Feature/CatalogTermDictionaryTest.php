@@ -18,6 +18,24 @@ class CatalogTermDictionaryTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_report_includes_unmatched_products_beyond_limit_and_never_publishes(): void
+    {
+        Http::fake();
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        foreach (['Hoodie', 'Hoodie', 'Unknown Garment', 'Unknown Garment', 'Unknown Hoodie'] as $i => $name) {
+            DB::table('feed_products')->insert([
+                'sku' => 'REPORT'.$i, 'feed' => 'demo', 'name' => 'PLAY '.$name, 'brand' => 'PLAY',
+                'price' => 80, 'in_stock' => true, 'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+            ]);
+        }
+        $this->artisan('translations:apply-terms demo ru --report --limit=1')
+            ->expectsOutputToContain('"scanned":5,"reasons":{"candidate":2,"missing_phrase":3},"top_missing":{"unknown garment":2,"unknown hoodie":1}')
+            ->assertSuccessful();
+        $this->artisan('translations:apply-terms demo ru --report --apply')->assertFailed();
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_russian_glossary_agrees_with_the_product_and_preserves_identifiers(): void
     {
         $dictionary = app(CatalogTermDictionary::class);

@@ -106,55 +106,68 @@ final class CatalogTermDictionary
     /** @param array<string,string> $terms */
     public function completeTitle(FeedProduct $product, string $title, string $locale, array $terms): ?string
     {
+        return $this->assessTitle($product, $title, $locale, $terms)['title'] ?? null;
+    }
+
+    /**
+     * @param  array<string,string>  $terms
+     * @return array{reason:string,title?:string,phrase?:string}
+     */
+    public function assessTitle(FeedProduct $product, string $title, string $locale, array $terms): array
+    {
         $script = match ($locale) {
             'ka' => '\p{Georgian}',
             'ru' => '\p{Cyrillic}',
             default => null,
         };
         if ($script === null) {
-            return null;
+            return ['reason' => 'unsupported_locale'];
         }
 
         $source = html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $brand = trim((string) $product->brand);
         if ($brand !== '' && preg_match_all('~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu', $title) > 1) {
-            return null;
+            return ['reason' => 'duplicate_brand'];
         }
         $identifiers = '~'.$this->identifiers($product).'|\d+(?:[.,]\d+)?~iu';
         preg_match_all($identifiers, $source, $original);
         preg_match_all($identifiers, $title, $current);
         if ($original[0] !== $current[0]) {
-            return null;
+            return ['reason' => 'changed_identifiers'];
         }
 
         // Only one whole untranslated phrase may remain outside protected identifiers.
         $masked = preg_replace_callback($identifiers, static fn (array $match): string => str_repeat('|', strlen($match[0])), $title);
         $pattern = '~[\p{Latin}\p{Greek}]+(?:[\s‐‑–-]+[\p{Latin}\p{Greek}]+)*~u';
-        if (preg_match_all($pattern, $masked, $matches, PREG_OFFSET_CAPTURE) !== 1) {
-            return null;
+        $count = preg_match_all($pattern, $masked, $matches, PREG_OFFSET_CAPTURE);
+        if ($count !== 1) {
+            return ['reason' => $count === 0 ? 'no_latin_or_greek' : 'multiple_fragments'];
         }
         [$phrase, $offset] = $matches[0][0];
         $key = $this->normalize(str_replace(['‐', '‑', '–'], '-', $phrase));
         $translation = $terms[$key] ?? null;
-        if (! $translation || ! preg_match('~['.$script.']~u', $translation)
+        if (! $translation) {
+            return ['reason' => 'missing_phrase', 'phrase' => $key];
+        }
+        if (! preg_match('~['.$script.']~u', $translation)
             || ! in_array($key, TitlePhraseCoverage::terms($this->description($product)), true)) {
-            return null;
+            return ['reason' => 'invalid_term_or_source'];
         }
 
         $candidate = substr_replace($title, $translation, $offset, strlen($phrase));
         if ($locale === 'ru') {
             $candidate = RussianTitleAgreement::apply($candidate, substr_replace($masked, str_repeat('|', strlen($translation)), $offset, strlen($phrase)), $translation);
             if ($candidate === null) {
-                return null;
+                return ['reason' => 'agreement'];
             }
         }
         preg_match_all($identifiers, $candidate, $result);
         $remaining = preg_replace($identifiers, ' ', $candidate);
         if ($original[0] !== $result[0] || preg_match('~(?!'.$script.')\p{L}|[/<>]~u', $remaining)) {
-            return null;
+            return ['reason' => 'unsafe_result'];
         }
 
-        return $candidate;
+        return ['reason' => 'candidate', 'title' => $candidate];
     }
 
     public function draft(FeedProduct $product, string $title, string $locale = 'ka'): string
