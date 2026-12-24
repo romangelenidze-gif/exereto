@@ -247,23 +247,33 @@ class PreviewCatalogTranslations extends Command
                     throw new RuntimeException('Could not save second-pass verdicts.');
                 }
             }
+            $rejected = [];
             foreach ($targets as $id => [$i, $locale]) {
                 $verdict = $audit['verdicts'][$id];
                 $original = $batch[$i]['result'][$locale];
                 $title = $verdict['title'];
-                $model = count($original['flags']) === 1 && str_starts_with($original['flags'][0], 'possible_model:');
-                if ($model) {
-                    if ($verdict['decision'] !== 'model' || $title !== $original['title']) {
-                        continue;
-                    }
-                } elseif ($verdict['decision'] !== 'correct' || $title === '' || $title === $original['title']
-                    || $translator->previewFlags($inputs[$i], $title, $locale, false)) {
+                $model = CatalogTitleReviewer::isNameCheck($original['flags']);
+                $reason = match (true) {
+                    $verdict['decision'] === 'uncertain' => 'uncertain',
+                    $verdict['decision'] !== ($model ? 'model' : 'correct') => 'wrong_action',
+                    $title === '' => 'empty',
+                    $model && $title !== $original['title'] => 'changed_name_title',
+                    ! $model && $title === $original['title'] => 'unchanged',
+                    ! $model && $translator->previewFlags($inputs[$i], $title, $locale, false) => 'failed_checks',
+                    default => null,
+                };
+                if ($reason !== null) {
+                    $rejected[] = $reason;
+
                     continue;
                 }
                 $batch[$i]['result'][$locale] = ['title' => $title, 'flags' => []];
                 $accepted++;
             }
             $this->info('Reviewed='.count($pairs).' Accepted='.$accepted.' Remaining='.(count($pairs) - $accepted));
+            if ($rejected) {
+                $this->line('Rejected='.json_encode(array_count_values($rejected), JSON_THROW_ON_ERROR));
+            }
         }
         $this->saveTitles($feed, $batch, true, true, $requests);
         $archive = $directory.'/processed/'.now()->utc()->format('Ymd-His-u').'.json';

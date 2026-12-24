@@ -31,9 +31,10 @@ class CatalogGeminiPreviewTest extends TestCase
             if (isset($payload[0]['checks'])) {
                 $this->assertSame(['possible_model:Cloudtilt'], $payload[0]['checks']);
                 $this->assertSame(['ka', 'ru'], array_column($payload, 'locale'));
+                $this->assertSame(['confirm_proper_name', 'confirm_proper_name'], array_column($payload, 'requested_action'));
                 $rows = [
-                    ['id' => 1, 'decision' => 'model', 'title' => $ka],
-                    ['id' => 2, 'decision' => 'correct', 'title' => 'PLAY кроссовки'],
+                    ['id' => 1, 'decision' => 'confirm_proper_name', 'title' => $ka],
+                    ['id' => 2, 'decision' => 'replace_title', 'title' => $ru],
                 ];
             } else {
                 $rows = [['id' => 1, 'ka' => $ka, 'ru' => $ru, 'review' => false]];
@@ -42,6 +43,7 @@ class CatalogGeminiPreviewTest extends TestCase
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
         $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
+            ->expectsOutput('Rejected={"wrong_action":1}')
             ->expectsOutputToContain('Published=1 Requests=2 Queued=1')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
@@ -68,9 +70,9 @@ class CatalogGeminiPreviewTest extends TestCase
             ]))
             ->push([], 429, ['Retry-After' => '120'])
             ->push($response([
-                ['id' => 1, 'decision' => 'correct', 'title' => 'PLAY футболка 42'],
-                ['id' => 2, 'decision' => 'correct', 'title' => 'ტოპი'],
-                ['id' => 3, 'decision' => 'uncertain', 'title' => ''],
+                ['id' => 1, 'decision' => 'replace_title', 'title' => 'PLAY футболка 42'],
+                ['id' => 2, 'decision' => 'replace_title', 'title' => 'ტოპი'],
+                ['id' => 3, 'decision' => 'replace_title', 'title' => 'PLAY классический топ'],
             ]));
         $command = 'translations:preview-gemini demo --run-free --process-next --second-pass';
         $this->artisan($command)->expectsOutputToContain('429')->assertFailed();
@@ -80,6 +82,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertNotNull($quota->usage()['blocked_until']);
         $this->travel(6)->minutes();
         $this->artisan($command)->expectsOutputToContain('Reviewed=3 Accepted=1 Remaining=2')
+            ->expectsOutput('Rejected={"failed_checks":1,"unchanged":1}')
             ->expectsOutputToContain('Published=2 Requests=1 Queued=2')->assertSuccessful();
         $this->assertSame(3, $quota->usage()['used']);
         $this->assertNull($quota->usage()['blocked_until']);
