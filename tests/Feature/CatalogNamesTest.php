@@ -15,6 +15,43 @@ class CatalogNamesTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_shortlist_uses_only_saved_evidence_and_prioritizes_review_work_without_approving_names(): void
+    {
+        $disk = Storage::fake('local');
+        Http::fake();
+        $csv = "\xEF\xBB\xBF".<<<'CSV'
+brand;candidate;products;distinct_titles;distinct_codes;feed_count;feeds;code_matches_name;editor_retained;automatic_retained;mixed_review;example
+OVS KIDS;OVS;1432;1432;12;1;a;0;0;0;0;OVS
+Converse;"Chuck Taylor All Star";203;23;5;3;a,b,c;0;0;0;0;"All Star"
+Tommy;Polo;192;1;2;2;a,b;0;0;0;2;Polo
+Adidas;FIREBIRD;161;46;4;1;a;0;0;3;0;FIREBIRD
+Birkenstock;Arizona;151;47;11;2;a,b;0;0;0;14;"Arizona; Black"
+Primigi;GORE-TEX;141;141;40;2;a,b;0;0;0;0;GT
+Other;Gore-Tex;2;2;2;1;a;0;0;0;0;GT
+Other;Special;2;2;1;1;b;0;1;0;0;Special
+CSV;
+        $disk->put('translations/catalog-models.csv', $csv);
+        DB::enableQueryLog();
+        $this->artisan('translations:names --rank')
+            ->expectsOutput('Pairs=8 Shortlisted=3 MixedProducts=14/16 Excluded={"BrandPart":1,"Shared":2,"LowDiversity":1,"SingleFeed":1} Requests=0')
+            ->assertSuccessful();
+        $this->assertSame([], DB::getQueryLog());
+        $rows = explode("\n", trim($disk->get('translations/catalog-models-review.csv')));
+        $this->assertCount(4, $rows);
+        $this->assertSame('Birkenstock;Arizona;151;47;11;2;a,b;0;0;0;14;"Arizona; Black"', $rows[1]);
+        $this->assertStringStartsWith('Other;Special;', $rows[2]);
+        $this->assertStringStartsWith('Converse;', $rows[3]);
+        $this->assertSame($csv, $disk->get('translations/catalog-models.csv'));
+        Http::assertNothingSent();
+    }
+
+    public function test_shortlist_requires_an_existing_report(): void
+    {
+        $disk = Storage::fake('local');
+        $this->artisan('translations:names --rank')->expectsOutput('Run translations:names first.')->assertFailed();
+        $disk->assertMissing('translations/catalog-models-review.csv');
+    }
+
     public function test_report_distinguishes_brands_and_counts_current_evidence_once_per_product(): void
     {
         $disk = Storage::fake('local');

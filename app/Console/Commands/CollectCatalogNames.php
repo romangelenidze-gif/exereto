@@ -14,11 +14,15 @@ use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[Signature('translations:names {--min=2 : Minimum visible products per brand and candidate in the model CSV}')]
+#[Signature('translations:names {--min=2 : Minimum visible products per brand and candidate in the model CSV}
+    {--rank : Build a review shortlist from the saved model CSV without rescanning the catalog}')]
 #[Description('Report brands and possible model names across feeds without changing titles or calling Gemini')]
 class CollectCatalogNames extends Command
 {
-    public function handle(CatalogModelCandidates $names): int
+    private const HEADERS = ['brand', 'candidate', 'products', 'distinct_titles', 'distinct_codes', 'feed_count', 'feeds',
+        'code_matches_name', 'editor_retained', 'automatic_retained', 'mixed_review', 'example'];
+
+    public function handle(): int
     {
         $minimum = filter_var($this->option('min'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if (! $minimum) {
@@ -27,6 +31,11 @@ class CollectCatalogNames extends Command
             return self::INVALID;
         }
 
+        if ($this->option('rank')) {
+            return $this->rank($minimum);
+        }
+
+        $names = app(CatalogModelCandidates::class);
         $feeds = $brands = $partitions = [];
         $products = FeedProduct::query()->visible()->where('in_stock', true)
             ->select(['id', 'feed', 'sku', 'brand', 'model_code', 'name', 'colour'])->toBase();
@@ -92,8 +101,7 @@ class CollectCatalogNames extends Command
         foreach ($feeds as $feed => $stats) {
             $this->line("Feed={$feed} Products={$stats['products']} Branded={$stats['branded']} Candidates={$stats['candidates']}");
         }
-        $models = $this->csv(['brand', 'candidate', 'products', 'distinct_titles', 'distinct_codes', 'feed_count', 'feeds',
-            'code_matches_name', 'editor_retained', 'automatic_retained', 'mixed_review', 'example']);
+        $models = $this->csv(self::HEADERS);
         $exported = $distinct = $multipleFeeds = $covered = $multipleTitles = 0;
         $top = [];
         ksort($partitions);
@@ -146,6 +154,97 @@ class CollectCatalogNames extends Command
             ." DistinctPairs={$distinct} Exported={$exported} MultiFeed={$multipleFeeds} MultiTitle={$multipleTitles} CoveredProducts={$covered} Requests=0");
 
         return self::SUCCESS;
+    }
+
+    private function rank(int $minimum): int
+    {
+        $disk = Storage::disk('local');
+        $input = $disk->readStream('translations/catalog-models.csv');
+        if (! $input) {
+            $this->error('Run translations:names first.');
+
+            return self::FAILURE;
+        }
+        $brands = [];
+        $mixed = 0;
+        foreach ($this->modelRows($input) as $row) {
+            $brands[mb_strtolower($row['candidate'])][mb_strtolower($row['brand'])] = true;
+            $mixed += $row['mixed_review'];
+        }
+
+        $counts = ['BrandPart' => 0, 'Shared' => 0, 'LowDiversity' => 0, 'SingleFeed' => 0];
+        $ranked = [];
+        foreach ($this->modelRows($input) as $row) {
+            $model = $row['candidate'];
+            if (preg_match('~(?<![\pL\pN])'.preg_quote($model, '~').'(?![\pL\pN])~iu', $row['brand'])) {
+                $counts['BrandPart']++;
+            } elseif (count($brands[mb_strtolower($model)]) > 1) {
+                $counts['Shared']++;
+            } elseif ($row['products'] < $minimum || $row['distinct_titles'] < 2) {
+                $counts['LowDiversity']++;
+            } elseif ($row['feed_count'] < 2 && ! $row['editor_retained'] && ! $row['code_matches_name'] && ! $row['mixed_review']) {
+                $counts['SingleFeed']++;
+            } else {
+                $ranked[] = $row;
+            }
+        }
+        fclose($input);
+        unset($brands);
+        usort($ranked, static function (array $a, array $b): int {
+            foreach (['mixed_review', 'editor_retained', 'feed_count', 'code_matches_name', 'distinct_titles', 'products'] as $field) {
+                if ($a[$field] !== $b[$field]) {
+                    return $b[$field] <=> $a[$field];
+                }
+            }
+
+            return [$a['brand'], $a['candidate']] <=> [$b['brand'], $b['candidate']];
+        });
+
+        $output = $this->csv(self::HEADERS);
+        foreach ($ranked as $row) {
+            $this->write($output, array_values($row));
+        }
+        $path = 'translations/catalog-models-review.csv';
+        if (! rewind($output) || ! $disk->put($path, $output)) {
+            throw new RuntimeException("Cannot export {$path}.");
+        }
+        fclose($output);
+        $this->line($disk->path($path));
+        foreach (array_slice($ranked, 0, 10) as $row) {
+            $sample = array_intersect_key($row, array_flip(['brand', 'candidate', 'products', 'distinct_titles', 'feed_count', 'mixed_review']));
+            $this->line(json_encode($sample, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+        }
+        $this->info('Pairs='.(count($ranked) + array_sum($counts)).' Shortlisted='.count($ranked)
+            .' MixedProducts='.array_sum(array_column($ranked, 'mixed_review'))."/{$mixed} Excluded=".json_encode($counts, JSON_THROW_ON_ERROR).' Requests=0');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * @param  resource  $input
+     * @return \Generator<int,array<string,string|int>>
+     */
+    private function modelRows($input): \Generator
+    {
+        if (! rewind($input) || fread($input, 3) !== "\xEF\xBB\xBF" || fgetcsv($input, 0, ';', '"', '') !== self::HEADERS) {
+            throw new RuntimeException('Unexpected catalog model CSV format. Run translations:names again.');
+        }
+        while (($fields = fgetcsv($input, 0, ';', '"', '')) !== false) {
+            if (count($fields) !== count(self::HEADERS) || trim($fields[0]) === '' || trim($fields[1]) === '') {
+                throw new RuntimeException('Invalid catalog model CSV row.');
+            }
+            $row = array_combine(self::HEADERS, $fields);
+            foreach (['products', 'distinct_titles', 'distinct_codes', 'feed_count', 'code_matches_name', 'editor_retained', 'automatic_retained', 'mixed_review'] as $field) {
+                if (! ctype_digit($row[$field])) {
+                    throw new RuntimeException("Invalid count for {$field}.");
+                }
+                $row[$field] = (int) $row[$field];
+            }
+            yield $row;
+        }
+        if (! feof($input)) {
+            throw new RuntimeException('Cannot read catalog model CSV.');
+        }
     }
 
     /**
