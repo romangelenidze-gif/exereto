@@ -287,6 +287,51 @@ class CatalogGeminiPreviewTest extends TestCase
         Sleep::fake(false);
     }
 
+    public function test_review_report_counts_clean_russian_candidates_once_and_preserves_the_queue(): void
+    {
+        Http::fake();
+        $memory = app(CatalogTitleMemory::class);
+        $batch = [];
+        DB::table('feed_products')->whereIn('sku', ['S1', 'S2'])->update(['name' => 'PLAY Set Wallet 42']);
+        foreach (['S1' => 'PLAY с кошельком 42', 'S2' => 'PLAY с кошельком 43'] as $sku => $title) {
+            $product = FeedProduct::where('sku', $sku)->firstOrFail();
+            $memory->propose($product, 'ru', $title, ['term:wallet']);
+            $batch[] = ['sku' => $sku, 'locales' => ['ru'],
+                'input' => ['id' => $product->id, 'source' => $product->name, 'brand' => 'PLAY', 'model' => ''],
+                'result' => ['ka' => ['title' => 'PLAY საფულე 42', 'flags' => []],
+                    'ru' => ['title' => $title, 'flags' => ['term:wallet']]]];
+        }
+        foreach (['old', 'recent'] as $file) {
+            Storage::disk('local')->put("translations/bilingual-v1/demo/processed/{$file}.json", json_encode($batch));
+        }
+        $this->artisan('translations:preview-gemini demo --show-review=2')
+            ->expectsOutput('RuTermReviews=2 RuCleanNow=1')
+            ->expectsOutput('Batches=2 Review=2 Requests=0')->assertSuccessful();
+        $this->assertSame(2, DB::table('catalog_title_memories')->where('status', 'review')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_russian_glossary_accepts_attested_forms_without_losing_modifiers_or_other_checks(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['кошелёк', 'набор с КОШЕЛЬКОМ', 'набор с кошелькомодом'],
+            ['платье', 'комплект с платьем', 'комплект с плащом'],
+            ['спортивная куртка', 'со спортивной курткой', 'со спортивным курткой'],
+            ['гель для душа', 'набор с гелем для душа', 'набор с гелем для волос'],
+            ['футболка с логотипом', 'с футболкой с логотипом', 'с футболкой'],
+            ['карман', 'с пятью карманами', 'без карманов'],
+            ['ремень', 'с ремнём', 'с ременьом'],
+            ['худи', 'серое худи', 'серое худиом'],
+        ] as [$term, $valid, $invalid]) {
+            $item = ['source' => 'PLAY Set 42', 'brand' => 'PLAY', 'model' => '', 'terms' => ['term' => ['ru' => $term]]];
+            $this->assertSame([], $translator->previewFlags($item, "PLAY $valid 42", 'ru', false), $valid);
+            $this->assertSame(['term:term'], $translator->previewFlags($item, "PLAY $invalid 42", 'ru', false), $invalid);
+        }
+        $item['terms'] = ['dress' => ['ru' => 'платье']];
+        $this->assertSame(['brand', 'numbers', 'ambiguous'], $translator->previewFlags($item, 'с платьем 43', 'ru', true));
+    }
+
     public function test_inflected_terms_and_pack_counts_still_require_the_right_attributes(): void
     {
         $translator = app(CatalogTitleTranslator::class);

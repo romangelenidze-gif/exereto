@@ -240,10 +240,11 @@ class PreviewCatalogTranslations extends Command
         $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
         $nameChecks = $newNameChecks = 0;
+        $ruTermReviews = $ruCleanNow = 0;
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
             $inputs = $this->withTerms($batch, $dictionary, false);
-            $sources = $details = $names = [];
+            $sources = $details = $names = $termChecks = [];
             $id = 0;
             foreach ($batch as $i => $item) {
                 $rechecked = $translator->recheckPair($inputs[$i], $item['result']);
@@ -251,6 +252,9 @@ class PreviewCatalogTranslations extends Command
                     $key = CatalogTitleMemory::identity($feed, $item['sku'], $locale);
                     $sources[$key] = $item['input']['source'];
                     $candidate = $item['result'][$locale];
+                    if ($locale === 'ru' && preg_grep('/^term:/', $candidate['flags'])) {
+                        $termChecks[$key] = $rechecked[$locale]['flags'];
+                    }
                     if (CatalogTitleReviewer::isNameCheck($rechecked[$locale]['flags'])) {
                         $names[$key] = [
                             'name_check_now' => $rechecked[$locale]['flags'][0],
@@ -278,6 +282,11 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 $shown[$row->current_key] = true;
+                if (isset($termChecks[$row->current_key])) {
+                    $ruTermReviews++;
+                    $ruCleanNow += (int) ($termChecks[$row->current_key] === []);
+                    $details[$row->current_key]['candidate_checks_now'] = $termChecks[$row->current_key];
+                }
                 if (isset($names[$row->current_key])) {
                     $nameChecks++;
                     $newNameChecks += (int) $names[$row->current_key]['new_name_check'];
@@ -287,6 +296,7 @@ class PreviewCatalogTranslations extends Command
                     JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
             }
         }
+        $this->info("RuTermReviews={$ruTermReviews} RuCleanNow={$ruCleanNow}");
         $this->info("NameChecks={$nameChecks} NewNameChecks={$newNameChecks}");
         $this->info('Batches='.count($files).' Review='.count($shown).' Requests=0');
 

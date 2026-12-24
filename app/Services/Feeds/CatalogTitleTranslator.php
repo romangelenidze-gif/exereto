@@ -9,6 +9,7 @@ class CatalogTitleTranslator
     public function __construct(
         private readonly GeminiPilotClient $client,
         private readonly CatalogNameRecognizer $names,
+        private readonly RussianCatalogMorphology $russian,
     ) {}
 
     private const PROMPT = <<<'PROMPT'
@@ -361,8 +362,7 @@ PROMPT;
     private function containsTerm(string $title, string $term, string $locale): bool
     {
         if ($locale === 'ru') {
-            $title = strtr($title, ['ё' => 'е', 'Ё' => 'Е']);
-            $term = strtr($term, ['ё' => 'е', 'Ё' => 'Е']);
+            return $this->russian->containsTerm($title, $term);
         }
         if (preg_match($this->identifierPattern($term), $title)) {
             return true;
@@ -375,19 +375,8 @@ PROMPT;
         if ($locale === 'ka' && $term === 'ჯიბე') {
             return (bool) preg_match('~(?<!\pL)(?:ჯიბის|ჯიბით|ჯიბეებით|ჯიბეები|ჯიბეების|(?:ორ|სამ|ოთხ|ხუთ|ექვს)?ჯიბიანი)(?!\pL)~u', $title);
         }
-        if ($locale === 'ru' && preg_match('/^[а-я]{3,}[бвгджзклмнпрстфхцчшщ]$/uD', $term)
-            && preg_match('~(?<!\pL)'.$term.'(?:а|у|ом|е|ы|ов|ам|ами|ах)(?!\pL)~iu', $title)) {
-            return true;
-        }
-        $forms = match ($term) {
-            'шелк' => 'шелков(?:ый|ая|ое|ые|ого|ой|ых|ыми|ым)',
-            'футболка с принтом' => 'футболка с (?:длинным|коротким) рукавом и принтом',
-            'шерсть' => 'шерсти|шерстян(?:ой|ая|ое|ые)',
-            'твил', 'флис' => $term.'(?:а|ов(?:ый|ая|ое|ые))',
-            default => null,
-        };
 
-        return $forms !== null && preg_match('~(?<![\pL\pN])(?:'.$forms.')(?![\pL\pN])~iu', $title);
+        return false;
     }
 
     private function identifierPattern(string $value): string
