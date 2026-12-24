@@ -192,7 +192,7 @@ class CatalogTermDictionaryTest extends TestCase
         $this->assertStringNotContainsString('play', $csv);
         $this->assertDatabaseCount('entity_translations', 0);
         $this->artisan('translations:terms --apply')->assertSuccessful();
-        Livewire::test(TranslationReview::class)->assertSet('draft', 'PLAY მამაკაცის კრემისფერი ჰუდი მთელ სიგრძეზე ელვაშესაკრავით');
+        Livewire::test(TranslationReview::class)->assertSet('drafts.ka', 'PLAY მამაკაცის კრემისფერი ჰუდი მთელ სიგრძეზე ელვაშესაკრავით');
         $this->assertNull($memory->published($product, 'ka'));
         $this->assertDatabaseHas('catalog_title_memories', ['title' => 'PLAY მამაკაცის კრემისფერი Full Zip Hoodie']);
         $dictionary = app(CatalogTermDictionary::class);

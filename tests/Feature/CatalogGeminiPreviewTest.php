@@ -139,7 +139,7 @@ class CatalogGeminiPreviewTest extends TestCase
 
     public function test_next_batch_splits_languages_and_resumes_after_interruption_without_a_second_request(): void
     {
-        DB::table('feed_products')->where('sku', 'S3')->update(['in_stock' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
         $result = [['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false]];
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($result)]]]]]])]);
         $command = 'translations:preview-gemini demo --process-next';
@@ -157,6 +157,62 @@ class CatalogGeminiPreviewTest extends TestCase
         $disk->assertMissing($directory.'/pending.batch');
         $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
         Http::assertSentCount(1);
+    }
+
+    public function test_existing_ka_does_not_block_ru_or_trigger_an_unused_second_pass(): void
+    {
+        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
+        $product = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($product, 'ka', 'Edited', 1, null);
+        $result = [['id' => 1, 'ka' => 'PLAY Wrong', 'ru' => 'PLAY футболка 42', 'review' => false]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($result)]]]]]])]);
+        $command = 'translations:preview-gemini demo --process-next --run-free --second-pass';
+        $this->artisan($command)->expectsOutputToContain('Published=1 Requests=1 Queued=0')->assertSuccessful();
+        $this->assertSame('Edited', $memory->published($product, 'ka'));
+        $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
+        $this->artisan($command)->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
+    public function test_retry_reviews_is_explicit_and_never_replaces_manual_or_concurrent_edits(): void
+    {
+        Sleep::fake(true, true);
+        $memory = app(CatalogTitleMemory::class);
+        $one = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $other = FeedProduct::where('sku', 'S3')->firstOrFail();
+        $memory->propose($one, 'ka', 'Old', ['mixed']);
+        $memory->propose($one, 'ru', 'Manual', ['manual']);
+        $id = $memory->propose($other, 'ru', 'Pending', ['mixed']);
+        $memory->propose($other, 'ka', 'Uncertain', ['mixed']);
+        Http::fake(function (Request $request) use ($memory, $other, $id) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (isset($payload[0]['checks'])) {
+                $this->assertCount(1, $payload);
+                $rows = [['id' => 1, 'decision' => 'send_to_editor', 'title' => '']];
+            } else {
+                $memory->confirm($other, 'ru', 'Edited during request', 1, $id);
+                $rows = [
+                    ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
+                    ['id' => 2, 'ka' => 'PLAY Classic', 'ru' => 'PLAY классический топ', 'review' => false],
+                ];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $command = 'translations:preview-gemini demo --retry-review';
+        $this->artisan($command)->expectsOutputToContain('Rows=2 Requests=0')->assertSuccessful();
+        $this->artisan($command.' --run-free --process-next')->assertExitCode(2);
+        Http::assertNothingSent();
+        $this->artisan($command.' --run-free --process-next --second-pass')
+            ->expectsOutputToContain('Published=1 Requests=2 Queued=0')->assertSuccessful();
+        $this->assertSame('PLAY მაისური 42', $memory->published($one, 'ka'));
+        $this->assertSame('Edited during request', $memory->published($other, 'ru'));
+        $this->assertDatabaseHas('catalog_title_memories', ['title' => 'Manual', 'status' => 'review']);
+        $this->assertDatabaseHas('catalog_title_memories', ['title' => 'Uncertain', 'status' => 'review']);
+        $this->artisan($command)->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
+        Http::assertSentCount(2);
+        Sleep::fake(false);
     }
 
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void

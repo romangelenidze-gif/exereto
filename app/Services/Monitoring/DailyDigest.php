@@ -37,9 +37,14 @@ final class DailyDigest
 
         if ($llmProbe !== null) {
             $llmIcon = $llmProbe['ok'] ? '✅' : '❌';
-            $lines[] = "<b>🤖 LLM Gemini:</b> {$llmIcon} {$llmProbe['model']} ({$llmProbe['ms']} мс) | переведено 24ч: <b>{$metrics['llm']['translations_24h']}</b> | warn: {$metrics['llm']['warnings_24h']}";
+            $lines[] = "<b>🤖 LLM Gemini:</b> {$llmIcon} {$llmProbe['model']} ({$llmProbe['ms']} мс) | warn: {$metrics['llm']['warnings_24h']}";
         } else {
-            $lines[] = "<b>🤖 LLM:</b> {$metrics['llm']['gemini_model']} | переведено 24ч: <b>{$metrics['llm']['translations_24h']}</b> | warn: {$metrics['llm']['warnings_24h']}";
+            $lines[] = "<b>🤖 LLM:</b> {$metrics['llm']['gemini_model']} | warn: {$metrics['llm']['warnings_24h']}";
+        }
+        $lines[] = "📚 Обновлено записей словаря за 24ч · <b>{$metrics['llm']['translations_24h']}</b>";
+        foreach ($metrics['llm']['title_counts'] ?? [] as $locale => $counts) {
+            $lines[] = '<b>Названия '.strtoupper($locale).'</b> · '.($counts['automatic'] ?? 0).' авто · '
+                .($counts['confirmed'] ?? 0).' подтверждено · '.($counts['review'] ?? 0).' на проверке';
         }
 
         $lines[] = "<b>⚙️ Очереди:</b> pending {$metrics['queues']['pending']} | failed <b>{$metrics['queues']['failed']}</b> | Meilisearch: ".($metrics['infra']['meili_ok'] ? 'OK' : '❌ DOWN');

@@ -150,13 +150,13 @@ class SyncAllFeedsCommand extends Command
         }
 
         try {
-            $queued = app(CatalogTitleReviewQueue::class)->afterSync($imported);
-            if ($queued > 0) {
-                $this->info("На проверку переводов добавлено товаров: {$queued}.");
+            $published = app(CatalogTitleReviewQueue::class)->afterSync($imported);
+            if ($published > 0) {
+                $this->info("Опубликовано названий по словарю KA/RU: {$published}.");
             }
         } catch (\Throwable $error) {
             report($error);
-            $this->warn('Каталог обновлён. Не удалось завершить сбор переводов для проверки.');
+            $this->warn('Каталог обновлён. Не удалось завершить обработку названий по словарю.');
         }
 
         $elapsed = round(microtime(true) - $started, 1);

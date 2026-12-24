@@ -84,7 +84,7 @@ class LlmStatisticsTest extends TestCase
         $this->assertSame(1, $llm['trends_matched']);
         $this->assertSame('2026-12-15 06:00:00', $llm['trends_last']);
 
-        $this->assertStringContainsString('переведено 24ч: <b>2</b>', $monitor->buildDailyDigestHtml(false));
+        $this->assertStringContainsString('Обновлено записей словаря за 24ч · <b>2</b>', $monitor->buildDailyDigestHtml(false));
         $this->assertStatisticsQueries(1, 0);
 
         $this->artisan('llm:health', ['--no-live' => true])

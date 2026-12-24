@@ -27,11 +27,20 @@ class TranslationReview extends Page
 
     protected string $view = 'filament.pages.translation-review';
 
-    public string $localeFilter = 'ka';
+    public bool $english = false;
 
     public string $feedFilter = '';
 
-    public string $draft = '';
+    /** @var array<string,string> */
+    public array $drafts = [];
+
+    /** @var array<string,string> */
+    #[Locked]
+    public array $initial = [];
+
+    /** @var array<string,int|null> */
+    #[Locked]
+    public array $versions = [];
 
     public string $merchant = '';
 
@@ -65,7 +74,7 @@ class TranslationReview extends Page
         $this->advance();
     }
 
-    public function updatedLocaleFilter(): void
+    public function updatedEnglish(): void
     {
         $this->advance();
     }
@@ -77,7 +86,9 @@ class TranslationReview extends Page
 
     public function skip(): void
     {
-        $this->advance($this->revision);
+        [$row] = $this->current();
+        $cursor = $row ? $this->queue()->where('feed', $row->feed)->where('sku', $row->sku)->min('id') : null;
+        $this->advance($cursor ?? $this->revision);
     }
 
     public function refreshQueue(): void
@@ -85,13 +96,12 @@ class TranslationReview extends Page
         $this->advance();
     }
 
-    public function addProduct(): void
+    public function addProduct(string $language = 'ka'): void
     {
         abort_unless(static::canAccess(), 403);
         $this->validate([
             'merchant' => ['required', 'string', 'max:64'],
             'sku' => ['required', 'string', 'max:64'],
-            'localeFilter' => ['required', 'in:ka,ru,en'],
         ]);
         $product = FeedProduct::query()->where('feed', trim($this->merchant))->where('sku', trim($this->sku))->first();
         if (! $product) {
@@ -100,8 +110,10 @@ class TranslationReview extends Page
             return;
         }
 
-        $title = app(FeedEntityLocalizer::class)->localizeProduct($product, $this->localeFilter)['title'];
-        $id = app(CatalogTitleMemory::class)->propose($product, $this->localeFilter, $title, ['manual']);
+        abort_unless(in_array($language, ['ka', 'ru'], true), 403);
+        $locale = $this->english ? 'en' : $language;
+        $title = app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
+        $id = app(CatalogTitleMemory::class)->propose($product, $locale, $title, ['manual']);
         $this->feedFilter = '';
         $row = $this->queue()->where('id', $id)->first();
         if (! $row) {
@@ -110,8 +122,7 @@ class TranslationReview extends Page
             return;
         }
         $this->resetValidation();
-        $this->revision = $id;
-        $this->draft = $this->suggest($row);
+        $this->openProduct($row->id);
     }
 
     private function queue(): Builder
@@ -120,78 +131,108 @@ class TranslationReview extends Page
 
         return DB::table('catalog_title_memories')
             ->whereNotNull('current_key')->where('status', 'review')
-            ->where('locale', $this->localeFilter)
+            ->whereIn('locale', $this->locales())
             ->when($this->feedFilter !== '', fn (Builder $query) => $query->where('feed', $this->feedFilter));
+    }
+
+    /** @return list<string> */
+    private function locales(): array
+    {
+        return $this->english ? ['en'] : ['ka', 'ru'];
     }
 
     private function advance(?int $after = null): void
     {
         $this->resetValidation();
-        $query = $this->queue()->orderBy('id');
-        $row = $after ? (clone $query)->where('id', '>', $after)->first() : null;
-        $row ??= $query->first();
-        $this->revision = $row?->id;
-        $this->draft = $row ? $this->suggest($row) : '';
+        $query = $this->queue()->selectRaw('MIN(id) AS first_id')->groupBy('feed', 'sku')->orderBy('first_id');
+        $next = $after ? (clone $query)->havingRaw('MIN(id) > ?', [$after])->first() : null;
+        $this->openProduct(($next ?? $query->first())?->first_id);
     }
 
-    private function suggest(object $row): string
+    private function openProduct(?int $revision): void
     {
-        $title = (string) $row->title;
-        if (! in_array($row->locale, ['ka', 'ru'], true)) {
-            return $title;
+        $this->revision = $revision;
+        $this->versions = $this->drafts = $this->initial = [];
+        [, $product, $translations] = $this->current();
+        if (! $product) {
+            return;
         }
-        $product = FeedProduct::query()->where('feed', $row->feed)->where('sku', $row->sku)->first();
-
-        return $product && $product->name === $row->source
-            ? app(CatalogTermDictionary::class)->draft($product, $title, $row->locale)
-            : $title;
+        foreach ($this->locales() as $locale) {
+            $entry = $translations[$locale] ?? null;
+            $this->versions[$locale] = $entry?->id;
+            $title = $entry?->source === $product->name
+                ? $entry->title
+                : app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
+            if ($locale !== 'en' && (! $entry || $entry->status === 'review')) {
+                $title = app(CatalogTermDictionary::class)->draft($product, $title, $locale);
+            }
+            $this->initial[$locale] = $this->drafts[$locale] = $title;
+        }
     }
 
-    /** @return array{0:object|null,1:FeedProduct|null} */
+    /** @return array{0:object|null,1:FeedProduct|null,2:array<string,object>} */
     private function current(): array
     {
-        $row = $this->queue()->where('id', $this->revision)->first();
-        $product = $row ? FeedProduct::query()->where('feed', $row->feed)->where('sku', $row->sku)->first() : null;
+        abort_unless(static::canAccess(), 403);
+        $row = $this->revision ? DB::table('catalog_title_memories')->find($this->revision) : null;
+        if (! $row || ! in_array($row->locale, $this->locales(), true)) {
+            return [null, null, []];
+        }
+        $product = FeedProduct::query()->where('feed', $row->feed)->where('sku', $row->sku)->first();
+        $translations = DB::table('catalog_title_memories')->where('feed', $row->feed)->where('sku', $row->sku)
+            ->whereNotNull('current_key')->whereIn('locale', $this->locales())->get()->keyBy('locale')->all();
 
-        return [$row, $product && $product->name === $row->source ? $product : null];
+        return [$row, $product && $product->name === $row->source ? $product : null, $translations];
     }
 
-    public function confirm(): void
+    public function confirm(string $locale): void
     {
-        [$row, $product] = $this->current();
-        if (! $product) {
-            $this->addError('draft', 'Запись изменилась. Обновите очередь.');
+        abort_unless(in_array($locale, $this->locales(), true), 403);
+        [$row, $product, $translations] = $this->current();
+        $field = 'drafts.'.$locale;
+        $entry = $translations[$locale] ?? null;
+        if (! $product || ! array_key_exists($locale, $this->versions)
+            || $entry?->id !== $this->versions[$locale] || ($entry && $entry->source !== $product->name)) {
+            $this->addError($field, 'Запись изменилась. Обновите очередь.');
 
             return;
         }
-
-        $this->draft = trim($this->draft);
-        $this->validate(['draft' => ['required', 'string', 'max:1000', 'not_regex:/[<>\r\n]/u']], [
-            'draft.required' => 'Введите перевод.',
-            'draft.max' => 'Не более 1000 символов.',
-            'draft.not_regex' => 'Введите название в одну строку без угловых скобок.',
+        $this->validate([$field => ['required', 'string', 'max:1000', 'not_regex:/[<>\r\n]/u']], [
+            $field.'.required' => 'Введите перевод.',
+            $field.'.max' => 'Не более 1000 символов.',
+            $field.'.not_regex' => 'Введите название в одну строку без угловых скобок.',
         ]);
 
         try {
-            app(CatalogTitleMemory::class)->confirm($product, $row->locale, $this->draft, (int) Filament::auth()->id(), $row->id);
+            $id = app(CatalogTitleMemory::class)->confirm($product, $locale, trim($this->drafts[$locale]), (int) Filament::auth()->id(), $entry?->id);
         } catch (RuntimeException $error) {
             if ($error::class !== RuntimeException::class) {
                 throw $error;
             }
-            $this->addError('draft', 'Оригинал или перевод уже изменился. Обновите очередь.');
+            $this->addError($field, 'Оригинал или перевод уже изменился. Обновите очередь.');
 
             return;
         }
 
+        $this->versions[$locale] = $id;
+        $this->initial[$locale] = $this->drafts[$locale];
+        Notification::make()->title('Перевод сохранён · '.strtoupper($locale))->success()->send();
+        foreach ($this->locales() as $other) {
+            if ($other !== $locale && (($translations[$other]->status ?? null) === 'review'
+                || ($this->drafts[$other] ?? '') !== $this->initial[$other])) {
+                return;
+            }
+        }
         $this->advance($row->id);
-        Notification::make()->title('Перевод сохранён в памяти')->success()->send();
     }
 
     public function retryTranslation(): void
     {
-        [$row, $product] = $this->current();
-        if (! $product || $row->locale !== 'ka') {
-            $this->addError('draft', 'Повторный перевод доступен для актуального грузинского заголовка.');
+        [, $product, $translations] = $this->current();
+        $row = $translations['ka'] ?? null;
+        if (! $product || ! $row || $row->status !== 'review' || $row->source !== $product->name
+            || $row->id !== ($this->versions['ka'] ?? null)) {
+            $this->addError('drafts.ka', 'Повторный перевод доступен для актуального грузинского заголовка.');
 
             return;
         }
@@ -199,7 +240,7 @@ class TranslationReview extends Page
         $key = trim((string) config('services.gemini.api_key'));
         $lock = Cache::lock('translations:pilot:ka-v2', 180);
         if ($key === '' || ! $lock->get()) {
-            $this->addError('draft', $key === '' ? 'Ключ Gemini не настроен.' : 'Уже идёт перевод. Попробуйте позже.');
+            $this->addError('drafts.ka', $key === '' ? 'Ключ Gemini не настроен.' : 'Уже идёт перевод. Попробуйте позже.');
 
             return;
         }
@@ -213,11 +254,11 @@ class TranslationReview extends Page
                 'context' => ['brand' => (string) $product->brand, 'model' => (string) $product->model_code,
                     'category' => (string) $product->category_path],
             ]], $key);
-            $this->resetValidation();
-            $this->draft = $result[1]['title'];
+            $this->resetValidation('drafts.ka');
+            $this->drafts['ka'] = $result[1]['title'];
             Notification::make()->title('Новый черновик готов. Проверьте перед сохранением.')->send();
         } catch (RuntimeException|\JsonException $error) {
-            $this->addError('draft', 'Gemini недоступен или достигнут лимит. Черновик сохранён в форме.');
+            $this->addError('drafts.ka', 'Gemini недоступен или достигнут лимит. Черновик сохранён в форме.');
         } finally {
             $lock->release();
         }
@@ -226,18 +267,22 @@ class TranslationReview extends Page
     /** @return array<string,mixed> */
     protected function getViewData(): array
     {
-        [$row, $product] = $this->current();
-        $reasons = $row ? json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR) : [];
-
-        return [
-            'feeds' => DB::table('catalog_title_memories')->whereNotNull('current_key')->where('status', 'review')
-                ->distinct()->orderBy('feed')->pluck('feed'),
-            'row' => $row, 'product' => $product, 'remaining' => $this->queue()->count(),
-            'reasons' => array_map(static fn (string $code): string => match (true) {
+        [$row, $product, $translations] = $this->current();
+        $reasons = [];
+        foreach ($translations as $locale => $entry) {
+            $reasons[$locale] = array_map(static fn (string $code): string => match (true) {
                 str_starts_with($code, 'possible_model:') => 'Возможное название модели · '.substr($code, 15),
                 str_starts_with($code, 'term:') => 'Проверьте термин · '.substr($code, 5),
                 default => self::REASONS[$code] ?? $code,
-            }, $reasons),
+            }, json_decode($entry->reasons, true, flags: JSON_THROW_ON_ERROR));
+        }
+
+        return [
+            'feeds' => DB::table('catalog_title_memories')->whereNotNull('current_key')->where('status', 'review')
+                ->whereIn('locale', $this->locales())->distinct()->orderBy('feed')->pluck('feed'),
+            'row' => $row, 'product' => $product,
+            'remaining' => DB::query()->fromSub($this->queue()->select('feed', 'sku')->distinct(), 'products')->count(),
+            'reasons' => $reasons, 'translations' => $translations, 'locales' => $this->locales(),
         ];
     }
 }

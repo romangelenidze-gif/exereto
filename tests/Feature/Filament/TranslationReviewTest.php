@@ -44,8 +44,8 @@ class TranslationReviewTest extends TestCase
         Livewire::test(TranslationReview::class)
             ->set('merchant', 'hionidis')->set('sku', 'A1')->call('addProduct')
             ->assertSee('Добавлено вручную')->assertSee('Alpha Leather Wallet')
-            ->set('draft', ' ')->call('confirm')->assertHasErrors('draft')
-            ->set('draft', 'Alpha ტყავის საფულე')->call('confirm')->assertHasNoErrors()
+            ->set('drafts.ka', ' ')->call('confirm', 'ka')->assertHasErrors('drafts.ka')
+            ->set('drafts.ka', 'Alpha ტყავის საფულე')->call('confirm', 'ka')->assertHasNoErrors()
             ->assertSee('Нет переводов на проверке')
             ->call('addProduct')->assertHasErrors('sku');
         $this->assertSame('Alpha ტყავის საფულე', app(CatalogTitleMemory::class)->published($product, 'ka'));
@@ -60,10 +60,10 @@ class TranslationReviewTest extends TestCase
         $id = $memory->propose($one, 'ka', 'First', ['greek']);
         $memory->propose($this->product('A2'), 'ka', 'Second', ['codes']);
         $page = Livewire::test(TranslationReview::class)->assertSee('Остался греческий текст')
-            ->call('skip')->assertSet('draft', 'Second')
-            ->call('skip')->assertSet('draft', 'First');
+            ->call('skip')->assertSet('drafts.ka', 'Second')
+            ->call('skip')->assertSet('drafts.ka', 'First');
         $memory->confirm($one, 'ka', 'Already reviewed', 10, $id);
-        $page->set('draft', 'Old')->call('confirm')->assertHasErrors('draft');
+        $page->set('drafts.ka', 'Old')->call('confirm', 'ka')->assertHasErrors('drafts.ka');
         $this->assertSame('Already reviewed', $memory->published($one, 'ka'));
     }
 
@@ -77,27 +77,55 @@ class TranslationReviewTest extends TestCase
         $product = $this->product('A1');
         $memory = app(CatalogTitleMemory::class);
         $memory->propose($product, 'ka', 'First', ['mixed']);
-        Livewire::test(TranslationReview::class)->call('retryTranslation')->assertSet('draft', 'Alpha საფულე');
+        Livewire::test(TranslationReview::class)->call('retryTranslation')->assertSet('drafts.ka', 'Alpha საფულე');
         Http::assertSentCount(1);
         $this->assertNull($memory->published($product, 'ka'));
         $this->assertDatabaseHas('catalog_title_memories', ['status' => 'review', 'title' => 'First']);
     }
 
-    public function test_sync_to_review_to_storefront_keeps_edits_until_source_changes(): void
+    public function test_editor_can_confirm_both_languages_without_losing_the_other_draft(): void
+    {
+        $product = $this->product('A1');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ka', 'First', ['mixed']);
+        $memory->propose($product, 'ru', 'Second', ['numbers']);
+        Livewire::test(TranslationReview::class)
+            ->assertSee('Товаров на проверке · 1')->assertSee('Грузинский')->assertSee('Русский')
+            ->assertSet('drafts.ka', 'First')->assertSet('drafts.ru', 'Second')
+            ->set('drafts.ru', 'Alpha кошелёк')->set('drafts.ka', 'Alpha საფულე')
+            ->call('confirm', 'ka')->assertHasNoErrors()->assertSet('drafts.ru', 'Alpha кошелёк')
+            ->call('confirm', 'ru')->assertHasNoErrors()->assertSee('Нет переводов на проверке');
+        $this->assertSame('Alpha кошелёк', $memory->published($product, 'ru'));
+        $this->assertSame('Alpha საფულე', $memory->published($product, 'ka'));
+        Http::assertNothingSent();
+    }
+
+    public function test_only_ru_pending_also_opens_ka_and_guards_against_concurrent_edits(): void
+    {
+        $product = $this->product('A1');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ru', 'Second', ['manual']);
+        $page = Livewire::test(TranslationReview::class)->assertSet('drafts.ru', 'Second')
+            ->set('drafts.ka', 'Alpha საფულე')->call('confirm', 'ru')->assertSet('drafts.ka', 'Alpha საფულე');
+        $memory->confirm($product, 'ka', 'Other editor', auth()->id(), null);
+        $page->call('confirm', 'ka')->assertHasErrors('drafts.ka');
+        $this->assertSame('Other editor', $memory->published($product, 'ka'));
+    }
+
+    public function test_sync_preserves_editor_history_and_keeps_source_available(): void
     {
         $product = $this->product('A1');
         $queue = app(CatalogTitleReviewQueue::class);
         $this->assertSame(0, $queue->afterSync(['adidas']));
-        $this->artisan('translations:hionidis')->expectsOutputToContain('Added=0 pending=0')->assertSuccessful();
-        $this->artisan('translations:hionidis --enqueue')->expectsOutputToContain('Added=1 pending=1')
-            ->expectsOutputToContain('"current":true')->assertSuccessful();
-        $this->assertSame(0, $queue->afterSync(['hionidis']));
+        $this->artisan('translations:hionidis')->expectsOutputToContain('Published=0 pending=0')->assertSuccessful();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ka', $product->name, ['manual']);
         $localizer = app(FeedEntityLocalizer::class);
         $card = $product->toCard();
         $this->assertSame($product->name, $localizer->localizeCardTitles([$card], 'ka')[0]['title']);
         $version = CatalogTitleMemory::version('ka');
-        Livewire::test(TranslationReview::class)->set('draft', 'Alpha ტყავის საფულე')
-            ->call('confirm')->assertHasNoErrors();
+        Livewire::test(TranslationReview::class)->set('drafts.ka', 'Alpha ტყავის საფულე')
+            ->call('confirm', 'ka')->assertHasNoErrors();
         $this->assertNotSame($version, CatalogTitleMemory::version('ka'));
         $this->assertSame(0, $queue->afterSync(['hionidis']));
         $card['title'] = 'Already localized';
@@ -106,24 +134,25 @@ class TranslationReviewTest extends TestCase
 
         DB::table('feed_products')->where('id', $product->id)->update(['name' => 'Alpha Bag']);
         $this->assertSame('Alpha Bag', $localizer->localizeCardTitles([$product->refresh()->toCard()], 'ka')[0]['title']);
-        $this->assertSame(1, $queue->afterSync(['hionidis']));
-        Livewire::test(TranslationReview::class)->assertSee('Изменился оригинал');
+        $this->assertSame(0, $queue->afterSync(['hionidis']));
+        $this->assertDatabaseHas('catalog_title_memories', ['status' => 'confirmed', 'current_key' => null]);
         Http::assertNothingSent();
     }
 
-    public function test_sync_limits_new_reviews_and_skips_identifiers_and_unavailable_products(): void
+    public function test_sync_publishes_only_safe_dictionary_matches_without_filling_the_queue(): void
     {
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
         $this->product('X1');
         $this->product('X2');
-        DB::table('feed_products')->where('sku', 'X1')->update(['name' => 'Alpha X1']);
+        $this->product('X3');
+        DB::table('feed_products')->where('sku', 'X1')->update(['name' => 'Alpha Unknown Item']);
         DB::table('feed_products')->where('sku', 'X2')->update(['in_stock' => false]);
-        $queue = app(CatalogTitleReviewQueue::class);
-        $this->assertSame(0, $queue->afterSync(['hionidis']));
-        for ($i = 1; $i <= 51; $i++) {
-            $this->product('A'.$i);
+        $this->artisan('translations:hionidis --apply-terms')->expectsOutput('Published=2 pending=0')->assertSuccessful();
+        $this->assertSame(0, app(CatalogTitleReviewQueue::class)->afterSync(['hionidis']));
+        $this->assertDatabaseCount('catalog_title_memories', 2);
+        foreach (['ka', 'ru'] as $locale) {
+            $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'X3', 'locale' => $locale, 'status' => 'automatic']);
         }
-        $this->assertSame(50, $queue->afterSync(['hionidis']));
-        $this->assertSame(1, $queue->afterSync(['hionidis']));
         Http::assertNothingSent();
     }
 

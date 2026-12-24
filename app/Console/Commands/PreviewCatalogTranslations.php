@@ -28,6 +28,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--publish-last : Publish unflagged titles offline}
     {--queue-last : Queue flagged titles offline}
     {--process-next : With --run-free publish and queue one new batch}
+    {--retry-review : Preview pending reviews or retry once with --process-next --run-free --second-pass}
     {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
 #[Description('Preview KA/RU titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
@@ -41,6 +42,11 @@ class PreviewCatalogTranslations extends Command
         $queue = $this->option('queue-last');
         $process = $this->option('process-next');
         $review = $this->option('show-review');
+        $retryReview = $this->option('retry-review');
+        if ($retryReview && ($publish || $queue || $review !== null || $this->option('recheck') || $this->option('show')
+            || $this->option('retry-last') || ($this->option('run-free') && (! $process || ! $this->option('second-pass'))))) {
+            return self::INVALID;
+        }
         if ($this->option('second-pass') && ! $process) {
             return self::INVALID;
         }
@@ -72,10 +78,10 @@ class PreviewCatalogTranslations extends Command
         try {
             $disk = Storage::disk('local');
             $directory = 'translations/bilingual-v1/'.$feed;
-            $pending = $directory.'/pending.batch';
+            $pending = $directory.($retryReview ? '/retry.batch' : '/pending.batch');
             $seen = [];
             $last = [];
-            $files = $disk->allFiles($directory);
+            $files = $process && ! $retryReview ? [] : $disk->allFiles($directory);
             sort($files);
             foreach ($files as $file) {
                 if (! str_ends_with($file, '.json')) {
@@ -86,19 +92,28 @@ class PreviewCatalogTranslations extends Command
                     $last = $savedBatch;
                 }
                 foreach ($savedBatch as $row) {
-                    $seen[$row['fingerprint']] = true;
+                    if ($retryReview) {
+                        foreach ($row['revisions'] ?? [] as $revision) {
+                            $seen[$revision] = true;
+                        }
+                    } else {
+                        $seen[$row['fingerprint']] = true;
+                    }
                 }
             }
             if ($this->option('show')) {
                 return $this->displayRows($last, 0);
             }
-            $resume = $process && $disk->exists($pending);
+            $resume = ($process || $retryReview) && $disk->exists($pending);
             if ($resume) {
                 $last = json_decode($disk->get($pending) ?? '', true, flags: JSON_THROW_ON_ERROR);
+                if (! $process) {
+                    return $this->displayRows($last, 0);
+                }
                 $recheck = true;
             }
             $useLast = $recheck || $this->option('retry-last');
-            $batch = $useLast ? $last : $this->selectBatch($feed, $seen, $dictionary, $localizer);
+            $batch = $useLast ? $last : $this->selectBatch($feed, $seen, $dictionary, $localizer, $retryReview);
             if ($useLast && (! $last || count($last) > self::SIZE)) {
                 throw new RuntimeException('No valid previous batch.');
             }
@@ -142,7 +157,7 @@ class PreviewCatalogTranslations extends Command
                 }
 
                 if ($resume) {
-                    return $this->finishBatch($feed, $directory, $batch, $inputs, $translator, 0);
+                    return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 0);
                 }
                 if ($publish || $queue) {
                     $this->saveTitles($feed, $batch, $publish, $queue, 0);
@@ -166,7 +181,7 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
-                return $this->finishBatch($feed, $directory, $batch, $inputs, $translator, 1);
+                return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 1);
             }
 
             return $this->displayRows($batch, 1);
@@ -190,14 +205,14 @@ class PreviewCatalogTranslations extends Command
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
             $sources = [];
             foreach ($batch as $item) {
-                foreach (['ka', 'ru'] as $locale) {
+                foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                     $sources[CatalogTitleMemory::identity($feed, $item['sku'], $locale)] = $item['input']['source'];
                 }
             }
             $rows = DB::table('catalog_title_memories')->whereIn('current_key', array_keys($sources))
                 ->where('status', 'review')->orderBy('id')->get();
             foreach ($rows as $row) {
-                if ($sources[$row->current_key] !== $row->source || isset($shown[$row->current_key])) {
+                if ($sources[$row->current_key] !== html_entity_decode($row->source, ENT_QUOTES | ENT_HTML5, 'UTF-8') || isset($shown[$row->current_key])) {
                     continue;
                 }
                 $shown[$row->current_key] = true;
@@ -214,11 +229,11 @@ class PreviewCatalogTranslations extends Command
      * @param  list<array<string,mixed>>  $batch
      * @param  list<array<string,mixed>>  $inputs
      */
-    private function finishBatch(string $feed, string $directory, array $batch, array $inputs, CatalogTitleTranslator $translator, int $requests): int
+    private function finishBatch(string $feed, string $pending, array $batch, array $inputs, CatalogTitleTranslator $translator, int $requests): int
     {
         $pairs = $targets = [];
         foreach ($batch as $i => $item) {
-            foreach (['ka', 'ru'] as $locale) {
+            foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                 $result = $item['result'][$locale];
                 if (! $result['flags']) {
                     continue;
@@ -229,7 +244,6 @@ class PreviewCatalogTranslations extends Command
             }
         }
         $disk = Storage::disk('local');
-        $pending = $directory.'/pending.batch';
         $accepted = 0;
         if ($pairs && $this->option('second-pass')) {
             $fingerprint = hash('sha256', serialize($pairs));
@@ -276,7 +290,7 @@ class PreviewCatalogTranslations extends Command
             }
         }
         $this->saveTitles($feed, $batch, true, true, $requests);
-        $archive = $directory.'/processed/'.now()->utc()->format('Ymd-His-u').'.json';
+        $archive = dirname($pending).'/processed/'.now()->utc()->format('Ymd-His-u').'.json';
         if (! $disk->move($pending, $archive)) {
             throw new RuntimeException('Cannot archive completed batch.');
         }
@@ -284,10 +298,10 @@ class PreviewCatalogTranslations extends Command
         return self::SUCCESS;
     }
 
-    /** @param array<string,bool> $seen
+    /** @param array<int|string,bool> $seen
      * @return list<array<string,mixed>>
      */
-    private function selectBatch(string $feed, array $seen, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): array
+    private function selectBatch(string $feed, array $seen, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer, bool $retryReview): array
     {
         $terms = [];
         foreach (['ka', 'ru'] as $locale) {
@@ -300,30 +314,34 @@ class PreviewCatalogTranslations extends Command
         $batch = [];
         FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
             ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path'])
-            ->chunkById(250, function ($products) use ($feed, $dictionary, $localizer, $terms, &$seen, &$batch): bool {
+            ->chunkById(250, function ($products) use ($feed, $dictionary, $localizer, $terms, $retryReview, &$seen, &$batch): bool {
                 $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
-                    ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->pluck('sku')->flip();
-                $inputs = [];
-                foreach ($products as $product) {
-                    if (! $known->has($product->sku)) {
-                        $inputs[$product->id] = ['title' => $product->name];
-                    }
-                }
+                    ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
                 $productsById = $products->keyBy('id');
-                $eligible = [];
+                $eligible = $revisions = [];
                 foreach ($terms as $locale => $map) {
-                    $cards = $localizer->localizeCardTitles($inputs, $locale);
-                    foreach ($cards as $id => $card) {
-                        $reason = $dictionary->assessTitle($productsById[$id], $card['title'], $locale, $map)['reason'];
-                        if (! in_array($reason, ['missing_phrase', 'multiple_fragments', 'agreement'], true)) {
-                            unset($inputs[$id]);
-
-                            continue;
+                    $inputs = [];
+                    foreach ($products as $product) {
+                        $row = $known->get(CatalogTitleMemory::identity($feed, $product->sku, $locale));
+                        if ($retryReview) {
+                            if ($row && $row->status === 'review' && $row->source === $product->name
+                                && $row->editor_id === null && ! isset($seen[$row->id])
+                                && ! in_array('manual', json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR), true)) {
+                                $eligible[$product->id][$locale] = $row->title;
+                                $revisions[$product->id][$locale] = $row->id;
+                            }
+                        } elseif (! $row) {
+                            $inputs[$product->id] = ['title' => $product->name];
                         }
-                        $eligible[$id][$locale] = $card['title'];
+                    }
+                    foreach ($localizer->localizeCardTitles($inputs, $locale) as $id => $card) {
+                        $reason = $dictionary->assessTitle($productsById[$id], $card['title'], $locale, $map)['reason'];
+                        if (in_array($reason, ['missing_phrase', 'multiple_fragments', 'agreement'], true)) {
+                            $eligible[$id][$locale] = $card['title'];
+                        }
                     }
                 }
-                foreach (array_keys($inputs) as $id) {
+                foreach ($eligible as $id => $before) {
                     $product = $productsById[$id];
                     $input = $this->translationInput($product);
                     $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
@@ -331,7 +349,8 @@ class PreviewCatalogTranslations extends Command
                         continue;
                     }
                     $seen[$fingerprint] = true;
-                    $batch[] = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input, 'before' => $eligible[$id]];
+                    $batch[] = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
+                        'before' => $before, 'locales' => array_keys($before), 'revisions' => $revisions[$id] ?? []];
                     if (count($batch) === self::SIZE) {
                         return false;
                     }
@@ -356,12 +375,24 @@ class PreviewCatalogTranslations extends Command
                 $id = $row['input']['id'];
                 $product = $products->get($id);
                 if (! $product || $product->sku !== $row['sku'] || $row['input'] !== ['id' => $id] + $this->translationInput($product)) {
-                    $counts['stale'] += 2;
+                    $counts['stale'] += count($row['locales'] ?? ['ka', 'ru']);
 
                     continue;
                 }
-                foreach (['ka', 'ru'] as $locale) {
+                foreach ($row['locales'] ?? ['ka', 'ru'] as $locale) {
                     $result = $row['result'][$locale];
+                    $revision = $row['revisions'][$locale] ?? null;
+                    if ($revision !== null) {
+                        if ($result['flags']) {
+                            $counts['flagged']++;
+                        } elseif ($publish && $memory->publishReviewed($product, $locale, $result['title'], $revision)) {
+                            $counts[$locale]++;
+                        } else {
+                            $counts['existing']++;
+                        }
+
+                        continue;
+                    }
                     if ($result['flags'] !== []) {
                         $counts['flagged']++;
                         if ($queue) {
@@ -403,7 +434,11 @@ class PreviewCatalogTranslations extends Command
         $possibleModels = 0;
         foreach ($rows as $row) {
             $result = $row['result'] ?? null;
-            if ($result && ($result['ka']['flags'] || $result['ru']['flags'])) {
+            $locales = $row['locales'] ?? ['ka', 'ru'];
+            if ($result) {
+                $result = array_intersect_key($result, array_flip($locales));
+            }
+            if ($result && array_filter(array_column($result, 'flags'))) {
                 $flagged++;
                 if (str_starts_with($result['ka']['flags'][0] ?? '', 'possible_model:')) {
                     $possibleModels++;

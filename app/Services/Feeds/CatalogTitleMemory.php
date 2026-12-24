@@ -65,6 +65,30 @@ final class CatalogTitleMemory
         return $this->record($product, $locale, $title, [], null, null, onlyMissing: true) > 0;
     }
 
+    public function archiveOutdated(FeedProduct $product, string $locale, int $revision): bool
+    {
+        return DB::transaction(function () use ($product, $locale, $revision): bool {
+            $fresh = FeedProduct::query()->lockForUpdate()->find($product->getKey());
+            if (! $fresh || $fresh->name !== $product->name || $this->key($fresh, $locale) !== $this->key($product, $locale)) {
+                return false;
+            }
+            $row = DB::table(self::TABLE)->where('id', $revision)->where('current_key', $this->key($fresh, $locale))
+                ->lockForUpdate()->first();
+            if (! $row || $row->source === $fresh->name) {
+                return false;
+            }
+            DB::table(self::TABLE)->where('id', $revision)->update(['current_key' => null]);
+            $this->invalidateAfterCommit($locale);
+
+            return true;
+        });
+    }
+
+    public function publishReviewed(FeedProduct $product, string $locale, string $title, int $revision): bool
+    {
+        return $this->record($product, $locale, $title, [], null, $revision, onlyMissing: true) > 0;
+    }
+
     /** @param non-empty-list<string> $reasons */
     public function queueIfMissing(FeedProduct $product, string $locale, string $title, array $reasons): bool
     {
@@ -112,10 +136,13 @@ final class CatalogTitleMemory
             }
 
             $previous = DB::table(self::TABLE)->where('current_key', $key)->lockForUpdate()->first();
-            if ($onlyMissing && $previous) {
-                return 0;
-            }
-            if ($editorId !== null) {
+            if ($onlyMissing) {
+                if ($previous?->id !== $expectedRevision || ($previous && ($previous->status !== 'review'
+                    || $previous->source !== $fresh->name || $previous->editor_id !== null
+                    || in_array('manual', json_decode($previous->reasons, true, flags: JSON_THROW_ON_ERROR), true)))) {
+                    return 0;
+                }
+            } elseif ($editorId !== null) {
                 if ($previous?->id !== $expectedRevision) {
                     throw new RuntimeException('Translation changed. Reload before saving.');
                 }
@@ -144,13 +171,18 @@ final class CatalogTitleMemory
             ]);
 
             if ($editorId !== null || ! $reasons || $previous?->status === 'automatic' || $previous?->status === 'confirmed') {
-                DB::afterCommit(static function () use ($locale): void {
-                    Cache::forever('titles:version:'.$locale, bin2hex(random_bytes(8)));
-                    Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
-                });
+                $this->invalidateAfterCommit($locale);
             }
 
             return $id;
+        });
+    }
+
+    private function invalidateAfterCommit(string $locale): void
+    {
+        DB::afterCommit(static function () use ($locale): void {
+            Cache::forever('titles:version:'.$locale, bin2hex(random_bytes(8)));
+            Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
         });
     }
 

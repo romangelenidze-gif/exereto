@@ -686,6 +686,7 @@ class SystemMonitorService
     {
         $metrics = $this->collectHealthMetrics(true);
         $metrics['llm']['translations_24h'] = LlmStatistics::translations()['last_24h'] ?? 0;
+        $metrics['llm']['title_counts'] = LlmStatistics::catalogTitles();
         $probe = $withLiveLlm ? $this->probeLlmLive() : null;
 
         return $this->digest->render($metrics, $this->computeFeedStats(), HealthHistory::lastDay(), $probe);

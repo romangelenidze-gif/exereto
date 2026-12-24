@@ -110,7 +110,7 @@
             </div>
 
             <div class="ex-cc-card">
-                <div class="ex-cc-kpi-label">LLM Gemini и переводы</div>
+                <div class="ex-cc-kpi-label">Обновления словаря переводов</div>
                 <div class="ex-cc-kpi-val">{{ number_format((int) ($llm['translations_24h'] ?? 0), 0, '.', ' ') }} <span style="font-size:0.85rem;font-weight:500;">за 24ч</span></div>
                 <div class="ex-cc-sub">
                     <code>{{ $llm['gemini_model'] ?? '—' }}</code> · всего {{ number_format((int) ($llm['translations_total'] ?? 0), 0, '.', ' ') }} · warn: {{ $llm['warnings_24h'] ?? 0 }}
@@ -280,7 +280,8 @@
                 <table class="ex-cc-tbl">
                     <tbody>
                         <tr><td>Модель по умолчанию</td><td class="ex-cc-mono"><b>{{ $llm['gemini_model'] ?? '—' }}</b></td></tr>
-                        <tr><td>Gemini · запросы пилота за сутки</td><td><b>{{ $data['pilot_quota']['used'] ?? '—' }}</b> / {{ $data['pilot_quota']['limit'] ?? '—' }} · локальный лимит</td></tr>
+                        <tr><td>Gemini · запросы с полуночи в Лос-Анджелесе</td><td><b>{{ $data['pilot_quota']['used'] ?? '—' }}</b> / {{ $data['pilot_quota']['limit'] ?? '—' }} · лимит пилота</td></tr>
+                        <tr><td>Автоперевод Hionidis · Gemini</td><td>{{ config('services.gemini.hionidis_auto') === true ? 'Включён' : 'Выключен' }}</td></tr>
                         @if (!empty($data['pilot_quota']['blocked_until']))
                             <tr><td>Пауза Gemini до</td><td>{{ $data['pilot_quota']['blocked_until'] }}</td></tr>
                         @endif
@@ -291,9 +292,9 @@
                                 {{ $data['title_counts'][$lang]['confirmed'] ?? 0 }} подтверждено
                             </td></tr>
                         @endforeach
-                        <tr><td>Переводов всего</td><td><b>{{ number_format((int) ($llm['translations_total'] ?? 0), 0, '.', ' ') }}</b></td></tr>
-                        <tr><td>Переводов за 24ч / 7д</td><td><b>{{ $llm['translations_24h'] ?? 0 }}</b> / {{ $llm['translations_7d'] ?? 0 }}</td></tr>
-                        <tr><td>Последний перевод</td><td class="ex-cc-sub">{{ $llm['translations_last'] ?? '—' }}</td></tr>
+                        <tr><td>Записей в словаре</td><td><b>{{ number_format((int) ($llm['translations_total'] ?? 0), 0, '.', ' ') }}</b></td></tr>
+                        <tr><td>Обновлено записей за 24ч / 7д</td><td><b>{{ $llm['translations_24h'] ?? 0 }}</b> / {{ $llm['translations_7d'] ?? 0 }}</td></tr>
+                        <tr><td>Обновление словаря</td><td class="ex-cc-sub">{{ $llm['translations_last'] ?? '—' }}</td></tr>
                         <tr><td>Тренды LLM (1 и 15 числа)</td><td><b>{{ $llm['trends_matched'] ?? 0 }}</b> / {{ $llm['trends_total'] ?? 0 }} сматчено</td></tr>
                         <tr><td>Последний граундинг трендов</td><td class="ex-cc-sub">{{ $llm['trends_last'] ?? '—' }}</td></tr>
                         <tr><td>Предупреждений LLM за 24ч</td><td><b style="color:{{ ($llm['warnings_24h'] ?? 0) > 5 ? '#b45309' : 'inherit' }}">{{ $llm['warnings_24h'] ?? 0 }}</b></td></tr>
