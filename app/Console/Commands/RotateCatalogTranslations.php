@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Services\Feeds\TranslationPilotQuota;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
+
+#[Signature('translations:rotate {--run-free : Process one configured feed after a successful nightly sync}')]
+#[Description('Preview bounded KA/RU translation batches for active feeds or process one feed in rotation')]
+class RotateCatalogTranslations extends Command
+{
+    private const LAST = 'translations:rotation:last';
+
+    public function handle(TranslationPilotQuota $quota): int
+    {
+        $active = [];
+        foreach (config('feeds.feeds', []) as $feed => $settings) {
+            if (($settings['enabled'] ?? false) && ! empty($settings['url'])
+                && config("feed_rules.stores.{$feed}.enabled", true)) {
+                $active[] = $feed;
+            }
+        }
+        $setting = config('services.gemini.title_feeds', '');
+        $feeds = $setting === '*' ? $active : array_values(array_unique(array_filter(array_map('trim', explode(',', $setting)))));
+        if (array_diff($feeds, $active)) {
+            $this->error('Unknown or disabled feed in GEMINI_TITLE_FEEDS.');
+
+            return self::INVALID;
+        }
+        $usage = $quota->usage();
+        $this->info('Active='.count($active).' Rotation='.count($feeds).' Used='.($usage['used'] ?? '?').' Limit='.$usage['limit']);
+        if (! $this->option('run-free')) {
+            foreach ($feeds ?: $active as $feed) {
+                $result = $this->call('translations:preview-gemini', ['feed' => $feed, '--window' => true]);
+                if ($result !== self::SUCCESS) {
+                    return $result;
+                }
+            }
+            $this->info('Preview only. Requests=0');
+
+            return self::SUCCESS;
+        }
+        if (! $feeds || ! Cache::has('catalog:post-import:'.now('UTC')->toDateString())) {
+            $this->info('Rotation disabled or waiting for the nightly sync.');
+
+            return self::SUCCESS;
+        }
+        if ($usage['used'] === null || $usage['blocked_until'] !== null || $usage['limit'] - $usage['used'] < 3) {
+            $this->info('Waiting for quota or cooldown.');
+
+            return self::SUCCESS;
+        }
+
+        $lock = Cache::lock('translations:rotation:running', 600);
+        if (! $lock->get()) {
+            return self::SUCCESS;
+        }
+        try {
+            $last = array_search(Cache::get(self::LAST), $feeds, true);
+            $feed = $feeds[$last === false ? 0 : ($last + 1) % count($feeds)];
+            $this->info('Feed='.$feed);
+            $status = $this->call('translations:preview-gemini', [
+                'feed' => $feed, '--window' => true, '--run-free' => true,
+                '--process-next' => true, '--second-pass' => true,
+            ]);
+            Cache::forever(self::LAST, $feed);
+
+            return $status;
+        } finally {
+            $lock->release();
+        }
+    }
+}

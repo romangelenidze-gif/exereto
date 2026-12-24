@@ -1,0 +1,140 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTitleMemory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class CatalogTranslationRotationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('local');
+        Http::preventStrayRequests();
+        $this->travelTo('2026-12-24 13:00:00');
+        config([
+            'feeds.feeds' => [
+                'first' => ['enabled' => true, 'url' => 'https://first.example'],
+                'second' => ['enabled' => true, 'url' => 'https://second.example'],
+                'off' => ['enabled' => false, 'url' => 'https://off.example'],
+                'absent' => ['enabled' => true, 'url' => ''],
+            ],
+            'services.gemini.api_key' => 'fake', 'services.gemini.title_feeds' => '',
+            'services.gemini.pilot_daily_limit' => 350,
+        ]);
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+    }
+
+    private function product(string $feed, string $sku, string $description): FeedProduct
+    {
+        $id = DB::table('feed_products')->insertGetId([
+            'sku' => $sku, 'feed' => $feed, 'name' => 'PLAY '.$description, 'brand' => 'PLAY',
+            'price' => 80, 'in_stock' => true, 'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+        ]);
+
+        return FeedProduct::findOrFail($id);
+    }
+
+    public function test_preview_does_not_publish_and_execution_requires_configuration_and_a_completed_sync(): void
+    {
+        Http::fake();
+        $this->product('first', 'A', 'Hoodie');
+        $this->product('second', 'B', 'Unknown Item');
+        $this->artisan('translations:rotate')->expectsOutputToContain('Active=2 Rotation=0')
+            ->expectsOutput('Feed=first Sample=1 Glossary=2 Gemini=0 PublishedByGlossary=0')
+            ->expectsOutput('Feed=second Sample=1 Glossary=0 Gemini=1 PublishedByGlossary=0')->assertSuccessful();
+        $this->artisan('translations:rotate --run-free')->assertSuccessful();
+        config(['services.gemini.title_feeds' => 'first,off']);
+        $this->artisan('translations:rotate --run-free')->assertExitCode(2);
+        config(['services.gemini.title_feeds' => '*']);
+        $this->artisan('translations:rotate --run-free')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        $this->assertFalse(Cache::has('translations:rotation:last'));
+        Http::assertNothingSent();
+    }
+
+    public function test_rotation_preserves_review_and_editor_titles_and_publishes_only_safe_dictionary_matches(): void
+    {
+        Http::fake();
+        config(['services.gemini.title_feeds' => 'second,first']);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        $first = $this->product('first', 'A', 'Hoodie');
+        $second = $this->product('second', 'B', 'Hoodie');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($first, 'ru', 'PLAY ручной перевод', 1, null);
+        $memory->propose($second, 'ka', 'PLAY черновик', ['manual']);
+        $this->artisan('translations:rotate --run-free')->expectsOutput('Feed=second')->assertSuccessful();
+        $this->assertNull($memory->published($second, 'ka'));
+        $this->assertSame('PLAY худи', $memory->published($second, 'ru'));
+        $this->assertNull($memory->published($first, 'ka'));
+        $this->artisan('translations:rotate --run-free')->expectsOutput('Feed=first')->assertSuccessful();
+        $this->assertSame('PLAY ჰუდი', $memory->published($first, 'ka'));
+        $this->assertSame('PLAY ручной перевод', $memory->published($first, 'ru'));
+        $this->artisan('translations:rotate --run-free')->expectsOutput('Feed=second')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 4);
+        Http::assertNothingSent();
+    }
+
+    public function test_preview_preserves_stale_history_and_live_turn_only_archives_the_outdated_revision(): void
+    {
+        Http::fake();
+        config(['services.gemini.title_feeds' => 'first']);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        $product = $this->product('first', 'A', 'Old Name');
+        $memory = app(CatalogTitleMemory::class);
+        $revision = $memory->confirm($product, 'ru', 'PLAY старое название', 1, null);
+        DB::table('feed_products')->where('id', $product->id)->update(['name' => 'PLAY Hoodie']);
+        $this->artisan('translations:rotate')->expectsOutputToContain('Glossary=2')->assertSuccessful();
+        $this->assertSame('PLAY старое название', $memory->published($product, 'ru'));
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('PublishedByGlossary=2')->assertSuccessful();
+        $this->assertSame('PLAY худи', $memory->published($product->refresh(), 'ru'));
+        $this->assertDatabaseHas('catalog_title_memories', ['id' => $revision, 'current_key' => null, 'status' => 'confirmed']);
+        Http::assertNothingSent();
+    }
+
+    public function test_one_batch_per_turn_and_no_cursor_advance_or_further_requests_on_quota_failure(): void
+    {
+        config(['services.gemini.title_feeds' => 'first']);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        for ($i = 1; $i <= 21; $i++) {
+            $this->product('first', "Item{$i}", "Unknown Item {$i}");
+        }
+        Http::fake(function (Request $request) {
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (count($items) === 1) {
+                $this->assertSame('PLAY Unknown Item 1', $items[0]['source']);
+
+                return Http::response([], 429, ['Retry-After' => 300]);
+            }
+            $this->assertCount(20, $items);
+            $rows = [];
+            foreach ($items as $item) {
+                $n = (int) substr($item['source'], strlen('PLAY Unknown Item '));
+                $rows[] = ['id' => $item['id'], 'ka' => "PLAY მაისური {$n}", 'ru' => "PLAY футболка {$n}", 'review' => false];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=40 Requests=1')->assertSuccessful();
+        $cursor = Cache::get('translations:rotation:cursor:first');
+        $this->assertGreaterThan(0, $cursor);
+        $this->travel(10)->minutes();
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('429')->assertFailed();
+        $this->assertSame($cursor, Cache::get('translations:rotation:cursor:first'));
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Waiting for quota')->assertSuccessful();
+        $this->travel(10)->minutes();
+        config(['services.gemini.pilot_daily_limit' => 4]);
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Waiting for quota')->assertSuccessful();
+        Http::assertSentCount(2);
+    }
+}
