@@ -240,7 +240,7 @@ class PreviewCatalogTranslations extends Command
         $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
         $nameChecks = $newNameChecks = 0;
-        $ruTermReviews = $ruCleanNow = 0;
+        $termReviews = $cleanNow = ['ka' => 0, 'ru' => 0];
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
             $inputs = $this->withTerms($batch, $dictionary, false);
@@ -252,7 +252,7 @@ class PreviewCatalogTranslations extends Command
                     $key = CatalogTitleMemory::identity($feed, $item['sku'], $locale);
                     $sources[$key] = $item['input']['source'];
                     $candidate = $item['result'][$locale];
-                    if ($locale === 'ru' && preg_grep('/^term:/', $candidate['flags'])) {
+                    if (preg_grep('/^term:/', $candidate['flags'])) {
                         $termChecks[$key] = $rechecked[$locale]['flags'];
                     }
                     if (CatalogTitleReviewer::isNameCheck($rechecked[$locale]['flags'])) {
@@ -283,8 +283,8 @@ class PreviewCatalogTranslations extends Command
                 }
                 $shown[$row->current_key] = true;
                 if (isset($termChecks[$row->current_key])) {
-                    $ruTermReviews++;
-                    $ruCleanNow += (int) ($termChecks[$row->current_key] === []);
+                    $termReviews[$row->locale]++;
+                    $cleanNow[$row->locale] += (int) ($termChecks[$row->current_key] === []);
                     $details[$row->current_key]['candidate_checks_now'] = $termChecks[$row->current_key];
                 }
                 if (isset($names[$row->current_key])) {
@@ -296,7 +296,10 @@ class PreviewCatalogTranslations extends Command
                     JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
             }
         }
-        $this->info("RuTermReviews={$ruTermReviews} RuCleanNow={$ruCleanNow}");
+        foreach ($termReviews as $locale => $count) {
+            $label = ucfirst($locale);
+            $this->info("{$label}TermReviews={$count} {$label}CleanNow={$cleanNow[$locale]}");
+        }
         $this->info("NameChecks={$nameChecks} NewNameChecks={$newNameChecks}");
         $this->info('Batches='.count($files).' Review='.count($shown).' Requests=0');
 

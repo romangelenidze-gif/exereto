@@ -10,6 +10,7 @@ class CatalogTitleTranslator
         private readonly GeminiPilotClient $client,
         private readonly CatalogNameRecognizer $names,
         private readonly RussianCatalogMorphology $russian,
+        private readonly GeorgianCatalogMorphology $georgian,
     ) {}
 
     private const PROMPT = <<<'PROMPT'
@@ -361,22 +362,11 @@ PROMPT;
 
     private function containsTerm(string $title, string $term, string $locale): bool
     {
-        if ($locale === 'ru') {
-            return $this->russian->containsTerm($title, $term);
-        }
-        if (preg_match($this->identifierPattern($term), $title)) {
-            return true;
-        }
-        if ($locale === 'ka' && preg_match('/^\p{Georgian}+ი$/uD', $term)) {
-            $stem = mb_substr($term, 0, -1);
-
-            return (bool) preg_match('~(?<![\pL\pN])'.$stem.'(?:ის|ით|ს|(?=-\p{Georgian}))(?![\pL\pN])~u', $title);
-        }
-        if ($locale === 'ka' && $term === 'ჯიბე') {
-            return (bool) preg_match('~(?<!\pL)(?:ჯიბის|ჯიბით|ჯიბეებით|ჯიბეები|ჯიბეების|(?:ორ|სამ|ოთხ|ხუთ|ექვს)?ჯიბიანი)(?!\pL)~u', $title);
-        }
-
-        return false;
+        return match ($locale) {
+            'ka' => $this->georgian->containsTerm($title, $term),
+            'ru' => $this->russian->containsTerm($title, $term),
+            default => (bool) preg_match($this->identifierPattern($term), $title),
+        };
     }
 
     private function identifierPattern(string $value): string

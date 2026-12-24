@@ -287,7 +287,7 @@ class CatalogGeminiPreviewTest extends TestCase
         Sleep::fake(false);
     }
 
-    public function test_review_report_counts_clean_russian_candidates_once_and_preserves_the_queue(): void
+    public function test_review_report_counts_clean_candidates_once_per_language_and_preserves_the_queue(): void
     {
         Http::fake();
         $memory = app(CatalogTitleMemory::class);
@@ -296,19 +296,46 @@ class CatalogGeminiPreviewTest extends TestCase
         foreach (['S1' => 'PLAY с кошельком 42', 'S2' => 'PLAY с кошельком 43'] as $sku => $title) {
             $product = FeedProduct::where('sku', $sku)->firstOrFail();
             $memory->propose($product, 'ru', $title, ['term:wallet']);
-            $batch[] = ['sku' => $sku, 'locales' => ['ru'],
+            $memory->propose($product, 'ka', 'PLAY საფულით 42', ['term:wallet']);
+            $batch[] = ['sku' => $sku, 'locales' => ['ka', 'ru'],
                 'input' => ['id' => $product->id, 'source' => $product->name, 'brand' => 'PLAY', 'model' => ''],
-                'result' => ['ka' => ['title' => 'PLAY საფულე 42', 'flags' => []],
+                'result' => ['ka' => ['title' => 'PLAY საფულით 42', 'flags' => ['term:wallet']],
                     'ru' => ['title' => $title, 'flags' => ['term:wallet']]]];
         }
         foreach (['old', 'recent'] as $file) {
             Storage::disk('local')->put("translations/bilingual-v1/demo/processed/{$file}.json", json_encode($batch));
         }
         $this->artisan('translations:preview-gemini demo --show-review=2')
+            ->expectsOutput('KaTermReviews=2 KaCleanNow=2')
             ->expectsOutput('RuTermReviews=2 RuCleanNow=1')
-            ->expectsOutput('Batches=2 Review=2 Requests=0')->assertSuccessful();
-        $this->assertSame(2, DB::table('catalog_title_memories')->where('status', 'review')->count());
+            ->expectsOutput('Batches=2 Review=4 Requests=0')->assertSuccessful();
+        $this->assertSame(4, DB::table('catalog_title_memories')->where('status', 'review')->count());
         Http::assertNothingSent();
+    }
+
+    public function test_georgian_inflections_preserve_the_whole_term_and_do_not_bypass_other_checks(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['ქამარი', 'ქამრით', 'ქამარით'],
+            ['ქამარი', 'ქამრის', 'ქამარის'],
+            ['ჩანთა', 'ჩანთით', 'ჩანთის გარეშე'],
+            ['საფულე', 'საფულის', 'საფულეში'],
+            ['პალტო', 'პალტოს', 'პალტის'],
+            ['მზის სათვალე', 'მზის სათვალით', 'სათვალით'],
+            ['სპორტული შარვალი', 'სპორტული შარვლის', 'შარვლის'],
+            ['სარბენი ფეხსაცმელი', 'სარბენი ფეხსაცმლის', 'სპორტული ფეხსაცმლის'],
+            ['სახის ნიღაბი', 'სახის ნიღბით', 'სახის ნიღაბით'],
+            ['წინდები', 'წინდების', 'წინდებისგან'],
+            ['ჯიბე', 'ჯიბეებით', 'უჯიბო'],
+            ['მაისური პრინტით', 'მაისური პრინტით', 'მაისური'],
+        ] as [$term, $valid, $rejected]) {
+            $item = ['source' => 'PLAY Set 42', 'brand' => 'PLAY', 'model' => '', 'terms' => ['term' => ['ka' => $term]]];
+            $this->assertSame([], $translator->previewFlags($item, "PLAY $valid 42", 'ka', false), $valid);
+            $this->assertSame(['term:term'], $translator->previewFlags($item, "PLAY $rejected 42", 'ka', false), $rejected);
+        }
+        $item['terms'] = ['belt' => ['ka' => 'ქამარი']];
+        $this->assertSame(['brand', 'numbers', 'mixed', 'ambiguous'], $translator->previewFlags($item, 'ქამრით Jacket 43', 'ka', true));
     }
 
     public function test_russian_glossary_accepts_attested_forms_without_losing_modifiers_or_other_checks(): void
