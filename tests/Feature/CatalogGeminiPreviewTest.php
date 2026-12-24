@@ -175,6 +175,52 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_review_reuses_missing_language_and_counts_connection_retry(): void
+    {
+        Sleep::fake(true, true);
+        $product = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ka', 'Old', ['mixed']);
+        $rows = [['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false]];
+        Http::fakeSequence()->pushFailedConnection()
+            ->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        $this->artisan('translations:preview-gemini demo --retry-review --process-next --run-free --second-pass')
+            ->expectsOutputToContain('Published=2 Requests=2 Queued=0')->assertSuccessful();
+        $this->assertSame(2, app(TranslationPilotQuota::class)->usage()['used']);
+        $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
+        $this->assertSame('PLAY მაისური 42', $memory->published($product, 'ka'));
+        Sleep::fake(false);
+    }
+
+    public function test_connection_retry_stops_after_second_failure(): void
+    {
+        Sleep::fake(true, true);
+        Http::fakeSequence()->pushFailedConnection()->pushFailedConnection();
+        $this->artisan('translations:preview-gemini demo --process-next --run-free')->assertFailed();
+        $this->assertSame(2, app(TranslationPilotQuota::class)->usage()['used']);
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        Sleep::fake(false);
+    }
+
+    public function test_recovery_rechecks_archived_siblings_offline_and_skips_failed_checks(): void
+    {
+        Http::fake();
+        $batch = [];
+        foreach (['S1' => 'PLAY футболка 42', 'S2' => 'PLAY футболка 43'] as $sku => $title) {
+            $product = FeedProduct::where('sku', $sku)->firstOrFail();
+            $batch[] = ['sku' => $sku, 'fingerprint' => $sku, 'revisions' => ['ka' => 1], 'locales' => ['ka'],
+                'input' => ['id' => $product->id, 'source' => $product->name, 'brand' => 'PLAY', 'model' => '', 'category' => ''],
+                'result' => ['ka' => ['title' => 'PLAY მაისური 42', 'flags' => []], 'ru' => ['title' => $title, 'flags' => []]]];
+        }
+        Storage::disk('local')->put('translations/bilingual-v1/demo/processed/old.json', json_encode($batch));
+        $command = 'translations:preview-gemini demo --recover-last-review';
+        $this->artisan($command)->expectsOutputToContain('Published=1 Requests=0 Queued=0')->assertSuccessful();
+        $this->artisan($command)->expectsOutputToContain('Published=0 Requests=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 1);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'sku' => 'S1']);
+        Http::assertNothingSent();
+    }
+
     public function test_retry_reviews_is_explicit_and_never_replaces_manual_or_concurrent_edits(): void
     {
         Sleep::fake(true, true);

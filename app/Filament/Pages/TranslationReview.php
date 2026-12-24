@@ -226,13 +226,15 @@ class TranslationReview extends Page
         $this->advance($row->id);
     }
 
-    public function retryTranslation(): void
+    public function retryTranslation(string $locale = 'ka'): void
     {
+        abort_unless(! $this->english && in_array($locale, ['ka', 'ru'], true), 403);
         [, $product, $translations] = $this->current();
-        $row = $translations['ka'] ?? null;
-        if (! $product || ! $row || $row->status !== 'review' || $row->source !== $product->name
-            || $row->id !== ($this->versions['ka'] ?? null)) {
-            $this->addError('drafts.ka', 'Повторный перевод доступен для актуального грузинского заголовка.');
+        $row = $translations[$locale] ?? null;
+        $field = 'drafts.'.$locale;
+        if (! $product || ! array_key_exists($locale, $this->versions) || $row?->id !== $this->versions[$locale]
+            || ($row && ($row->status !== 'review' || $row->source !== $product->name))) {
+            $this->addError($field, 'Запись изменилась. Обновите очередь.');
 
             return;
         }
@@ -240,25 +242,25 @@ class TranslationReview extends Page
         $key = trim((string) config('services.gemini.api_key'));
         $lock = Cache::lock('translations:pilot:ka-v2', 180);
         if ($key === '' || ! $lock->get()) {
-            $this->addError('drafts.ka', $key === '' ? 'Ключ Gemini не настроен.' : 'Уже идёт перевод. Попробуйте позже.');
+            $this->addError($field, $key === '' ? 'Ключ Gemini не настроен.' : 'Уже идёт перевод. Попробуйте позже.');
 
             return;
         }
 
         try {
-            $hint = app(CatalogTitleMemory::class)->hintFor($product);
+            $hint = $locale === 'ka' ? app(CatalogTitleMemory::class)->hintFor($product) : null;
             $result = app(CatalogTitleTranslator::class)->translateWithContext([[
-                'id' => 1, 'source' => $row->source, 'candidate' => $row->title,
+                'id' => 1, 'source' => $product->name, 'candidate' => $row?->title ?? $this->initial[$locale],
                 ...($hint === null ? [] : ['georgian_term' => $hint]),
-                'checks' => json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR),
+                'checks' => json_decode($row?->reasons ?? '[]', true, flags: JSON_THROW_ON_ERROR),
                 'context' => ['brand' => (string) $product->brand, 'model' => (string) $product->model_code,
                     'category' => (string) $product->category_path],
-            ]], $key);
-            $this->resetValidation('drafts.ka');
-            $this->drafts['ka'] = $result[1]['title'];
+            ]], $key, $locale);
+            $this->resetValidation($field);
+            $this->drafts[$locale] = $result[1]['title'];
             Notification::make()->title('Новый черновик готов. Проверьте перед сохранением.')->send();
         } catch (RuntimeException|\JsonException $error) {
-            $this->addError('drafts.ka', 'Gemini недоступен или достигнут лимит. Черновик сохранён в форме.');
+            $this->addError($field, 'Gemini недоступен или достигнут лимит. Черновик сохранён в форме.');
         } finally {
             $lock->release();
         }

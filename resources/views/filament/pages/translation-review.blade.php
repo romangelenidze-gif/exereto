@@ -69,8 +69,8 @@
                                     @error('drafts.'.$lang) <p role="alert" class="tr-error">{{ $message }}</p> @enderror
                                     <div class="tr-actions">
                                         <x-filament::button type="submit" wire:loading.attr="disabled">Подтвердить {{ strtoupper($lang) }}</x-filament::button>
-                                        @if ($lang === 'ka' && $entry?->status === 'review')
-                                            <x-filament::button type="button" color="gray" wire:click="retryTranslation" wire:confirm="Заменить черновик KA? Будет использован один запрос Gemini." wire:loading.attr="disabled">Перевести повторно</x-filament::button>
+                                        @if ($lang !== 'en' && (! $entry || $entry->status === 'review'))
+                                            <x-filament::button type="button" color="gray" wire:click="retryTranslation('{{ $lang }}')" wire:confirm="Заменить черновик {{ strtoupper($lang) }}? Будет использован один запрос Gemini." wire:loading.attr="disabled">Перевести повторно</x-filament::button>
                                         @endif
                                     </div>
                                 </form>

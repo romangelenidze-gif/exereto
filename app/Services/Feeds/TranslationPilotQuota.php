@@ -89,6 +89,9 @@ class TranslationPilotQuota
             if ($seconds <= 60) {
                 $state['next_at'] = $now->timestamp + $seconds;
                 $this->save($state);
+                if ($response === null) {
+                    throw new GeminiConnectionFailure("{$reason}. Wait {$seconds}s before another attempt.", self::RETRYABLE);
+                }
                 throw new RuntimeException("{$reason}. Wait {$seconds}s before another attempt.", self::RETRYABLE);
             }
         }

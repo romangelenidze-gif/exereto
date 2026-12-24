@@ -9,6 +9,7 @@ use App\Services\Feeds\CatalogTitleReviewer;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\GeminiConnectionFailure;
 use App\Services\Feeds\GeminiPilotClient;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -29,20 +30,46 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--queue-last : Queue flagged titles offline}
     {--process-next : With --run-free publish and queue one new batch}
     {--retry-review : Preview pending reviews or retry once with --process-next --run-free --second-pass}
+    {--recover-last-review : Publish only clean missing sibling titles from the last processed review batch offline}
     {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
 #[Description('Preview KA/RU titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
 {
     private const SIZE = 20;
 
+    private bool $retried = false;
+
+    /** @return array<int,mixed> */
+    private function request(callable $send, int &$requests): array
+    {
+        $requests++;
+        try {
+            return $send();
+        } catch (GeminiConnectionFailure $error) {
+            if ($this->retried) {
+                throw $error;
+            }
+            $this->retried = true;
+            $this->warn('Gemini connection failed. Retrying once after quota delay.');
+            $requests++;
+
+            return $send();
+        }
+    }
+
     public function handle(CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): int
     {
         $feed = $this->argument('feed');
+        $this->retried = false;
+        $recover = $this->option('recover-last-review');
         $publish = $this->option('publish-last');
         $queue = $this->option('queue-last');
         $process = $this->option('process-next');
         $review = $this->option('show-review');
         $retryReview = $this->option('retry-review');
+        if ($recover && ($retryReview || $this->option('run-free') || $this->option('retry-last'))) {
+            return self::INVALID;
+        }
         if ($retryReview && ($publish || $queue || $review !== null || $this->option('recheck') || $this->option('show')
             || $this->option('retry-last') || ($this->option('run-free') && (! $process || ! $this->option('second-pass'))))) {
             return self::INVALID;
@@ -50,11 +77,11 @@ class PreviewCatalogTranslations extends Command
         if ($this->option('second-pass') && ! $process) {
             return self::INVALID;
         }
-        if (count(array_filter([$publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show'), $review !== null])) > 1
+        if (count(array_filter([$recover, $publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show'), $review !== null])) > 1
             || ($process && ! $this->option('run-free'))) {
             return self::INVALID;
         }
-        $recheck = $this->option('recheck') || $publish || $queue;
+        $recheck = $this->option('recheck') || $publish || $queue || $recover;
         if ($recheck && ($this->option('show') || $this->option('run-free'))) {
             return self::INVALID;
         }
@@ -88,7 +115,9 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 $savedBatch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
-                if (dirname($file) === $directory) {
+                if ($recover && dirname($file) === $directory.'/processed' && ! empty($savedBatch[0]['revisions'])) {
+                    $last = $savedBatch;
+                } elseif (! $recover && dirname($file) === $directory) {
                     $last = $savedBatch;
                 }
                 foreach ($savedBatch as $row) {
@@ -123,7 +152,7 @@ class PreviewCatalogTranslations extends Command
             $inputs = array_column($batch, 'input');
             $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
-            if (($publish || $queue || $process) && $glossary->isEmpty()) {
+            if (($recover || $publish || $queue || $process) && $glossary->isEmpty()) {
                 throw new RuntimeException('Import both glossaries first.');
             }
             foreach ($inputs as $i => $input) {
@@ -154,13 +183,16 @@ class PreviewCatalogTranslations extends Command
                         );
                     }
                     $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
+                    if ($recover) {
+                        $batch[$i]['locales'] = array_values(array_diff(['ka', 'ru'], $item['locales'] ?? ['ka', 'ru']));
+                    }
                 }
 
                 if ($resume) {
                     return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 0);
                 }
-                if ($publish || $queue) {
-                    $this->saveTitles($feed, $batch, $publish, $queue, 0);
+                if ($publish || $queue || $recover) {
+                    $this->saveTitles($feed, $batch, $publish || $recover, $queue, 0);
 
                     return self::SUCCESS;
                 }
@@ -171,7 +203,8 @@ class PreviewCatalogTranslations extends Command
             if ($key === '') {
                 throw new RuntimeException('GEMINI_API_KEY is missing.');
             }
-            $results = $translator->bilingualPreview($inputs, $key);
+            $requests = 0;
+            $results = $this->request(fn (): array => $translator->bilingualPreview($inputs, $key), $requests);
             foreach ($batch as $i => $item) {
                 $batch[$i]['result'] = $results[$item['input']['id']];
             }
@@ -181,10 +214,10 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
-                return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 1);
+                return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, $requests);
             }
 
-            return $this->displayRows($batch, 1);
+            return $this->displayRows($batch, $requests);
         } catch (RuntimeException|\JsonException $error) {
             $this->error($error->getMessage());
 
@@ -253,8 +286,7 @@ class PreviewCatalogTranslations extends Command
                 if ($key === '') {
                     throw new RuntimeException('GEMINI_API_KEY is missing.');
                 }
-                $verdicts = app(CatalogTitleReviewer::class)->reviewFlagged($pairs, $key);
-                $requests++;
+                $verdicts = $this->request(fn (): array => app(CatalogTitleReviewer::class)->reviewFlagged($pairs, $key), $requests);
                 $audit = $batch[0]['audit'] = compact('fingerprint', 'verdicts');
                 if (! $disk->put($pending.'.tmp', json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))
                     || ! $disk->move($pending.'.tmp', $pending)) {
@@ -343,6 +375,14 @@ class PreviewCatalogTranslations extends Command
                 }
                 foreach ($eligible as $id => $before) {
                     $product = $productsById[$id];
+                    $locales = array_keys($before);
+                    if ($retryReview) {
+                        foreach (['ka', 'ru'] as $locale) {
+                            if (! $known->has(CatalogTitleMemory::identity($feed, $product->sku, $locale))) {
+                                $locales[] = $locale;
+                            }
+                        }
+                    }
                     $input = $this->translationInput($product);
                     $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
                     if (isset($seen[$fingerprint]) || mb_strlen($input['source']) > 300) {
@@ -350,7 +390,7 @@ class PreviewCatalogTranslations extends Command
                     }
                     $seen[$fingerprint] = true;
                     $batch[] = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
-                        'before' => $before, 'locales' => array_keys($before), 'revisions' => $revisions[$id] ?? []];
+                        'before' => $before, 'locales' => $locales, 'revisions' => $revisions[$id] ?? []];
                     if (count($batch) === self::SIZE) {
                         return false;
                     }

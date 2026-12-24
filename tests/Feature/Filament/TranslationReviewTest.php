@@ -83,6 +83,22 @@ class TranslationReviewTest extends TestCase
         $this->assertDatabaseHas('catalog_title_memories', ['status' => 'review', 'title' => 'First']);
     }
 
+    public function test_russian_retry_without_memory_preserves_unsaved_ka_and_requires_confirmation(): void
+    {
+        Storage::fake('local');
+        config(['services.gemini.api_key' => 'fake']);
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [
+            ['text' => '[{"id":1,"title":"Alpha кожаный кошелёк","review":false}]'],
+        ]]]]])]);
+        $product = $this->product('A1');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ka', 'First', ['mixed']);
+        Livewire::test(TranslationReview::class)->set('drafts.ka', 'Unsaved')->call('retryTranslation', 'ru')
+            ->assertSet('drafts.ka', 'Unsaved')->assertSet('drafts.ru', 'Alpha кожаный кошелёк');
+        Http::assertSent(fn ($request) => str_contains($request['systemInstruction']['parts'][0]['text'], 'Russian'));
+        $this->assertNull($memory->published($product, 'ru'));
+    }
+
     public function test_editor_can_confirm_both_languages_without_losing_the_other_draft(): void
     {
         $product = $this->product('A1');
