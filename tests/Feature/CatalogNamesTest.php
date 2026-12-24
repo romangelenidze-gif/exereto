@@ -1,0 +1,111 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogModelCandidates;
+use App\Services\Feeds\CatalogTitleMemory;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class CatalogNamesTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    public function test_report_distinguishes_brands_and_counts_current_evidence_once_per_product(): void
+    {
+        $disk = Storage::fake('local');
+        Http::fake();
+        $first = $this->product('store1', 'A', 'RAY BAN', 'RAY-BAN Arizona 12345', '12345');
+        $second = $this->product('store2', 'B', 'ray-ban', 'Ray Ban ARIZONA Μαύρο', 'vg-123xyz');
+        $third = $this->product('store1', 'C', 'Ray-Ban', 'RAY-BAN Arizona 12345', '12345');
+        $this->product('store1', 'D', 'Another', 'Another Arizona 98765', 'Arizona');
+        $this->product('store1', 'E', '', 'Arizona', '');
+        $this->product('store1', 'F', 'Another', 'Another Arizona', 'Arizona', ['in_stock' => false]);
+        $this->product('store1', 'G', 'Another', 'Another Arizona', 'Arizona', ['cascade_hidden' => true]);
+        $this->product('store1', 'H', 'Another', 'Another Arizona', 'Arizona', ['is_active' => false]);
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($first, 'ru', 'Ray-Ban Arizona очки', 1, null);
+        $memory->confirm($first, 'ka', 'Ray-Ban Arizona სათვალე', 1, null);
+        $memory->publishIfMissing($second, 'ru', 'Ray Ban Arizona очки');
+        $memory->propose($second, 'ka', 'Ray Ban Arizona სათვალე', ['mixed']);
+        $memory->publishIfMissing($third, 'ka', 'Ray Ban Arizona სათვალე');
+        DB::table('catalog_title_memories')->where('sku', 'C')->update(['source' => 'Outdated']);
+        $before = DB::table('catalog_title_memories')->orderBy('id')->get()->toArray();
+
+        $this->artisan('translations:names')
+            ->expectsOutput('Feed=store1 Products=4 Branded=3 Candidates=3')
+            ->expectsOutput('Feeds=2 Products=5 Brands=2 DistinctPairs=2 Exported=1 MultiFeed=1 MultiTitle=1 CoveredProducts=3 Requests=0')
+            ->assertSuccessful();
+
+        $rows = explode("\n", trim($disk->get('translations/catalog-models.csv')));
+        $this->assertCount(2, $rows);
+        $this->assertSame(['Ray-Ban', 'Arizona', '3', '2', '1', '2', 'store1,store2', '0', '1', '1', '1', 'RAY-BAN Arizona 12345'],
+            str_getcsv($rows[1], ';', '"', ''));
+        $this->assertStringContainsString('Another;1;1;store1;1', $disk->get('translations/catalog-brands.csv'));
+        $this->assertEquals($before, DB::table('catalog_title_memories')->orderBy('id')->get()->toArray());
+        Http::assertNothingSent();
+    }
+
+    public function test_variants_across_database_pages_do_not_inflate_title_or_code_diversity(): void
+    {
+        $disk = Storage::fake('local');
+        foreach (array_chunk(range(1, 501), 80) as $page) {
+            DB::table('feed_products')->insert(array_map(static fn (int $id): array => [
+                'feed' => 'demo', 'sku' => "size-$id", 'name' => 'Nike Air Max 90', 'brand' => 'Nike', 'model_code' => 'Air Max 90',
+                'price' => 80, 'in_stock' => true, 'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+            ], $page));
+        }
+
+        $this->artisan('translations:names --min=501')
+            ->expectsOutput('Feeds=1 Products=501 Brands=1 DistinctPairs=1 Exported=1 MultiFeed=0 MultiTitle=0 CoveredProducts=501 Requests=0')
+            ->assertSuccessful();
+        $this->assertStringContainsString('Nike;"Air Max 90";501;1;1;1;demo;501;', $disk->get('translations/catalog-models.csv'));
+    }
+
+    public function test_candidate_extraction_is_conservative_about_descriptions_codes_and_ambiguous_names(): void
+    {
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        $names = app(CatalogModelCandidates::class);
+        foreach ([
+            ['Birkenstock', 'Παντόφλες Birkenstock Arizona Eva 1015471 Ροζ', '1015471', 'Arizona Eva'],
+            ['Birkenstock', 'Σανδάλια Birkenstock New York Kids Bs 187603 Μαύρο', '187603', 'New York'],
+            ['Nike', 'Sneakers Nike Air Max 90 Black', '', 'Air Max 90'],
+            ['Oakley', 'OAKLEY ΓΥΑΛΙΑ ΗΛΙΟΥ OAKLEY HOLBROOK 0OO9102 9102D6 5718 0OO9102 Μαύρο', '0OO9102', 'HOLBROOK'],
+            ['BOSS', 'BOSS πόλο ανδρικό βαμβακερό H-Phillipson', '', 'H-Phillipson'],
+            ['Asics', 'Asics GEL-NIMBUS 10.1 1203A543', '', 'GEL-NIMBUS 10.1'],
+            ['Brand', 'Brand Leather Wallet 300ml', 'Leather Wallet', null],
+            ['Brand', 'Brand Hoodie 0012 vg-1a2b3c', '0012', null],
+            ['Brand', 'Brand Arizona / Boston', '', null],
+            ['Brand', 'Brand 12345', 'NotInSource', null],
+            ['Brand', 'Brand 12345', '12345', null],
+        ] as [$brand, $title, $model, $expected]) {
+            $this->assertSame($expected, $names->extract($title, $brand, $model, 'sku', ''), $title);
+        }
+    }
+
+    public function test_invalid_threshold_and_empty_catalog_do_not_replace_reports_and_csv_is_safe_for_spreadsheets(): void
+    {
+        $disk = Storage::fake('local');
+        $disk->put('translations/catalog-models.csv', 'previous');
+        $this->artisan('translations:names --min=0')->assertExitCode(2);
+        $this->artisan('translations:names')->assertFailed();
+        $this->assertSame('previous', $disk->get('translations/catalog-models.csv'));
+        $this->product('store', '1', '=Brand', '=Brand Arizona', 'Arizona');
+        $this->artisan('translations:names --min=1')->assertSuccessful();
+        $this->assertStringContainsString("'=Brand;Arizona;1;1;1;1;store;1;0;0;0;\"'=Brand Arizona\"", $disk->get('translations/catalog-models.csv'));
+    }
+
+    /** @param array<string,bool> $overrides */
+    private function product(string $feed, string $sku, string $brand, string $name, string $model, array $overrides = []): FeedProduct
+    {
+        $id = DB::table('feed_products')->insertGetId($overrides + compact('feed', 'sku', 'brand', 'name') + [
+            'model_code' => $model, 'price' => 80, 'in_stock' => true, 'search_text' => 'test', 'deep_link' => 'https://store.example/test',
+        ]);
+
+        return FeedProduct::findOrFail($id);
+    }
+}

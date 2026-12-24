@@ -4,6 +4,11 @@ namespace App\Services\Feeds;
 
 final class CatalogNameRecognizer
 {
+    public function isNameCandidate(string $span): bool
+    {
+        return $this->latinSpan($span) === $span && ! $this->containsDescription($span, []);
+    }
+
     /**
      * A Greek description can surround a single Latin model and article block.
      * Inspect it before masking the catalog model, which may be the numeric suffix.
