@@ -174,7 +174,7 @@ RU;
                 $flags[] = 'added_'.$field;
             }
         }
-        if ($this->numbers($source) !== $this->numbers($title)) {
+        if (! $this->matchesNumbers($source, $title)) {
             $flags[] = 'numbers';
         }
         $withoutMicroUnits = preg_replace('/(?<=\d)\s*μ(?:g|l|m|s|A|F|W)(?!\pL)/iu', '', $title);
@@ -339,15 +339,43 @@ PROMPT;
         return $results;
     }
 
+    private function matchesNumbers(string $source, string $title): bool
+    {
+        $words = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+        if (! preg_match('~\b('.implode('|', $words).')[ -]pack\b~iu', $source, $match)) {
+            return $this->numbers($source) === $this->numbers($title);
+        }
+        $count = array_search(strtolower($match[1]), $words, true) + 2;
+        $pattern = '~(?<![\pL\pN.,])'.$count.'[\s-]*(?:ცალი(?:ანი)?|штук(?:и)?|шт|пар(?:ы)?)(?!\pL)~iu';
+        $rest = preg_replace($pattern, ' ', $title, 1, $removed);
+
+        return $removed === 1 && $this->numbers($source) === $this->numbers($rest);
+    }
+
     private function containsTerm(string $title, string $term, string $locale): bool
     {
+        if ($locale === 'ru') {
+            $title = strtr($title, ['ё' => 'е', 'Ё' => 'Е']);
+            $term = strtr($term, ['ё' => 'е', 'Ё' => 'Е']);
+        }
         if (preg_match($this->identifierPattern($term), $title)) {
             return true;
         }
         if ($locale === 'ka' && preg_match('/^\p{Georgian}+ი$/uD', $term)) {
-            return (bool) preg_match($this->identifierPattern($term.'ს'), $title);
+            $stem = mb_substr($term, 0, -1);
+
+            return (bool) preg_match('~(?<![\pL\pN])'.$stem.'(?:ის|ით|ს|(?=-\p{Georgian}))(?![\pL\pN])~u', $title);
+        }
+        if ($locale === 'ka' && $term === 'ჯიბე') {
+            return (bool) preg_match('~(?<!\pL)(?:ჯიბის|ჯიბით|ჯიბეებით|ჯიბეები|ჯიბეების|(?:ორ|სამ|ოთხ|ხუთ|ექვს)?ჯიბიანი)(?!\pL)~u', $title);
+        }
+        if ($locale === 'ru' && preg_match('/^[а-я]{3,}[бвгджзклмнпрстфхцчшщ]$/uD', $term)
+            && preg_match('~(?<!\pL)'.$term.'(?:а|у|ом|е|ы|ов|ам|ами|ах)(?!\pL)~iu', $title)) {
+            return true;
         }
         $forms = match ($term) {
+            'шелк' => 'шелков(?:ый|ая|ое|ые|ого|ой|ых|ыми|ым)',
+            'футболка с принтом' => 'футболка с (?:длинным|коротким) рукавом и принтом',
             'шерсть' => 'шерсти|шерстян(?:ой|ая|ое|ые)',
             'твил', 'флис' => $term.'(?:а|ов(?:ый|ая|ое|ые))',
             default => null,

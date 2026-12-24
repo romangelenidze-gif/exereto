@@ -94,7 +94,7 @@ class PreviewCatalogTranslations extends Command
                 return self::INVALID;
             }
 
-            return $this->showReview($feed, (int) $review);
+            return $this->showReview($feed, (int) $review, $translator, $dictionary);
         }
         $lock = Cache::lock('translations:pilot:ka-v2', 600);
         if (! $lock->get()) {
@@ -149,31 +149,7 @@ class PreviewCatalogTranslations extends Command
             if (! $batch || (! $recheck && ! $this->option('run-free'))) {
                 return $this->displayRows($batch, 0);
             }
-            $inputs = array_column($batch, 'input');
-            $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
-                ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
-            if (($recover || $publish || $queue || $process) && $glossary->isEmpty()) {
-                throw new RuntimeException('Import both glossaries first.');
-            }
-            foreach ($inputs as $i => $input) {
-                $product = new FeedProduct;
-                $product->name = $input['source'];
-                $product->brand = $input['brand'];
-                $product->model_code = $input['model'];
-                $product->sku = $batch[$i]['sku'];
-                $words = explode(' ', $dictionary->description($product));
-                for ($start = 0; $start < count($words); $start++) {
-                    for ($length = min(3, count($words) - $start); $length > 0; $length--) {
-                        $phrase = implode(' ', array_slice($words, $start, $length));
-                        $term = $glossary->get($phrase);
-                        if ($term && $term->text_ka && $term->text_ru) {
-                            $inputs[$i]['terms'][$phrase] = ['ka' => $term->text_ka, 'ru' => $term->text_ru];
-                            $start += $length - 1;
-                            break;
-                        }
-                    }
-                }
-            }
+            $inputs = $this->withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
             if ($recheck) {
                 foreach ($batch as $i => $item) {
                     foreach (['ka', 'ru'] as $locale) {
@@ -227,19 +203,70 @@ class PreviewCatalogTranslations extends Command
         }
     }
 
-    private function showReview(string $feed, int $limit): int
+    /**
+     * @param  list<array<string,mixed>>  $batch
+     * @return list<array<string,mixed>>
+     */
+    private function withTerms(array $batch, CatalogTermDictionary $dictionary, bool $required): array
+    {
+        $inputs = array_column($batch, 'input');
+        $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
+            ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
+        if ($required && $glossary->isEmpty()) {
+            throw new RuntimeException('Import both glossaries first.');
+        }
+        foreach ($inputs as $i => $input) {
+            $product = new FeedProduct;
+            $product->name = $input['source'];
+            $product->brand = $input['brand'];
+            $product->model_code = $input['model'];
+            $product->sku = $batch[$i]['sku'];
+            $words = explode(' ', $dictionary->description($product));
+            for ($start = 0; $start < count($words); $start++) {
+                for ($length = min(3, count($words) - $start); $length > 0; $length--) {
+                    $phrase = implode(' ', array_slice($words, $start, $length));
+                    $term = $glossary->get($phrase);
+                    if ($term && $term->text_ka && $term->text_ru) {
+                        $inputs[$i]['terms'][$phrase] = ['ka' => $term->text_ka, 'ru' => $term->text_ru];
+                        $start += $length - 1;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $inputs;
+    }
+
+    private function showReview(string $feed, int $limit, CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary): int
     {
         $disk = Storage::disk('local');
         $files = array_filter($disk->files("translations/bilingual-v1/{$feed}/processed"), static fn (string $file): bool => str_ends_with($file, '.json'));
         sort($files);
-        $files = array_slice($files, -$limit);
+        $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
-            $sources = [];
-            foreach ($batch as $item) {
+            $inputs = $this->withTerms($batch, $dictionary, false);
+            $sources = $details = [];
+            $id = 0;
+            foreach ($batch as $i => $item) {
                 foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
-                    $sources[CatalogTitleMemory::identity($feed, $item['sku'], $locale)] = $item['input']['source'];
+                    $key = CatalogTitleMemory::identity($feed, $item['sku'], $locale);
+                    $sources[$key] = $item['input']['source'];
+                    $candidate = $item['result'][$locale];
+                    if (! $candidate['flags']) {
+                        continue;
+                    }
+                    $verdict = $batch[0]['audit']['verdicts'][++$id] ?? null;
+                    if ($verdict) {
+                        $title = $verdict['title'];
+                        $details[$key] = [
+                            'candidate' => $candidate['title'], 'decision' => $verdict['decision'],
+                            'replacement' => $title !== $candidate['title'] ? $title : null,
+                            'checks_now' => $title === '' ? null : $translator->previewFlags($inputs[$i], $title, $locale, false),
+                        ];
+                    }
                 }
             }
             $rows = DB::table('catalog_title_memories')->whereIn('current_key', array_keys($sources))
@@ -249,7 +276,7 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 $shown[$row->current_key] = true;
-                $this->line(json_encode([$row->locale, $row->source, $row->title, json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR)],
+                $this->line(json_encode([$row->locale, $row->source, $row->title, json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR), $details[$row->current_key] ?? null],
                     JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
             }
         }

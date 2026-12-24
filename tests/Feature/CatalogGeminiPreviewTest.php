@@ -48,7 +48,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
         $report = 'translations:preview-gemini demo --show-review=4';
-        $this->artisan($report)->expectsOutputToContain($ru)
+        $this->artisan($report)->expectsOutputToContain('"candidate":"'.$ru.'","decision":"correct","replacement":null,"checks_now":["mixed"]')
             ->expectsOutput('Batches=1 Review=1 Requests=0')->assertSuccessful();
         $this->artisan($report.' --run-free')->assertExitCode(2);
         DB::table('catalog_title_memories')->where('locale', 'ru')->update(['status' => 'confirmed']);
@@ -259,6 +259,30 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command)->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
         Http::assertSentCount(2);
         Sleep::fake(false);
+    }
+
+    public function test_inflected_terms_and_pack_counts_still_require_the_right_attributes(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['ka', 'ჯიბე', 'შარვალი ჯიბით'],
+            ['ka', 'ჯიბე', 'ხუთჯიბიანი ჯინსი'],
+            ['ka', 'ბლეიზერი', 'ბლეიზერ-პალტო'],
+            ['ru', 'карман', 'брюки с прорезным карманом'],
+            ['ru', 'поплин', 'рубашка из поплина'],
+            ['ru', 'шёлк', 'шелковый платок'],
+            ['ru', 'футболка с принтом', 'футболка с коротким рукавом и принтом'],
+        ] as [$locale, $term, $title]) {
+            $item = ['source' => 'Product', 'brand' => '', 'model' => '', 'terms' => ['term' => [$locale => $term]]];
+            $this->assertSame([], $translator->previewFlags($item, $title, $locale, false), $title);
+            $this->assertContains('term:term', $translator->previewFlags($item, 'товар', $locale, false));
+        }
+        $source = 'Two-Pack Boxers 42';
+        $this->assertSame([], $translator->signals($source, 'ბოქსერები 42, 2 ცალი', '', ''));
+        $this->assertSame([], $translator->signals($source, 'боксеры 42, комплект из 2 штук', '', '', 'ru'));
+        foreach (['боксеры 42, 3 штуки', 'боксеры 42', 'боксеры 43, 2 штуки', 'боксеры 42, 2 мл'] as $title) {
+            $this->assertContains('numbers', $translator->signals($source, $title, '', '', 'ru'));
+        }
     }
 
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void
