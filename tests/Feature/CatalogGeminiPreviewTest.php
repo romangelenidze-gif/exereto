@@ -5,16 +5,90 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
+use App\Services\Feeds\TranslationPilotQuota;
+use App\Services\LlmStatistics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_second_pass_can_confirm_a_retained_model_but_cannot_replace_it(): void
+    {
+        Sleep::fake(true, true);
+        DB::table('feed_products')->whereIn('sku', ['S1', 'S2'])->update(['name' => 'PLAY Cloudtilt Sneakers']);
+        DB::table('feed_products')->where('sku', 'S3')->update(['in_stock' => false]);
+        $ka = 'PLAY Cloudtilt სპორტული ფეხსაცმელი';
+        $ru = 'PLAY Cloudtilt кроссовки';
+        Http::fake(function (Request $request) use ($ka, $ru) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (isset($payload[0]['checks'])) {
+                $this->assertSame(['possible_model:Cloudtilt'], $payload[0]['checks']);
+                $this->assertSame(['ka', 'ru'], array_column($payload, 'locale'));
+                $rows = [
+                    ['id' => 1, 'decision' => 'model', 'title' => $ka],
+                    ['id' => 2, 'decision' => 'correct', 'title' => 'PLAY кроссовки'],
+                ];
+            } else {
+                $rows = [['id' => 1, 'ka' => $ka, 'ru' => $ru, 'review' => false]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
+            ->expectsOutputToContain('Published=1 Requests=2 Queued=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
+        Http::assertSentCount(2);
+        Sleep::fake(false);
+    }
+
+    public function test_second_pass_resumes_on_quota_and_revalidates_each_suggestion_before_publishing(): void
+    {
+        Sleep::fake(true, true);
+        $this->travelTo('2026-12-24 13:00:00');
+        $response = static fn (array $rows): array => ['candidates' => [['finishReason' => 'STOP',
+            'content' => ['parts' => [['text' => json_encode($rows)]]]]]];
+        Http::fakeSequence()
+            ->push($response([
+                ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false],
+                ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'PLAY классический топ', 'review' => true],
+            ]))
+            ->push([], 429, ['Retry-After' => '120'])
+            ->push($response([
+                ['id' => 1, 'decision' => 'correct', 'title' => 'PLAY футболка 42'],
+                ['id' => 2, 'decision' => 'correct', 'title' => 'ტოპი'],
+                ['id' => 3, 'decision' => 'uncertain', 'title' => ''],
+            ]));
+        $command = 'translations:preview-gemini demo --run-free --process-next --second-pass';
+        $this->artisan($command)->expectsOutputToContain('429')->assertFailed();
+        Storage::disk('local')->assertExists('translations/bilingual-v1/demo/pending.batch');
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        $quota = app(TranslationPilotQuota::class);
+        $this->assertNotNull($quota->usage()['blocked_until']);
+        $this->travel(6)->minutes();
+        $this->artisan($command)->expectsOutputToContain('Reviewed=3 Accepted=1 Remaining=2')
+            ->expectsOutputToContain('Published=2 Requests=1 Queued=2')->assertSuccessful();
+        $this->assertSame(3, $quota->usage()['used']);
+        $this->assertNull($quota->usage()['blocked_until']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic', 'title' => 'PLAY футболка 42']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'review', 'title' => 'PLAY კლასიკური ტოპი']);
+        $counts = LlmStatistics::catalogTitles();
+        $this->assertSame(1, $counts['ka']['review']);
+        $this->assertSame(1, $counts['ru']['automatic']);
+        $disk = Storage::disk('local');
+        $directory = 'translations/bilingual-v1/demo';
+        $disk->move($disk->files($directory.'/processed')[0], $directory.'/pending.batch');
+        $this->artisan($command)->expectsOutputToContain('Published=0 Requests=0 Queued=0')->assertSuccessful();
+        Http::assertSentCount(3);
+        Sleep::fake(false);
+    }
 
     public function test_offline_publication_rechecks_each_language_and_skips_changed_and_claimed_titles(): void
     {

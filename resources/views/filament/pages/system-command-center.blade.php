@@ -272,7 +272,7 @@
 
             <div class="ex-cc-card">
                 <div class="ex-cc-title">
-                    <span>LLM-контур (2 сценария)</span>
+                    <span>Переводы и тренды</span>
                     <span class="ex-cc-badge {{ ($llm['gemini_set'] ?? false) && ($llm['groq_disabled'] ?? false) ? 'ex-cc-ok' : 'ex-cc-warn' }}">
                         Groq {{ ($llm['groq_disabled'] ?? false) ? 'отключён' : 'активен!' }}
                     </span>
@@ -280,6 +280,17 @@
                 <table class="ex-cc-tbl">
                     <tbody>
                         <tr><td>Модель по умолчанию</td><td class="ex-cc-mono"><b>{{ $llm['gemini_model'] ?? '—' }}</b></td></tr>
+                        <tr><td>Gemini · запросы пилота за сутки</td><td><b>{{ $data['pilot_quota']['used'] ?? '—' }}</b> / {{ $data['pilot_quota']['limit'] ?? '—' }} · локальный лимит</td></tr>
+                        @if (!empty($data['pilot_quota']['blocked_until']))
+                            <tr><td>Пауза Gemini до</td><td>{{ $data['pilot_quota']['blocked_until'] }}</td></tr>
+                        @endif
+                        @foreach (['ka' => 'KA', 'ru' => 'RU'] as $lang => $label)
+                            <tr><td>Названия · {{ $label }}</td><td>
+                                <b>{{ $data['title_counts'][$lang]['review'] ?? 0 }}</b> на проверке ·
+                                {{ $data['title_counts'][$lang]['automatic'] ?? 0 }} авто ·
+                                {{ $data['title_counts'][$lang]['confirmed'] ?? 0 }} подтверждено
+                            </td></tr>
+                        @endforeach
                         <tr><td>Переводов всего</td><td><b>{{ number_format((int) ($llm['translations_total'] ?? 0), 0, '.', ' ') }}</b></td></tr>
                         <tr><td>Переводов за 24ч / 7д</td><td><b>{{ $llm['translations_24h'] ?? 0 }}</b> / {{ $llm['translations_7d'] ?? 0 }}</td></tr>
                         <tr><td>Последний перевод</td><td class="ex-cc-sub">{{ $llm['translations_last'] ?? '—' }}</td></tr>

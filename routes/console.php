@@ -66,7 +66,7 @@ $nightKey = 'catalog:post-import:'.$night->toDateString();
 $expires = $night->copy()->addDay();
 
 if (config('services.gemini.hionidis_auto') === true) {
-    Schedule::command('translations:preview-gemini hionidis --run-free --process-next --no-interaction')
+    Schedule::command('translations:preview-gemini hionidis --run-free --process-next --second-pass --no-interaction')
         ->everyTenMinutes()->withoutOverlapping(15)->runInBackground()
         ->when(static fn (): bool => Cache::has($nightKey));
 }

@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleMemory;
+use App\Services\Feeds\CatalogTitleReviewer;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
@@ -25,7 +26,8 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--recheck : Recalculate flags on the last batch offline}
     {--publish-last : Publish unflagged titles offline}
     {--queue-last : Queue flagged titles offline}
-    {--process-next : With --run-free publish and queue one new batch}')]
+    {--process-next : With --run-free publish and queue one new batch}
+    {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
 #[Description('Preview KA/RU titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
 {
@@ -37,6 +39,9 @@ class PreviewCatalogTranslations extends Command
         $publish = $this->option('publish-last');
         $queue = $this->option('queue-last');
         $process = $this->option('process-next');
+        if ($this->option('second-pass') && ! $process) {
+            return self::INVALID;
+        }
         if (count(array_filter([$publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show')])) > 1
             || ($process && ! $this->option('run-free'))) {
             return self::INVALID;
@@ -127,11 +132,11 @@ class PreviewCatalogTranslations extends Command
                     $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
                 }
 
-                if ($resume || $publish || $queue) {
-                    $this->saveTitles($feed, $batch, $publish || $resume, $queue || $resume, 0);
-                    if ($resume) {
-                        $this->archiveBatch($directory);
-                    }
+                if ($resume) {
+                    return $this->finishBatch($feed, $directory, $batch, $inputs, $translator, 0);
+                }
+                if ($publish || $queue) {
+                    $this->saveTitles($feed, $batch, $publish, $queue, 0);
 
                     return self::SUCCESS;
                 }
@@ -152,10 +157,7 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
-                $this->saveTitles($feed, $batch, true, true, 1);
-                $this->archiveBatch($directory);
-
-                return self::SUCCESS;
+                return $this->finishBatch($feed, $directory, $batch, $inputs, $translator, 1);
             }
 
             return $this->displayRows($batch, 1);
@@ -168,12 +170,68 @@ class PreviewCatalogTranslations extends Command
         }
     }
 
-    private function archiveBatch(string $directory): void
+    /**
+     * @param  list<array<string,mixed>>  $batch
+     * @param  list<array<string,mixed>>  $inputs
+     */
+    private function finishBatch(string $feed, string $directory, array $batch, array $inputs, CatalogTitleTranslator $translator, int $requests): int
     {
+        $pairs = $targets = [];
+        foreach ($batch as $i => $item) {
+            foreach (['ka', 'ru'] as $locale) {
+                $result = $item['result'][$locale];
+                if (! $result['flags']) {
+                    continue;
+                }
+                $id = count($pairs) + 1;
+                $targets[$id] = [$i, $locale];
+                $pairs[] = ['id' => $id, 'locale' => $locale, 'candidate' => $result['title'], 'checks' => $result['flags']] + $inputs[$i];
+            }
+        }
+        $disk = Storage::disk('local');
+        $pending = $directory.'/pending.batch';
+        $accepted = 0;
+        if ($pairs && $this->option('second-pass')) {
+            $fingerprint = hash('sha256', serialize($pairs));
+            $audit = $batch[0]['audit'] ?? null;
+            if (($audit['fingerprint'] ?? null) !== $fingerprint) {
+                $key = trim((string) config('services.gemini.api_key'));
+                if ($key === '') {
+                    throw new RuntimeException('GEMINI_API_KEY is missing.');
+                }
+                $verdicts = app(CatalogTitleReviewer::class)->reviewFlagged($pairs, $key);
+                $requests++;
+                $audit = $batch[0]['audit'] = compact('fingerprint', 'verdicts');
+                if (! $disk->put($pending.'.tmp', json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))
+                    || ! $disk->move($pending.'.tmp', $pending)) {
+                    throw new RuntimeException('Could not save second-pass verdicts.');
+                }
+            }
+            foreach ($targets as $id => [$i, $locale]) {
+                $verdict = $audit['verdicts'][$id];
+                $original = $batch[$i]['result'][$locale];
+                $title = $verdict['title'];
+                $model = count($original['flags']) === 1 && str_starts_with($original['flags'][0], 'possible_model:');
+                if ($model) {
+                    if ($verdict['decision'] !== 'model' || $title !== $original['title']) {
+                        continue;
+                    }
+                } elseif ($verdict['decision'] !== 'correct' || $title === '' || $title === $original['title']
+                    || $translator->previewFlags($inputs[$i], $title, $locale, false)) {
+                    continue;
+                }
+                $batch[$i]['result'][$locale] = ['title' => $title, 'flags' => []];
+                $accepted++;
+            }
+            $this->info('Reviewed='.count($pairs).' Accepted='.$accepted.' Remaining='.(count($pairs) - $accepted));
+        }
+        $this->saveTitles($feed, $batch, true, true, $requests);
         $archive = $directory.'/processed/'.now()->utc()->format('Ymd-His-u').'.json';
-        if (! Storage::disk('local')->move($directory.'/pending.batch', $archive)) {
+        if (! $disk->move($pending, $archive)) {
             throw new RuntimeException('Cannot archive completed batch.');
         }
+
+        return self::SUCCESS;
     }
 
     /** @param array<string,bool> $seen

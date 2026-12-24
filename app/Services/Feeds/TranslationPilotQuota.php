@@ -22,6 +22,25 @@ class TranslationPilotQuota
 
     private const TIMEZONE = 'America/Los_Angeles';
 
+    /** @return array{used:?int,limit:int,blocked_until:?string} */
+    public function usage(): array
+    {
+        $limit = self::dailyLimit();
+        try {
+            $state = $this->read();
+            $now = now(self::TIMEZONE);
+
+            return [
+                'used' => $state['day'] === $now->toDateString() ? $state['attempts'] : 0,
+                'limit' => $limit,
+                'blocked_until' => $state['blocked_until'] > $now->timestamp
+                    ? gmdate('Y-m-d H:i:s', $state['blocked_until']).' UTC' : null,
+            ];
+        } catch (\Throwable) {
+            return ['used' => null, 'limit' => $limit, 'blocked_until' => null];
+        }
+    }
+
     /** Called under the pilot command lock, before each outgoing attempt. */
     public function reserve(int $interval = self::INTERVAL_SECONDS): void
     {

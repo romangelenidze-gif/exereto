@@ -7,6 +7,23 @@ use Illuminate\Support\Facades\Schema;
 
 final class LlmStatistics
 {
+    /** @return array<string,array<string,int>> */
+    public static function catalogTitles(): array
+    {
+        if (! Schema::hasTable('catalog_title_memories')) {
+            return [];
+        }
+        $counts = [];
+        $rows = DB::table('catalog_title_memories')->whereNotNull('current_key')
+            ->whereIn('locale', ['ka', 'ru'])->groupBy('locale', 'status')
+            ->selectRaw('locale, status, COUNT(*) AS total')->get();
+        foreach ($rows as $row) {
+            $counts[$row->locale][$row->status] = (int) $row->total;
+        }
+
+        return $counts;
+    }
+
     /** @return array{total: int, last_24h: int, last_7d: int, last_at: ?string}|null */
     public static function translations(): ?array
     {

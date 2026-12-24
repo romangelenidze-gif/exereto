@@ -2,6 +2,8 @@
 
 namespace App\Filament\Pages;
 
+use App\Services\Feeds\TranslationPilotQuota;
+use App\Services\LlmStatistics;
 use App\Services\SystemMonitorService;
 use BackedEnum;
 use Filament\Notifications\Notification;
@@ -13,9 +15,13 @@ use UnitEnum;
 class SystemCommandCenter extends Page
 {
     protected static BackedEnum|string|null $navigationIcon = 'heroicon-o-cpu-chip';
+
     protected static ?string $navigationLabel = 'Командный пункт';
+
     protected static ?string $title = 'Командный пункт — мониторинг системы';
+
     protected static UnitEnum|string|null $navigationGroup = null;
+
     protected static ?int $navigationSort = 2;
 
     protected string $view = 'filament.pages.system-command-center';
@@ -34,6 +40,8 @@ class SystemCommandCenter extends Page
     public function loadData(): void
     {
         $this->data = app(SystemMonitorService::class)->getDashboardData();
+        $this->data['title_counts'] = LlmStatistics::catalogTitles();
+        $this->data['pilot_quota'] = app(TranslationPilotQuota::class)->usage();
     }
 
     public function captureNow(): void
