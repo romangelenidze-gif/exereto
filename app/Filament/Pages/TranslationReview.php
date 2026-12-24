@@ -48,6 +48,11 @@ class TranslationReview extends Page
         'added_model' => 'Добавлена модель', 'ambiguous' => 'Неоднозначный перевод',
         'no_georgian' => 'Нет грузинского текста', 'suffix' => 'Проверьте окончание',
         'untranslated_term' => 'Остался непереведённый термин',
+        'no_russian' => 'Нет русского текста',
+        'wrong_script' => 'Посторонний алфавит',
+        'invalid_title' => 'Проверьте длину и символы',
+        'missing:short' => 'Проверьте признак «короткий»',
+        'missing:long' => 'Проверьте признак «длинный»',
     ];
 
     public static function canAccess(): bool
@@ -228,7 +233,11 @@ class TranslationReview extends Page
             'feeds' => DB::table('catalog_title_memories')->whereNotNull('current_key')->where('status', 'review')
                 ->distinct()->orderBy('feed')->pluck('feed'),
             'row' => $row, 'product' => $product, 'remaining' => $this->queue()->count(),
-            'reasons' => array_map(static fn (string $code): string => self::REASONS[$code] ?? $code, $reasons),
+            'reasons' => array_map(static fn (string $code): string => match (true) {
+                str_starts_with($code, 'possible_model:') => 'Возможное название модели · '.substr($code, 15),
+                str_starts_with($code, 'term:') => 'Проверьте термин · '.substr($code, 5),
+                default => self::REASONS[$code] ?? $code,
+            }, $reasons),
         ];
     }
 }

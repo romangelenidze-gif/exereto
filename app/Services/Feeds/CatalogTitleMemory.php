@@ -65,6 +65,16 @@ final class CatalogTitleMemory
         return $this->record($product, $locale, $title, [], null, null, onlyMissing: true) > 0;
     }
 
+    /** @param non-empty-list<string> $reasons */
+    public function queueIfMissing(FeedProduct $product, string $locale, string $title, array $reasons): bool
+    {
+        if (! $reasons) {
+            throw new InvalidArgumentException('Review requires a reason.');
+        }
+
+        return $this->record($product, $locale, $title, $reasons, null, null, onlyMissing: true) > 0;
+    }
+
     public function confirm(FeedProduct $product, string $locale, string $title, int $editorId, ?int $expectedRevision): int
     {
         if ($editorId < 1) {

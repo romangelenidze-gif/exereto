@@ -44,7 +44,36 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertDatabaseCount('catalog_title_memories', 2);
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ka', 'status' => 'automatic']);
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'status' => 'review', 'title' => 'Draft']);
+        $queue = 'translations:preview-gemini demo --queue-last';
+        $this->artisan($queue.' --run-free')->assertFailed();
+        $this->artisan($queue)->expectsOutputToContain('Published=0 Requests=0 Queued=2')->assertSuccessful();
+        $this->artisan($queue)->expectsOutputToContain('Queued=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 4);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ru', 'status' => 'review']);
+        $this->assertNull(app(CatalogTitleMemory::class)->published($product, 'ru'));
         Http::assertNothingSent();
+    }
+
+    public function test_next_batch_splits_languages_and_resumes_after_interruption_without_a_second_request(): void
+    {
+        DB::table('feed_products')->where('sku', 'S3')->update(['in_stock' => false]);
+        $result = [['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($result)]]]]]])]);
+        $command = 'translations:preview-gemini demo --process-next';
+        $this->artisan($command)->assertFailed();
+        $this->artisan($command.' --run-free --retry-last')->assertFailed();
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Published=1 Requests=1 Queued=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ru', 'status' => 'review']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ka', 'status' => 'automatic']);
+        $disk = Storage::disk('local');
+        $directory = 'translations/bilingual-v1/demo';
+        $archive = $disk->files($directory.'/processed')[0];
+        $disk->move($archive, $directory.'/pending.batch');
+        DB::table('catalog_title_memories')->where('sku', 'S1')->delete();
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Published=1 Requests=0 Queued=1')->assertSuccessful();
+        $disk->assertMissing($directory.'/pending.batch');
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
+        Http::assertSentCount(1);
     }
 
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void

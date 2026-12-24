@@ -18,8 +18,15 @@ use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline} {--retry-last : Translate the same saved inputs again with --run-free} {--recheck : Recalculate flags on the last batch offline} {--publish-last : Recheck and publish only unflagged, current, unclaimed titles offline}')]
-#[Description('Preview unresolved KA/RU titles. Only --publish-last writes catalog title memory.')]
+#[Signature('translations:preview-gemini {feed}
+    {--run-free : Send one batch on the configured free project}
+    {--show : Replay the last saved batch offline}
+    {--retry-last : Translate the same saved inputs again with --run-free}
+    {--recheck : Recalculate flags on the last batch offline}
+    {--publish-last : Publish unflagged titles offline}
+    {--queue-last : Queue flagged titles offline}
+    {--process-next : With --run-free publish and queue one new batch}')]
+#[Description('Preview KA/RU titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
 {
     private const SIZE = 20;
@@ -28,10 +35,13 @@ class PreviewCatalogTranslations extends Command
     {
         $feed = $this->argument('feed');
         $publish = $this->option('publish-last');
-        if ($publish && $this->option('recheck')) {
+        $queue = $this->option('queue-last');
+        $process = $this->option('process-next');
+        if (count(array_filter([$publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show')])) > 1
+            || ($process && ! $this->option('run-free'))) {
             return self::INVALID;
         }
-        $recheck = $this->option('recheck') || $publish;
+        $recheck = $this->option('recheck') || $publish || $queue;
         if ($recheck && ($this->option('show') || $this->option('run-free'))) {
             return self::INVALID;
         }
@@ -48,21 +58,30 @@ class PreviewCatalogTranslations extends Command
         try {
             $disk = Storage::disk('local');
             $directory = 'translations/bilingual-v1/'.$feed;
+            $pending = $directory.'/pending.batch';
             $seen = [];
             $last = [];
-            $files = $disk->files($directory);
+            $files = $disk->allFiles($directory);
             sort($files);
             foreach ($files as $file) {
                 if (! str_ends_with($file, '.json')) {
                     continue;
                 }
-                $last = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
-                foreach ($last as $row) {
+                $savedBatch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
+                if (dirname($file) === $directory) {
+                    $last = $savedBatch;
+                }
+                foreach ($savedBatch as $row) {
                     $seen[$row['fingerprint']] = true;
                 }
             }
             if ($this->option('show')) {
                 return $this->displayRows($last, 0);
+            }
+            $resume = $process && $disk->exists($pending);
+            if ($resume) {
+                $last = json_decode($disk->get($pending) ?? '', true, flags: JSON_THROW_ON_ERROR);
+                $recheck = true;
             }
             $useLast = $recheck || $this->option('retry-last');
             $batch = $useLast ? $last : $this->selectBatch($feed, $seen, $dictionary, $localizer);
@@ -75,7 +94,7 @@ class PreviewCatalogTranslations extends Command
             $inputs = array_column($batch, 'input');
             $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
-            if ($publish && $glossary->isEmpty()) {
+            if (($publish || $queue || $process) && $glossary->isEmpty()) {
                 throw new RuntimeException('Import both glossaries first.');
             }
             foreach ($inputs as $i => $input) {
@@ -108,8 +127,13 @@ class PreviewCatalogTranslations extends Command
                     $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
                 }
 
-                if ($publish) {
-                    return $this->publishLast($feed, $batch, app(CatalogTitleMemory::class));
+                if ($resume || $publish || $queue) {
+                    $this->saveTitles($feed, $batch, $publish || $resume, $queue || $resume, 0);
+                    if ($resume) {
+                        $this->archiveBatch($directory);
+                    }
+
+                    return self::SUCCESS;
                 }
 
                 return $this->displayRows($batch, 0);
@@ -122,9 +146,16 @@ class PreviewCatalogTranslations extends Command
             foreach ($batch as $i => $item) {
                 $batch[$i]['result'] = $results[$item['input']['id']];
             }
-            $path = $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
+            $path = $process ? $pending : $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
             if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
                 throw new RuntimeException('Could not save preview.');
+            }
+
+            if ($process) {
+                $this->saveTitles($feed, $batch, true, true, 1);
+                $this->archiveBatch($directory);
+
+                return self::SUCCESS;
             }
 
             return $this->displayRows($batch, 1);
@@ -134,6 +165,14 @@ class PreviewCatalogTranslations extends Command
             return self::FAILURE;
         } finally {
             $lock->release();
+        }
+    }
+
+    private function archiveBatch(string $directory): void
+    {
+        $archive = $directory.'/processed/'.now()->utc()->format('Ymd-His-u').'.json';
+        if (! Storage::disk('local')->move($directory.'/pending.batch', $archive)) {
+            throw new RuntimeException('Cannot archive completed batch.');
         }
     }
 
@@ -197,10 +236,11 @@ class PreviewCatalogTranslations extends Command
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private function publishLast(string $feed, array $rows, CatalogTitleMemory $memory): int
+    private function saveTitles(string $feed, array $rows, bool $publish, bool $queue, int $requests): void
     {
-        $counts = DB::transaction(function () use ($feed, $rows, $memory): array {
-            $counts = ['ka' => 0, 'ru' => 0, 'flagged' => 0, 'stale' => 0, 'existing' => 0];
+        $memory = app(CatalogTitleMemory::class);
+        $counts = DB::transaction(function () use ($feed, $rows, $memory, $publish, $queue): array {
+            $counts = ['ka' => 0, 'ru' => 0, 'flagged' => 0, 'queued_ka' => 0, 'queued_ru' => 0, 'stale' => 0, 'existing' => 0];
             $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
                 ->whereIn('id', array_column(array_column($rows, 'input'), 'id'))
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -216,6 +256,12 @@ class PreviewCatalogTranslations extends Command
                     $result = $row['result'][$locale];
                     if ($result['flags'] !== []) {
                         $counts['flagged']++;
+                        if ($queue) {
+                            $added = $memory->queueIfMissing($product, $locale, $result['title'], $result['flags']);
+                            $counts[$added ? 'queued_'.$locale : 'existing']++;
+                        }
+                    } elseif (! $publish) {
+                        continue;
                     } elseif ($memory->publishIfMissing($product, $locale, $result['title'])) {
                         $counts[$locale]++;
                     } else {
@@ -226,9 +272,7 @@ class PreviewCatalogTranslations extends Command
 
             return $counts;
         });
-        $this->info('Published='.($counts['ka'] + $counts['ru']).' Requests=0 '.json_encode($counts, JSON_THROW_ON_ERROR));
-
-        return self::SUCCESS;
+        $this->info('Published='.($counts['ka'] + $counts['ru']).' Requests='.$requests.' Queued='.($counts['queued_ka'] + $counts['queued_ru']).' '.json_encode($counts, JSON_THROW_ON_ERROR));
     }
 
     /** @return array{source:string,brand:string,model:string,category:string} */
