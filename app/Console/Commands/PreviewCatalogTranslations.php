@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedVariantGrouper;
@@ -17,8 +18,8 @@ use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline} {--retry-last : Translate the same saved inputs again with --run-free} {--recheck : Recalculate flags on the last batch offline}')]
-#[Description('Preview unresolved KA/RU titles without publishing or modifying the review queue')]
+#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline} {--retry-last : Translate the same saved inputs again with --run-free} {--recheck : Recalculate flags on the last batch offline} {--publish-last : Recheck and publish only unflagged, current, unclaimed titles offline}')]
+#[Description('Preview unresolved KA/RU titles. Only --publish-last writes catalog title memory.')]
 class PreviewCatalogTranslations extends Command
 {
     private const SIZE = 20;
@@ -26,7 +27,11 @@ class PreviewCatalogTranslations extends Command
     public function handle(CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): int
     {
         $feed = $this->argument('feed');
-        $recheck = $this->option('recheck');
+        $publish = $this->option('publish-last');
+        if ($publish && $this->option('recheck')) {
+            return self::INVALID;
+        }
+        $recheck = $this->option('recheck') || $publish;
         if ($recheck && ($this->option('show') || $this->option('run-free'))) {
             return self::INVALID;
         }
@@ -70,6 +75,9 @@ class PreviewCatalogTranslations extends Command
             $inputs = array_column($batch, 'input');
             $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
+            if ($publish && $glossary->isEmpty()) {
+                throw new RuntimeException('Import both glossaries first.');
+            }
             foreach ($inputs as $i => $input) {
                 $product = new FeedProduct;
                 $product->name = $input['source'];
@@ -98,6 +106,10 @@ class PreviewCatalogTranslations extends Command
                         );
                     }
                     $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
+                }
+
+                if ($publish) {
+                    return $this->publishLast($feed, $batch, app(CatalogTitleMemory::class));
                 }
 
                 return $this->displayRows($batch, 0);
@@ -166,13 +178,7 @@ class PreviewCatalogTranslations extends Command
                 }
                 foreach (array_keys($inputs) as $id) {
                     $product = $productsById[$id];
-                    $model = (string) $product->model_code;
-                    $input = [
-                        'source' => html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                        'brand' => trim((string) $product->brand),
-                        'model' => str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX) ? '' : $model,
-                        'category' => mb_substr((string) $product->category_path, 0, 160),
-                    ];
+                    $input = $this->translationInput($product);
                     $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
                     if (isset($seen[$fingerprint]) || mb_strlen($input['source']) > 300) {
                         continue;
@@ -188,6 +194,54 @@ class PreviewCatalogTranslations extends Command
             });
 
         return $batch;
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private function publishLast(string $feed, array $rows, CatalogTitleMemory $memory): int
+    {
+        $counts = DB::transaction(function () use ($feed, $rows, $memory): array {
+            $counts = ['ka' => 0, 'ru' => 0, 'flagged' => 0, 'stale' => 0, 'existing' => 0];
+            $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
+                ->whereIn('id', array_column(array_column($rows, 'input'), 'id'))
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($rows as $row) {
+                $id = $row['input']['id'];
+                $product = $products->get($id);
+                if (! $product || $product->sku !== $row['sku'] || $row['input'] !== ['id' => $id] + $this->translationInput($product)) {
+                    $counts['stale'] += 2;
+
+                    continue;
+                }
+                foreach (['ka', 'ru'] as $locale) {
+                    $result = $row['result'][$locale];
+                    if ($result['flags'] !== []) {
+                        $counts['flagged']++;
+                    } elseif ($memory->publishIfMissing($product, $locale, $result['title'])) {
+                        $counts[$locale]++;
+                    } else {
+                        $counts['existing']++;
+                    }
+                }
+            }
+
+            return $counts;
+        });
+        $this->info('Published='.($counts['ka'] + $counts['ru']).' Requests=0 '.json_encode($counts, JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    /** @return array{source:string,brand:string,model:string,category:string} */
+    private function translationInput(FeedProduct $product): array
+    {
+        $model = (string) $product->model_code;
+
+        return [
+            'source' => html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'brand' => trim((string) $product->brand),
+            'model' => str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX) ? '' : $model,
+            'category' => mb_substr((string) $product->category_path, 0, 160),
+        ];
     }
 
     /** @param list<array<string,mixed>> $rows */

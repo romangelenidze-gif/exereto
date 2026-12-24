@@ -240,6 +240,26 @@ PROMPT;
     public function previewFlags(array $item, string $title, string $locale, bool $review): array
     {
         $flags = $this->signals($item['source'], $title, $item['brand'], $item['model'], $locale);
+        $source = $item['source'];
+        $description = $title;
+        foreach ([$item['brand'], $item['model']] as $identifier) {
+            if ($identifier !== '') {
+                $source = preg_replace($this->identifierPattern($identifier), ' ', $source);
+                $description = preg_replace($this->identifierPattern($identifier), ' ', $description);
+            }
+        }
+        $lengths = $locale === 'ka'
+            ? ['short' => 'მოკლე', 'long' => 'გრძელი?']
+            : ['short' => '(?:коротк|укороченн)', 'long' => '(?:длинн|удлинённ|удлиненн)'];
+        foreach ($lengths as $word => $stem) {
+            if (preg_match('~\b'.$word.'[\s-]+~iu', $source)
+                && ! preg_match('~(?<!\pL)'.$stem.'\pL*~iu', $description)) {
+                $flags[] = 'missing:'.$word;
+            }
+        }
+        if (preg_match('/[<>\p{Cc}]/u', $title) || mb_strlen($title) > 500) {
+            $flags[] = 'invalid_title';
+        }
         foreach ($item['terms'] ?? [] as $phrase => $pair) {
             if (! $this->containsTerm($title, $pair[$locale], $locale)) {
                 $flags[] = 'term:'.$phrase;

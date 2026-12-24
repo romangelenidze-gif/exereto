@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -14,6 +16,37 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_offline_publication_rechecks_each_language_and_skips_changed_and_claimed_titles(): void
+    {
+        Http::fake();
+        $rows = [];
+        foreach (['S1', 'S2', 'S3'] as $sku) {
+            $id = DB::table('feed_products')->where('sku', $sku)->value('id');
+            DB::table('feed_products')->where('id', $id)->update(['name' => 'PLAY Short Quilted Jacket']);
+            $rows[] = [
+                'sku' => $sku, 'fingerprint' => $sku, 'before' => [],
+                'input' => ['id' => $id, 'source' => 'PLAY Short Quilted Jacket', 'brand' => 'PLAY', 'model' => '', 'category' => ''],
+                'result' => [
+                    'ka' => ['title' => 'PLAY მოკლე დალიანდაგებული ქურთუკი', 'flags' => []],
+                    'ru' => ['title' => 'PLAY стёганая куртка', 'flags' => []],
+                ],
+            ];
+        }
+        Storage::disk('local')->put('translations/bilingual-v1/demo/batch.json', json_encode($rows, JSON_THROW_ON_ERROR));
+        DB::table('feed_products')->where('sku', 'S2')->update(['name' => 'PLAY Other Jacket']);
+        $product = FeedProduct::where('sku', 'S3')->firstOrFail();
+        app(CatalogTitleMemory::class)->propose($product, 'ka', 'Draft', ['manual']);
+        $command = 'translations:preview-gemini demo --publish-last';
+        $this->artisan($command.' --run-free')->assertFailed();
+        $this->artisan($command.' --recheck')->assertFailed();
+        $this->artisan($command)->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->artisan($command)->expectsOutputToContain('Published=0 Requests=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 2);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ka', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'status' => 'review', 'title' => 'Draft']);
+        Http::assertNothingSent();
+    }
+
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void
     {
         $translator = app(CatalogTitleTranslator::class);
@@ -21,7 +54,7 @@ class CatalogGeminiPreviewTest extends TestCase
             ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', false, 'possible_model:Cloudtilt'],
             ['Louis Junior Spikes', 'Louis Junior Spikes Sneakers', 'Louis Junior Spikes', false, 'possible_model:Louis Junior Spikes'],
             ['Regular Tapered Fit', 'Regular Tapered Fit Jeans', 'Regular Tapered Fit', false, 'mixed'],
-            ['Oxford', 'Oxford Long Sleeved Shirt', 'Oxford', false, 'mixed'],
+            ['Oxford', 'Oxford Shirt', 'Oxford', false, 'mixed'],
             ['Berry purple', 'Cap in Berry purple', 'Berry purple', false, 'mixed'],
             ['Cloudtilt', 'Cloudtilt Sneakers', 'Other', false, 'mixed'],
             ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', true, 'mixed'],
