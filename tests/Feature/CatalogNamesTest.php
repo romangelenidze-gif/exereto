@@ -6,6 +6,8 @@ use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogModelCandidates;
 use App\Services\Feeds\CatalogTitleMemory;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -14,6 +16,67 @@ use Tests\TestCase;
 class CatalogNamesTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_verification_is_explicit_bounded_and_reuses_all_decisions_by_brand(): void
+    {
+        $this->shortlist(21);
+        Http::fake(function (Request $request) {
+            $inputs = json_decode($request['contents'][0]['parts'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+            $this->assertCount(20, $inputs);
+            $rows = [];
+            foreach ($inputs as $input) {
+                $rows[] = ['id' => $input['id'], 'brand' => $input['brand'], 'candidate' => $input['candidate'],
+                    'decision' => ['name', 'code', 'uncertain', 'description'][$input['id'] % 4]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(array_reverse($rows))]]]]]]);
+        });
+        $command = 'translations:names --verify';
+        $this->artisan('translations:names --run-free')->assertExitCode(2);
+        $this->artisan($command.' --rank --run-free')->assertExitCode(2);
+        $this->artisan($command)->expectsOutputToContain('Pairs=20 Requests=0 Saved=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_model_names', 0);
+        Http::assertNothingSent();
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Pairs=20 Requests=1 Saved=20')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_model_names', ['brand' => 'Brand1', 'candidate' => 'Arizona', 'decision' => 'code']);
+        $this->assertDatabaseHas('catalog_model_names', ['brand' => 'Brand4', 'candidate' => 'Arizona', 'decision' => 'name']);
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        $this->artisan($command)->expectsOutputToContain('Brand21')->expectsOutputToContain('Pairs=1 Requests=0 Saved=0')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
+    public function test_verification_rejects_mismatched_results_and_respects_the_shared_pilot_cooldown(): void
+    {
+        $this->shortlist(2);
+        $rows = [
+            ['id' => 1, 'brand' => 'Brand1', 'candidate' => 'Arizona', 'decision' => 'name'],
+            ['id' => 2, 'brand' => 'Brand2', 'candidate' => 'Other', 'decision' => 'name'],
+        ];
+        Http::fakeSequence()->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])
+            ->push([], 429, ['Retry-After' => 300]);
+        $command = 'translations:names --verify --run-free';
+        $lock = Cache::lock('translations:pilot:ka-v2', 600);
+        $lock->get();
+        $this->artisan($command)->expectsOutputToContain('Another translation pilot')->assertFailed();
+        $lock->release();
+        $this->artisan($command)->expectsOutputToContain('Invalid model verdict at row 2')->assertFailed();
+        $this->travel(15)->seconds();
+        $this->artisan($command)->expectsOutputToContain('429')->assertFailed();
+        $this->artisan($command)->expectsOutputToContain('cooldown')->assertFailed();
+        $this->assertDatabaseCount('catalog_model_names', 0);
+        Http::assertSentCount(2);
+    }
+
+    private function shortlist(int $size): void
+    {
+        config(['services.gemini.api_key' => 'test', 'services.gemini.pilot_daily_limit' => 10]);
+        $disk = Storage::fake('local');
+        $csv = "\xEF\xBB\xBFbrand;candidate;products;distinct_titles;distinct_codes;feed_count;feeds;code_matches_name;editor_retained;automatic_retained;mixed_review;example\n";
+        for ($i = 1; $i <= $size; $i++) {
+            $csv .= "Brand{$i};Arizona;2;2;1;2;a,b;0;0;0;0;Brand{$i} Arizona\n";
+        }
+        $disk->put('translations/catalog-models-review.csv', $csv);
+    }
 
     public function test_shortlist_uses_only_saved_evidence_and_prioritizes_review_work_without_approving_names(): void
     {

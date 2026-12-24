@@ -4,19 +4,23 @@ namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogModelCandidates;
+use App\Services\Feeds\CatalogModelRegistry;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedVariantGrouper;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
 #[Signature('translations:names {--min=2 : Minimum visible products per brand and candidate in the model CSV}
-    {--rank : Build a review shortlist from the saved model CSV without rescanning the catalog}')]
-#[Description('Report brands and possible model names across feeds without changing titles or calling Gemini')]
+    {--rank : Build a review shortlist from the saved model CSV without rescanning the catalog}
+    {--verify : Preview up to 20 unclassified brand and model pairs from the shortlist}
+    {--run-free : With --verify, classify one batch on the free pilot and save the decisions}')]
+#[Description('Collect, rank or verify model candidates without changing catalog titles')]
 class CollectCatalogNames extends Command
 {
     private const HEADERS = ['brand', 'candidate', 'products', 'distinct_titles', 'distinct_codes', 'feed_count', 'feeds',
@@ -24,6 +28,15 @@ class CollectCatalogNames extends Command
 
     public function handle(): int
     {
+        if (($this->option('run-free') && ! $this->option('verify'))
+            || ($this->option('verify') && ($this->option('rank') || $this->input->hasParameterOption('--min')))) {
+            $this->error('Use --verify alone or with --run-free.');
+
+            return self::INVALID;
+        }
+        if ($this->option('verify')) {
+            return $this->verify(app(CatalogModelRegistry::class));
+        }
         $minimum = filter_var($this->option('min'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if (! $minimum) {
             $this->error('Minimum must be a positive integer.');
@@ -154,6 +167,44 @@ class CollectCatalogNames extends Command
             ." DistinctPairs={$distinct} Exported={$exported} MultiFeed={$multipleFeeds} MultiTitle={$multipleTitles} CoveredProducts={$covered} Requests=0");
 
         return self::SUCCESS;
+    }
+
+    private function verify(CatalogModelRegistry $registry): int
+    {
+        $lock = Cache::lock('translations:pilot:ka-v2', 600);
+        if (! $lock->get()) {
+            $this->error('Another translation pilot is running.');
+
+            return self::FAILURE;
+        }
+        try {
+            $input = Storage::disk('local')->readStream('translations/catalog-models-review.csv');
+            if (! $input) {
+                $this->error('Run translations:names --rank first.');
+
+                return self::FAILURE;
+            }
+            $batch = $registry->pending($this->modelRows($input));
+            $run = $batch && $this->option('run-free');
+            $rows = $run ? $registry->verify($batch) : $batch;
+            foreach ($rows as $row) {
+                $this->line(json_encode(array_intersect_key($row, array_flip(['brand', 'candidate', 'decision', 'example'])),
+                    JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), null, OutputInterface::OUTPUT_RAW);
+            }
+            $this->info('Pairs='.count($rows).' Requests='.(int) $run.' Saved='.($run ? count($rows) : 0)
+                .' Decisions='.json_encode(array_count_values(array_column($rows, 'decision')), JSON_THROW_ON_ERROR));
+
+            return self::SUCCESS;
+        } catch (RuntimeException|\JsonException $error) {
+            $this->error($error->getMessage());
+
+            return self::FAILURE;
+        } finally {
+            if (isset($input) && is_resource($input)) {
+                fclose($input);
+            }
+            $lock->release();
+        }
     }
 
     private function rank(int $minimum): int
