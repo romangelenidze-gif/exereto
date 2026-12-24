@@ -205,6 +205,8 @@ Use terms as preferred catalog terminology for the matching meaning, inflect nat
 Keep the brand first if it starts the source. Never guess a product type from a model name alone.
 Distinguish sweatshirt from sweater, quilted construction from a printed pattern, and puffer from down filling.
 Use სწორი ჭრის for straight fit, თავისუფალი ჭრის for relaxed fit, and შალის ნარევის for wool blend.
+Fit descriptors are not model names. For Regular Tapered Fit jeans use
+სტანდარტული ჭრის, ბოლოში შევიწროებული ჯინსი and джинсы стандартного кроя, зауженные книзу.
 Preserve specific shade names, even if a generic color is also supplied.
 Keep model names like GEL-NYC unchanged. Never expand unclear abbreviations or add features.
 Use correct Russian adjective agreement with the product noun and sentence case.
@@ -222,26 +224,54 @@ PROMPT;
                     throw new RuntimeException('Invalid bilingual translation.');
                 }
                 $title = trim($row[$locale]);
-                $flags = $this->signals($item['source'], $title, $item['brand'], $item['model'], $locale);
-                foreach ($item['terms'] ?? [] as $phrase => $pair) {
-                    if (! preg_match($this->identifierPattern($pair[$locale]), $title)) {
-                        $flags[] = 'term:'.$phrase;
-                    }
-                }
-                if ($this->codes($item['source']) !== $this->codes($title)) {
-                    $flags[] = 'codes';
-                }
-                if ($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title)) {
-                    $flags[] = 'wrong_script';
-                }
-                if ($row['review']) {
-                    $flags[] = 'ambiguous';
-                }
+                $flags = $this->previewFlags($item, $title, $locale, $row['review']);
                 $results[$item['id']][$locale] = compact('title', 'flags');
             }
         }
 
         return $results;
+    }
+
+    /**
+     * @param  array{source:string,brand:string,model:string,terms?:array<string,array{ka:string,ru:string}>}  $item
+     * @return list<string>
+     */
+    public function previewFlags(array $item, string $title, string $locale, bool $review): array
+    {
+        $flags = $this->signals($item['source'], $title, $item['brand'], $item['model'], $locale);
+        foreach ($item['terms'] ?? [] as $phrase => $pair) {
+            if (! $this->containsTerm($title, $pair[$locale], $locale)) {
+                $flags[] = 'term:'.$phrase;
+            }
+        }
+        if ($this->codes($item['source']) !== $this->codes($title)) {
+            $flags[] = 'codes';
+        }
+        if ($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title)) {
+            $flags[] = 'wrong_script';
+        }
+        if ($review) {
+            $flags[] = 'ambiguous';
+        }
+
+        return $flags;
+    }
+
+    private function containsTerm(string $title, string $term, string $locale): bool
+    {
+        if (preg_match($this->identifierPattern($term), $title)) {
+            return true;
+        }
+        if ($locale === 'ka' && preg_match('/^\p{Georgian}+ი$/uD', $term)) {
+            return (bool) preg_match($this->identifierPattern($term.'ს'), $title);
+        }
+        $forms = match ($term) {
+            'шерсть' => 'шерсти|шерстян(?:ой|ая|ое|ые)',
+            'твил', 'флис' => $term.'(?:а|ов(?:ый|ая|ое|ые))',
+            default => null,
+        };
+
+        return $forms !== null && preg_match('~(?<![\pL\pN])(?:'.$forms.')(?![\pL\pN])~iu', $title);
     }
 
     private function identifierPattern(string $value): string

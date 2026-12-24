@@ -49,6 +49,39 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertDatabaseCount('catalog_title_memories', 0);
     }
 
+    public function test_offline_recheck_accepts_material_forms_and_keeps_real_warnings_and_original_file(): void
+    {
+        Http::fake();
+        config(['services.gemini.api_key' => null]);
+        $rows = [];
+        foreach ([
+            ['Wool', 'შალის', 'из шерсти'],
+            ['Twill', 'ტვილის', 'из твила'],
+            ['Fleece', 'ფლისის', 'флисовые'],
+            ['Sweatshirt', 'სვიტერი', 'свитшот'],
+            ['Wool', 'შალი', 'шерсть'],
+        ] as $id => [$source, $ka, $ru]) {
+            $rows[] = [
+                'sku' => 'T'.$id, 'fingerprint' => 'hash'.$id, 'before' => [],
+                'input' => ['id' => $id, 'source' => $source, 'brand' => '', 'model' => ''],
+                'result' => [
+                    'ka' => ['title' => $ka, 'flags' => ['old']],
+                    'ru' => ['title' => $ru, 'flags' => $id === 4 ? ['ambiguous'] : ['old']],
+                ],
+            ];
+        }
+        $path = 'translations/bilingual-v1/demo/sample.json';
+        $json = json_encode($rows, JSON_THROW_ON_ERROR);
+        Storage::disk('local')->put($path, $json);
+        $this->artisan('translations:preview-gemini demo --recheck')
+            ->expectsOutputToContain('term:sweatshirt')
+            ->expectsOutputToContain('ambiguous')
+            ->expectsOutputToContain('Rows=5 Requests=0 Flagged=2 Published=0')->assertSuccessful();
+        $this->assertSame($json, Storage::disk('local')->get($path));
+        $this->artisan('translations:preview-gemini demo --recheck --run-free')->assertFailed();
+        Http::assertNothingSent();
+    }
+
     public function test_rate_limit_blocks_the_next_attempt_without_losing_candidates(): void
     {
         Http::fake(['*' => Http::response([], 429, ['Retry-After' => '120'])]);

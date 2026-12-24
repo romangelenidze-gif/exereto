@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline} {--retry-last : Translate the same saved inputs again with --run-free}')]
+#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline} {--retry-last : Translate the same saved inputs again with --run-free} {--recheck : Recalculate flags on the last batch offline}')]
 #[Description('Preview unresolved KA/RU titles without publishing or modifying the review queue')]
 class PreviewCatalogTranslations extends Command
 {
@@ -26,6 +26,10 @@ class PreviewCatalogTranslations extends Command
     public function handle(CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): int
     {
         $feed = $this->argument('feed');
+        $recheck = $this->option('recheck');
+        if ($recheck && ($this->option('show') || $this->option('run-free'))) {
+            return self::INVALID;
+        }
         if (! preg_match('/^[a-z0-9_-]+$/D', $feed) || ($this->option('show') && $this->option('run-free'))
             || ($this->option('retry-last') && ! $this->option('run-free'))) {
             return self::INVALID;
@@ -55,16 +59,13 @@ class PreviewCatalogTranslations extends Command
             if ($this->option('show')) {
                 return $this->displayRows($last, 0);
             }
-            $batch = $this->option('retry-last') ? $last : $this->selectBatch($feed, $seen, $dictionary, $localizer);
-            if ($this->option('retry-last') && (! $last || count($last) > self::SIZE)) {
-                throw new RuntimeException('No valid previous batch to retry.');
+            $useLast = $recheck || $this->option('retry-last');
+            $batch = $useLast ? $last : $this->selectBatch($feed, $seen, $dictionary, $localizer);
+            if ($useLast && (! $last || count($last) > self::SIZE)) {
+                throw new RuntimeException('No valid previous batch.');
             }
-            if (! $batch || ! $this->option('run-free')) {
+            if (! $batch || (! $recheck && ! $this->option('run-free'))) {
                 return $this->displayRows($batch, 0);
-            }
-            $key = trim((string) config('services.gemini.api_key'));
-            if ($key === '') {
-                throw new RuntimeException('GEMINI_API_KEY is missing.');
             }
             $inputs = array_column($batch, 'input');
             $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
@@ -87,6 +88,22 @@ class PreviewCatalogTranslations extends Command
                         }
                     }
                 }
+            }
+            if ($recheck) {
+                foreach ($batch as $i => $item) {
+                    foreach (['ka', 'ru'] as $locale) {
+                        $saved = $item['result'][$locale];
+                        $batch[$i]['result'][$locale]['flags'] = $translator->previewFlags(
+                            $inputs[$i], $saved['title'], $locale, in_array('ambiguous', $saved['flags'], true)
+                        );
+                    }
+                }
+
+                return $this->displayRows($batch, 0);
+            }
+            $key = trim((string) config('services.gemini.api_key'));
+            if ($key === '') {
+                throw new RuntimeException('GEMINI_API_KEY is missing.');
             }
             $results = $translator->bilingualPreview($inputs, $key);
             foreach ($batch as $i => $item) {
