@@ -462,7 +462,7 @@ class PreviewCatalogTranslations extends Command
                     $assessment = $dictionary->assessTitle($productsById[$id], $card['title'], $locale, $map);
                     if ($window && $assessment['reason'] === 'candidate') {
                         $matches[$id][$locale] = $assessment['title'];
-                    } elseif (in_array($assessment['reason'], ['missing_phrase', 'multiple_fragments', 'agreement'], true)) {
+                    } elseif (in_array($assessment['reason'], ['missing_phrase', 'multiple_fragments', 'agreement', 'repeated_source_brand'], true)) {
                         $eligible[$id][$locale] = $card['title'];
                     }
                 }

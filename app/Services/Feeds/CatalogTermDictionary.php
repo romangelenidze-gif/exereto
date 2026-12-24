@@ -126,7 +126,9 @@ final class CatalogTermDictionary
 
         $source = html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $brand = trim((string) $product->brand);
-        if ($brand !== '' && preg_match_all('~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu', $title) > 1) {
+        $brandPattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
+        $brandCount = $brand === '' ? 0 : preg_match_all($brandPattern, $title);
+        if ($brandCount > 1 && ($brandCount !== 2 || preg_match_all($brandPattern, $source) !== 2)) {
             return ['reason' => 'duplicate_brand'];
         }
         $identifiers = '~'.$this->identifiers($product).'|\d+(?:[.,]\d+)?~iu';
@@ -134,6 +136,9 @@ final class CatalogTermDictionary
         preg_match_all($identifiers, $title, $current);
         if ($original[0] !== $current[0]) {
             return ['reason' => 'changed_identifiers'];
+        }
+        if ($brandCount === 2) {
+            return ['reason' => 'repeated_source_brand'];
         }
 
         // Only one whole untranslated phrase may remain outside protected identifiers.

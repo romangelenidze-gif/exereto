@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTitleMemory;
+use App\Services\Feeds\CatalogTitleTranslator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -43,6 +44,21 @@ class CatalogTranslationRotationTest extends TestCase
         ]);
 
         return FeedProduct::findOrFail($id);
+    }
+
+    public function test_repeated_source_brand_goes_to_gemini_and_must_not_be_repeated_in_the_result(): void
+    {
+        $product = $this->product('first', 'A', 'ΓΥΑΛΙΑ ΗΛΙΟΥ PLAY 40036I 53E 5119 40036I');
+        $this->artisan('translations:preview-gemini first --window')
+            ->expectsOutput('Feed=first Sample=1 Glossary=0 Gemini=1 PublishedByGlossary=0')->assertSuccessful();
+        $input = ['source' => $product->name, 'brand' => 'PLAY', 'model' => ''];
+        $translator = app(CatalogTitleTranslator::class);
+        foreach (['ka' => 'მზის სათვალე', 'ru' => 'солнцезащитные очки'] as $locale => $type) {
+            $title = "PLAY {$type} 40036I 53E 5119 40036I";
+            $this->assertSame([], $translator->previewFlags($input, $title, $locale, false));
+            $this->assertContains('duplicate_brand', $translator->previewFlags($input, $title.' Play', $locale, false));
+            $this->assertContains('numbers', $translator->previewFlags($input, substr($title, 0, -7), $locale, false));
+        }
     }
 
     public function test_preview_does_not_publish_and_execution_requires_configuration_and_a_completed_sync(): void

@@ -103,6 +103,10 @@ class CatalogTermDictionaryTest extends TestCase
         $product->brand = "I'M BRIAN";
         $product->name = "I'M BRIAN Ανδρικό Πράσινο I'm Brian Shirt";
         $dictionary = app(CatalogTermDictionary::class);
+        $title = "I'M BRIAN Мужской Зелёный I'm Brian Shirt";
+        $this->assertSame('repeated_source_brand', $dictionary->assessTitle($product, $title, 'ru', [])['reason']);
+        $this->assertSame('changed_identifiers', $dictionary->assessTitle($product, $title.' 12', 'ru', [])['reason']);
+        $this->assertSame('duplicate_brand', $dictionary->assessTitle($product, $title." I'M BRIAN", 'ru', [])['reason']);
         $this->assertNull($dictionary->completeTitle($product, "I'M BRIAN Мужской Зелёный I'm Brian Shirt", 'ru', ['shirt' => 'рубашка']));
         $this->assertNull($dictionary->completeTitle($product, "I'M BRIAN მამაკაცის მწვანე I'm Brian Shirt", 'ka', ['shirt' => 'პერანგი']));
     }

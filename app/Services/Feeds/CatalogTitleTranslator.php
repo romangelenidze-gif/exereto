@@ -222,6 +222,7 @@ Use terms as preferred catalog terminology for the matching meaning, inflect nat
 Optional editor_terms are suggestions for the description without the brand, keyed by language.
 Check them against the source independently. Never infer additional facts from a suggestion.
 Keep the brand first if it starts the source. Never guess a product type from a model name alone.
+Write a redundant repeated brand only once. Preserve all model names, codes and their repetitions.
 Distinguish sweatshirt from sweater, quilted construction from a printed pattern, and puffer from down filling.
 Use სწორი ჭრის for straight fit, თავისუფალი ჭრის for relaxed fit, and შალის ნარევის for wool blend.
 Fit descriptors are not model names. For Regular Tapered Fit jeans use
@@ -259,6 +260,9 @@ PROMPT;
     public function previewFlags(array $item, string $title, string $locale, bool $review): array
     {
         $flags = $this->signals($item['source'], $title, $item['brand'], $item['model'], $locale);
+        if ($item['brand'] !== '' && preg_match_all($this->identifierPattern($item['brand']), $title) > 1) {
+            $flags[] = 'duplicate_brand';
+        }
         $source = $item['source'];
         $description = $title;
         foreach ([$item['brand'], $item['model']] as $identifier) {
