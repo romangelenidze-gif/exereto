@@ -58,4 +58,28 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertSentCount(1);
         $this->assertDatabaseCount('catalog_title_memories', 0);
     }
+
+    public function test_retry_uses_the_same_sources_and_flags_a_glossary_mismatch_in_only_one_language(): void
+    {
+        DB::table('feed_products')->where('sku', 'S3')->update(['name' => 'PLAY Short Quilted Jacket']);
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertSame('PLAY Short Quilted Jacket', $payload[1]['source']);
+            $this->assertSame(['quilted jacket' => ['ka' => 'დალიანდაგებული ქურთუკი', 'ru' => 'стёганая куртка']], $payload[1]['terms']);
+            $rows = [
+                ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
+                ['id' => 2, 'ka' => 'PLAY მოკლე ქურთუკი', 'ru' => 'PLAY короткая стёганая куртка', 'review' => false],
+            ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $command = 'translations:preview-gemini demo --run-free';
+        $this->artisan($command.' --retry-last')->assertFailed();
+        $this->artisan($command)->expectsOutputToContain('term:quilted jacket')->assertSuccessful();
+        $this->travel(15)->seconds();
+        DB::table('feed_products')->where('sku', 'S3')->update(['name' => 'PLAY Changed']);
+        $this->artisan($command.' --retry-last')->expectsOutputToContain('Rows=2 Requests=1 Flagged=1 Published=0')->assertSuccessful();
+        Http::assertSentCount(2);
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+    }
 }
