@@ -57,7 +57,22 @@ class CatalogTranslationRotationTest extends TestCase
             $title = "PLAY {$type} 40036I 53E 5119 40036I";
             $this->assertSame([], $translator->previewFlags($input, $title, $locale, false));
             $this->assertContains('duplicate_brand', $translator->previewFlags($input, $title.' Play', $locale, false));
-            $this->assertContains('numbers', $translator->previewFlags($input, substr($title, 0, -7), $locale, false));
+            $compact = substr($title, 0, -7);
+            $this->assertSame([], $translator->previewFlags($input, $compact, $locale, false));
+            $this->assertContains('numbers', $translator->previewFlags($input, str_replace('5119', '5118', $compact), $locale, false));
+            $other = array_replace($input, ['source' => str_replace('ΓΥΑΛΙΑ ΗΛΙΟΥ', 'Shirt', $input['source'])]);
+            $this->assertContains('codes', $translator->previewFlags($other, $compact, $locale, false));
+        }
+    }
+
+    public function test_compact_frame_title_requires_the_exact_full_identifier_block(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $input = ['source' => 'MIU MIU ΣΚΕΛΕΤΟΣ ΟΡΑΣΕΩΣ MIU MIU 08ZVU 24/58 5217 08ZVU Μπορντό', 'brand' => 'MIU MIU', 'model' => '08ZVU'];
+        $title = 'Оправа для очков MIU MIU 08ZVU 24/58 5217 бордовая';
+        $this->assertSame([], $translator->previewFlags($input, $title, 'ru', false));
+        foreach (['08ZVU 24 58 5217', '8ZVU 24/58 5217', '08ZVU 5217 24/58', '24/58 5217'] as $block) {
+            $this->assertContains('codes', $translator->previewFlags($input, str_replace('08ZVU 24/58 5217', $block, $title), 'ru', false));
         }
     }
 

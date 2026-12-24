@@ -222,7 +222,8 @@ Use terms as preferred catalog terminology for the matching meaning, inflect nat
 Optional editor_terms are suggestions for the description without the brand, keyed by language.
 Check them against the source independently. Never infer additional facts from a suggestion.
 Keep the brand first if it starts the source. Never guess a product type from a model name alone.
-Write a redundant repeated brand only once. Preserve all model names, codes and their repetitions.
+Write a redundant repeated brand only once. Preserve model names, codes and their repetitions,
+except for a redundant copy of the model code after the color code and four-digit frame size in eyewear.
 Distinguish sweatshirt from sweater, quilted construction from a printed pattern, and puffer from down filling.
 Use სწორი ჭრის for straight fit, თავისუფალი ჭრის for relaxed fit, and შალის ნარევის for wool blend.
 Fit descriptors are not model names. For Regular Tapered Fit jeans use
@@ -259,11 +260,12 @@ PROMPT;
      */
     public function previewFlags(array $item, string $title, string $locale, bool $review): array
     {
-        $flags = $this->signals($item['source'], $title, $item['brand'], $item['model'], $locale);
+        $comparison = $this->comparisonSource($item['source'], $item['brand'], $title);
+        $flags = $this->signals($comparison, $title, $item['brand'], $item['model'], $locale);
         if ($item['brand'] !== '' && preg_match_all($this->identifierPattern($item['brand']), $title) > 1) {
             $flags[] = 'duplicate_brand';
         }
-        $source = $item['source'];
+        $source = $comparison;
         $description = $title;
         foreach ([$item['brand'], $item['model']] as $identifier) {
             if ($identifier !== '') {
@@ -288,7 +290,7 @@ PROMPT;
                 $flags[] = 'term:'.$phrase;
             }
         }
-        if ($this->codes($item['source']) !== $this->codes($title)) {
+        if ($this->codes($comparison) !== $this->codes($title)) {
             $flags[] = 'codes';
         }
         if (($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title))
@@ -352,6 +354,28 @@ PROMPT;
         }
 
         return $results;
+    }
+
+    private function comparisonSource(string $source, string $brand, string $title): string
+    {
+        if ($brand === '' || preg_match_all($this->identifierPattern($brand), $source) !== 2) {
+            return $source;
+        }
+
+        // Optical feeds can echo the model after the complete model/color/size block.
+        $pattern = '~\A'.preg_quote($brand, '~').'\s+(?:ΓΥΑΛΙΑ ΗΛΙΟΥ|ΣΚΕΛΕΤΟΣ ΟΡΑΣΕΩΣ)\s+'.preg_quote($brand, '~')
+            .'\s+(?:[A-Z]+\s+)*(?<block>(?<model>(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]+) [A-Z0-9]+(?:/[A-Z0-9]+)? \d{4})'
+            .' (?<echo>\k<model>)(?:\s+\p{Greek}+)*\z~u';
+        if (! preg_match($pattern, $source, $matches, PREG_OFFSET_CAPTURE)) {
+            return $source;
+        }
+        [$echo, $offset] = $matches['echo'];
+        if (preg_match_all($this->identifierPattern($echo), $title) !== 1
+            || ! preg_match('~(?<!\S)'.preg_quote($matches['block'][0], '~').'(?!\S)~u', $title)) {
+            return $source;
+        }
+
+        return substr_replace($source, '', $offset - 1, strlen($echo) + 1);
     }
 
     private function matchesNumbers(string $source, string $title): bool
