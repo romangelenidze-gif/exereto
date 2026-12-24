@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 final class DealPublisher
 {
-    public function __construct(private TelegramDealPost $telegram) {}
+    public function __construct(private TelegramDealPost $telegram, private TelegramDealSelection $selection) {}
 
     public function publish(TelegramDealPost|FacebookDealPost $post): bool
     {
@@ -33,7 +33,7 @@ final class DealPublisher
         $product = FeedProduct::query()->visible()->where('in_stock', true)->where('currency', 'EUR')
             ->where('feed', $card['feed'])->where('sku', $card['sku'])->where('price', $card['price'])
             ->where('image_url', $card['photo'])->find($row->product_id);
-        if (! $product || $product->priceKey() !== $row->price_key
+        if (! $product || (int) round($card['price'] * 100) > $this->selection->maxEuroCents() || $product->priceKey() !== $row->price_key
             || (float) ($product->offer_min_price ?: $product->price) !== (float) $card['price']) {
             $slot->update([$column => 'skipped', 'updated_at' => now()]);
 

@@ -10,7 +10,71 @@ final class TelegramDealSelection
 {
     public const HOURS = [11, 15, 20];
 
-    public function __construct(private FeedEntityLocalizer $localizer) {}
+    private const SHARES = ['women' => 55, 'men' => 25, 'kids' => 20];
+
+    public function __construct(private FeedEntityLocalizer $localizer, private CurrencyService $currency) {}
+
+    public function maxEuroCents(): int
+    {
+        $rate = $this->currency->eurToGelRate();
+        $date = $this->currency->rateDate();
+        if ($rate <= 0) {
+            return 0;
+        }
+        $limit = (int) floor(30000 / $rate + 0.0000001);
+
+        return $date && $date >= today()->subDays(5)->toDateString() && $date <= today()->toDateString()
+            ? $limit : min(10000, $limit);
+    }
+
+    /**
+     * Balance the next slot against the previous 19 shared posts.
+     *
+     * @param  list<array<string,mixed>>  $cards
+     * @param  list<array<string,mixed>>  $planned
+     * @return list<array<string,mixed>>
+     */
+    public function pick(array $cards, int $limit, array $planned = [], bool $preview = false): array
+    {
+        $history = DB::table('telegram_deal_posts')
+            ->where(fn ($query) => $query->where('status', 'sent')->orWhere('facebook_status', 'sent'))
+            ->orderByDesc('day')->orderByDesc('hour')->limit(19)->pluck('card')->reverse()
+            ->map(static fn (string $json): ?string => json_decode($json, true)['gender'] ?? null)
+            ->filter(static fn (?string $gender): bool => isset(self::SHARES[$gender]))->values()->all();
+        $picked = $brands = $stores = $categories = [];
+        foreach ($planned as $card) {
+            $brands[$card['brand'] ?: mb_strtolower($card['title'])] = $stores[$card['feed']] = $categories[$card['category']] = true;
+        }
+        while (count($picked) < $limit) {
+            $counts = array_count_values($history);
+            $best = null;
+            $score = PHP_INT_MIN;
+            foreach ($cards as $card) {
+                $brand = $card['brand'] ?: mb_strtolower($card['title']);
+                if (isset($brands[$brand]) || (! $preview && (! $card['store'] || isset($stores[$card['feed']]) || isset($categories[$card['category']])))) {
+                    continue;
+                }
+                $gender = $card['gender'];
+                $priority = isset(self::SHARES[$gender])
+                    ? self::SHARES[$gender] * (count($history) + 1) - 100 * ($counts[$gender] ?? 0) : -10000;
+                if ($priority > $score) {
+                    $best = $card;
+                    $score = $priority;
+                }
+            }
+            if (! $best) {
+                break;
+            }
+            $picked[] = $best;
+            $brands[$best['brand'] ?: mb_strtolower($best['title'])] = $stores[$best['feed']] = $categories[$best['category']] = true;
+            if (isset(self::SHARES[$best['gender']])) {
+                $history[] = $best['gender'];
+                $history = array_slice($history, -19);
+            }
+        }
+
+        return $picked;
+    }
 
     /** @return array{count:int,cards:list<array<string,mixed>>} */
     public function candidates(): array
@@ -20,10 +84,11 @@ final class TelegramDealSelection
         $drops = DB::table('feed_product_price_history')
             ->where('recorded_date', $today->toDateString())
             ->where('price', '>=', config('home_showcase.quality_gate.deals_min_price', 29))
+            ->where('price', '<=', $this->maxEuroCents() / 100)
             ->whereColumn('previous_price', '>', 'price')
             ->whereRaw('price * 100 <= previous_price * ?', [100 - $threshold])
             ->orderByRaw('price * 1.0 / previous_price')
-            ->orderBy('id')->limit(100)->get();
+            ->orderBy('id')->limit(1000)->get();
 
         $minimums = DB::table('feed_product_price_history')
             ->whereIn('price_key', $drops->pluck('price_key'))
@@ -47,6 +112,7 @@ final class TelegramDealSelection
                 'key' => $drop->price_key,
                 'sku' => $product->sku,
                 'feed' => $product->feed,
+                'gender' => $product->gender ?? 'unisex',
                 'category' => mb_strtolower(trim((string) ($product->category_top ?: $product->category_id))),
                 'title' => $product->name,
                 'photo' => $product->image_url,
@@ -89,7 +155,7 @@ final class TelegramDealSelection
 
         $query = FeedProduct::query()->visible()->where('in_stock', true)
             ->where('currency', 'EUR')->whereNotNull('image_url')->where('image_url', '!=', '')
-            ->select(['id', 'feed', 'sku', 'category_top', 'category_id', 'image_url', 'offer_group_key', 'name', 'brand', 'price', 'offer_min_price']);
+            ->select(['id', 'feed', 'sku', 'gender', 'category_top', 'category_id', 'image_url', 'offer_group_key', 'name', 'brand', 'price', 'offer_min_price']);
         $products = [];
         if ($groups !== []) {
             foreach ((clone $query)->whereIn('offer_group_key', $groups)->get() as $product) {

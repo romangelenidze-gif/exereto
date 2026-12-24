@@ -27,13 +27,8 @@ class PreviewTelegramDealsCommand extends Command
         $today = today();
         $this->info(($private ? 'Личный тест · ' : 'Предпросмотр без отправки · ').config('services.telegram_deals.channel').' · '.$today->toDateString());
         $selectionResult = $selection->candidates();
-        $brands = [];
-        foreach ($selectionResult['cards'] as $card) {
-            $brand = $card['brand'] ?: mb_strtolower($card['title']);
-            if (isset($brands[$brand])) {
-                continue;
-            }
-            $brands[$brand] = true;
+        $cards = $selection->pick($selectionResult['cards'], $limit, preview: true);
+        foreach ($cards as $card) {
             $caption = $post->caption($card, $card['title']);
             $this->newLine();
             foreach (explode("\n", html_entity_decode(strip_tags($caption))) as $line) {
@@ -49,11 +44,8 @@ class PreviewTelegramDealsCommand extends Command
                 $this->info('Отправлено только в личный чат администратора.');
                 break;
             }
-            if (count($brands) >= $limit) {
-                break;
-            }
         }
-        if ($brands === []) {
+        if ($cards === []) {
             $this->warn('В выборке нет подходящих скидок.');
         }
 

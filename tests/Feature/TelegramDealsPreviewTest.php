@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\CurrencyService;
+use App\Services\TelegramDealSelection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -13,6 +14,64 @@ use Tests\TestCase;
 class TelegramDealsPreviewTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_price_limit_is_inclusive_and_both_channels_recheck_the_rate(): void
+    {
+        Http::fake();
+        $this->travelTo(now('UTC')->setTime(6, 5));
+        Cache::put('catalog:post-import:'.today()->toDateString(), true);
+        $currency = app(CurrencyService::class);
+        $currency->putRateCache(5, today()->toDateString());
+        $this->deal('BOUNDARY', 60, ['gender' => 'women']);
+        $this->deal('OVER', 61, ['gender' => 'kids', 'brand' => 'Other', 'feed' => 'other', 'category_top' => 'Kids']);
+        $this->artisan('deals:prepare')->assertSuccessful();
+        $this->assertDatabaseCount('telegram_deal_posts', 1);
+        $this->assertDatabaseHas('telegram_deal_posts', ['price_key' => 'p:demo:BOUNDARY']);
+        $this->travelTo(now('UTC')->setTime(7, 0));
+        $currency->putRateCache(5.01, today()->toDateString());
+        config(['services.telegram_deals.enabled' => true, 'services.facebook_deals.enabled' => true]);
+        $this->artisan('deals:publish')->assertSuccessful();
+        $this->artisan('deals:facebook-publish')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['status' => 'skipped', 'facebook_status' => 'skipped']);
+        Http::assertNothingSent();
+    }
+
+    public function test_audience_shares_across_shared_slots_and_fallback(): void
+    {
+        $selection = app(TelegramDealSelection::class);
+        $cards = [];
+        foreach (['unisex', 'men', 'kids', 'women'] as $gender) {
+            $cards[] = ['gender' => $gender, 'brand' => $gender, 'feed' => $gender, 'category' => $gender, 'store' => $gender];
+        }
+        $counts = [];
+        foreach (range(1, 20) as $i) {
+            $card = $selection->pick($cards, 1)[0];
+            $counts[] = $card['gender'];
+            DB::table('telegram_deal_posts')->insert([
+                'day' => today()->subDays(21 - $i)->toDateString(), 'hour' => 11, 'price_key' => 'p:demo:'.$i,
+                'product_id' => $i, 'card' => json_encode($card), 'status' => 'sent', 'facebook_status' => 'sent',
+            ]);
+        }
+        $this->assertEquals(['women' => 11, 'men' => 5, 'kids' => 4], array_count_values($counts));
+        $this->assertSame('unisex', $selection->pick([$cards[0]], 1)[0]['gender']);
+    }
+
+    public function test_refresh_preserves_sent_slots_and_replaces_expensive_future_items(): void
+    {
+        Http::fake();
+        $this->prepareSharedPlan();
+        DB::table('telegram_deal_posts')->update(['facebook_status' => 'sent']);
+        $this->deal('OLD', 70, ['feed' => 'old', 'brand' => 'Old', 'category_top' => 'Old']);
+        $this->artisan('deals:prepare --refresh')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'price_key' => 'p:old:OLD']);
+        app(CurrencyService::class)->putRateCache(5, today()->toDateString());
+        $this->deal('NEW', 45, ['feed' => 'new', 'brand' => 'New', 'category_top' => 'New', 'gender' => 'women']);
+        $this->artisan('deals:prepare --refresh')->assertSuccessful();
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 11, 'facebook_status' => 'sent']);
+        $this->assertDatabaseHas('telegram_deal_posts', ['hour' => 15, 'price_key' => 'p:new:NEW']);
+        $this->assertDatabaseCount('telegram_deal_posts', 2);
+        Http::assertNothingSent();
+    }
 
     private function prepareSharedPlan(): void
     {
