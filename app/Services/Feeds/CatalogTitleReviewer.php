@@ -44,8 +44,9 @@ Target ka means natural Georgian in Mkhedruli, ru means grammatical Russian. Onl
 Compare product type, attributes, fit, color, materials, gender, negation, codes, quantities and names.
 Checks are fallible clues. Preserve proper names and identifiers. Translate generic English and Greek terms.
 Each item permits ONLY its requested_action or send_to_editor.
-confirm_proper_name: Verify the exact possible_model phrase is a proper model, collection, named
-motif or collaboration AND the entire translation is accurate. Copy the full candidate unchanged.
+confirm_proper_name: Verify the exact possible_model phrase is a proper model, collection, fragrance,
+named motif or collaboration AND the entire translation is accurate. Copy the full candidate unchanged.
+Reject invented product types even if plausible for the brand. Agreement between languages is not proof.
 Capitalization alone proves nothing. Generic descriptions, materials, fits and untranslated product
 types are not names. If uncertain or any edit is needed, choose send_to_editor.
 replace_title: Supply a DIFFERENT full translation that fixes all checks and retains all facts.

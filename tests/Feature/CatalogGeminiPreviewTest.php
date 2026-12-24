@@ -49,12 +49,38 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
         $report = 'translations:preview-gemini demo --show-review=4';
         $this->artisan($report)->expectsOutputToContain('"candidate":"'.$ru.'","decision":"correct","replacement":null,"checks_now":["mixed"]')
+            ->expectsOutput('NameChecks=1 NewNameChecks=0')
             ->expectsOutput('Batches=1 Review=1 Requests=0')->assertSuccessful();
         $this->artisan($report.' --run-free')->assertExitCode(2);
         DB::table('catalog_title_memories')->where('locale', 'ru')->update(['status' => 'confirmed']);
         $this->artisan($report)->expectsOutput('Batches=1 Review=0 Requests=0')->assertSuccessful();
         Http::assertSentCount(2);
         Sleep::fake(false);
+    }
+
+    public function test_archived_mixed_titles_can_be_routed_to_name_review_offline_without_publishing(): void
+    {
+        $source = 'PLAY Ανδρικό Molecule 01 + Cistus';
+        DB::table('feed_products')->whereIn('sku', ['S1', 'S2', 'S3'])->update(['name' => $source]);
+        $rows = [['id' => 1, 'ka' => 'PLAY მამაკაცის Molecule 01 + Cistus', 'ru' => 'PLAY мужской Molecule 01 + Cistus', 'review' => false]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+        $this->artisan('translations:preview-gemini demo --process-next --run-free')
+            ->expectsOutputToContain('Published=0 Requests=1 Queued=2')->assertSuccessful();
+
+        $disk = Storage::disk('local');
+        $path = $disk->files('translations/bilingual-v1/demo/processed')[0];
+        $archive = json_decode($disk->get($path), true, flags: JSON_THROW_ON_ERROR);
+        foreach (['ka', 'ru'] as $locale) {
+            $this->assertSame(['possible_model:Molecule 01 + Cistus'], $archive[0]['result'][$locale]['flags']);
+            $archive[0]['result'][$locale]['flags'] = ['mixed'];
+        }
+        $disk->put($path, json_encode($archive, JSON_THROW_ON_ERROR));
+        $this->artisan('translations:preview-gemini demo --show-review=1')
+            ->expectsOutput('NameChecks=2 NewNameChecks=2')
+            ->expectsOutput('Batches=1 Review=2 Requests=0')->assertSuccessful();
+        $this->assertSame(json_encode($archive, JSON_THROW_ON_ERROR), $disk->get($path));
+        $this->assertSame(2, DB::table('catalog_title_memories')->where('status', 'review')->count());
+        Http::assertSentCount(1);
     }
 
     public function test_second_pass_resumes_on_quota_and_revalidates_each_suggestion_before_publishing(): void
@@ -285,11 +311,43 @@ class CatalogGeminiPreviewTest extends TestCase
         }
     }
 
+    public function test_name_attribution_requires_the_brand_and_cannot_override_other_checks(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $brand = 'COMME DES GARÇONS PARFUMS';
+        $name = 'Marseille By Comme Des Garçons';
+        $item = ['source' => "$brand Ανδρικό $name", 'brand' => $brand, 'model' => ''];
+        $titles = [
+            'ka' => ['title' => "$brand მამაკაცის $name", 'flags' => []],
+            'ru' => ['title' => "$brand мужской $name", 'flags' => []],
+        ];
+        $checked = $translator->recheckPair($item, $titles);
+        $this->assertSame(["possible_model:$name"], $checked['ka']['flags']);
+        $this->assertSame(["possible_model:$name"], $checked['ru']['flags']);
+
+        foreach (['42' => 'numbers', 'ქალი' => 'wrong_script', 'A42' => 'codes'] as $extra => $flag) {
+            $changed = $titles;
+            $changed['ru']['title'] .= ' '.$extra;
+            $checked = $translator->recheckPair($item, $changed);
+            $this->assertContains($flag, $checked['ru']['flags']);
+            $this->assertSame(['mixed'], $checked['ka']['flags']);
+        }
+    }
+
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void
     {
         $translator = app(CatalogTitleTranslator::class);
         foreach ([
             ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', false, 'possible_model:Cloudtilt'],
+            ['Étoile', 'Étoile Sneakers', 'Étoile', false, 'possible_model:Étoile'],
+            ['Ryūha', 'Ryūha Shirt', 'Ryūha', false, 'possible_model:Ryūha'],
+            ['Boke Flower', "'Boke Flower'", 'Boke Flower', false, 'possible_model:Boke Flower'],
+            ['Unclear Words', 'Unclear Words', 'Unclear Words', false, 'mixed'],
+            ['Molecule 01 + Cistus', 'Molecule 01 + Cistus', 'Molecule 01 + Cistus', true, 'mixed'],
+            ['Cotton 01 + Cistus', 'Cotton 01 + Cistus', 'Cotton 01 + Cistus', false, 'mixed'],
+            ['Sole By Someone', 'Sole By Someone', 'Sole By Someone', false, 'mixed'],
+            ['Running', 'Running Shoes', 'Running', false, 'mixed'],
+            ['Riccardo', 'Riccardo Shirt Riccardo', 'Riccardo', false, 'mixed'],
             ['Chasy', 'Trousers Chasy', 'Chasy', false, 'possible_model:Chasy'],
             ["D'Orsay", "D'Orsay Sneakers", "D'Orsay", false, "possible_model:D'Orsay"],
             ['Triple S.2', 'Triple S.2 Gradient Sneakers', 'Triple S.2', false, 'possible_model:Triple S.2'],
@@ -310,6 +368,9 @@ class CatalogGeminiPreviewTest extends TestCase
         ] as [$ka, $source, $ru, $review, $expected]) {
             $item = ['source' => 'PLAY '.$source, 'brand' => 'PLAY', 'model' => '',
                 'terms' => ['sneakers' => ['ka' => 'ფეხსაცმელი', 'ru' => 'кроссовки']]];
+            if ($source === 'Running Shoes') {
+                $item['terms'] = ['running shoes' => ['ka' => 'ფეხსაცმელი', 'ru' => 'кроссовки']];
+            }
             $pair = [];
             foreach (['ka' => "PLAY $ka ფეხსაცმელი", 'ru' => "кроссовки PLAY $ru"] as $locale => $title) {
                 $pair[$locale] = ['title' => $title, 'flags' => $translator->previewFlags($item, $title, $locale, $review)];

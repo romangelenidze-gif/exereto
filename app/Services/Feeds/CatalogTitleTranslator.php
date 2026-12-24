@@ -6,7 +6,10 @@ use RuntimeException;
 
 class CatalogTitleTranslator
 {
-    public function __construct(private readonly GeminiPilotClient $client) {}
+    public function __construct(
+        private readonly GeminiPilotClient $client,
+        private readonly CatalogNameRecognizer $names,
+    ) {}
 
     private const PROMPT = <<<'PROMPT'
 Your target language is ქართული (Georgian, ka-GE, Mkhedruli script). Greek (Ελληνικά) is a source language only.
@@ -181,16 +184,17 @@ RU;
         if (preg_match('/(?=\p{L})\p{Greek}/u', $withoutMicroUnits)) {
             $flags[] = 'greek';
         }
+        $hasLatin = preg_match('/(?<![\pL\pN])\p{Latin}{3,}(?![\pL\pN])/u', $description);
         if ($locale === 'ru') {
             if (! preg_match('/[а-яё]/iu', $description)) {
                 $flags[] = 'no_russian';
             }
-            if (preg_match('/\p{Georgian}|(?<![\pL\pN-])[a-z]{3,}(?:-[a-z]+)*(?![\pL\pN-])/iu', $description)) {
+            if ($hasLatin || preg_match('/\p{Georgian}/u', $description)) {
                 $flags[] = 'mixed';
             }
         } elseif (! preg_match('/\p{Georgian}/u', $title)) {
             $flags[] = 'no_georgian';
-        } elseif (preg_match('/(?<![\pL\pN-])[a-z]{3,}(?:-[a-z]+)*(?![\pL\pN-])/iu', $description)) {
+        } elseif ($hasLatin) {
             $flags[] = 'mixed';
         }
         if (preg_match('/(?:^|\s)-\p{Georgian}/u', $title)) {
@@ -278,7 +282,8 @@ PROMPT;
         if ($this->codes($item['source']) !== $this->codes($title)) {
             $flags[] = 'codes';
         }
-        if ($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title)) {
+        if (($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title))
+            || ($locale === 'ru' && preg_match('/\p{Georgian}/u', $title))) {
             $flags[] = 'wrong_script';
         }
         if ($review) {
@@ -286,6 +291,23 @@ PROMPT;
         }
 
         return $flags;
+    }
+
+    /**
+     * @param  array{source:string,brand:string,model:string,terms?:array<string,array{ka:string,ru:string}>}  $item
+     * @param  array<string,array{title:string,flags:list<string>}>  $results
+     * @return array<string,array{title:string,flags:list<string>}>
+     */
+    public function recheckPair(array $item, array $results): array
+    {
+        foreach (['ka', 'ru'] as $locale) {
+            $saved = $results[$locale];
+            $results[$locale]['flags'] = $this->previewFlags(
+                $item, $saved['title'], $locale, in_array('ambiguous', $saved['flags'], true)
+            );
+        }
+
+        return $this->classifyRetainedName($item, $results);
     }
 
     /**
@@ -301,36 +323,20 @@ PROMPT;
             return $results;
         }
 
-        $name = null;
-        foreach (['ka', 'ru'] as $locale) {
-            $text = $results[$locale]['title'];
-            foreach ([$item['brand'], $item['model']] as $identifier) {
-                if ($identifier !== '') {
-                    $text = preg_replace($this->identifierPattern($identifier), ' | ', $text);
-                }
+        $source = $item['source'];
+        $ka = $results['ka']['title'];
+        $ru = $results['ru']['title'];
+        foreach ([$item['brand'], $item['model']] as $identifier) {
+            if ($identifier !== '') {
+                $pattern = $this->identifierPattern($identifier);
+                $source = preg_replace($pattern, ' | ', $source);
+                $ka = preg_replace($pattern, ' | ', $ka);
+                $ru = preg_replace($pattern, ' | ', $ru);
             }
-            if (preg_match_all("~\\p{Latin}[\\p{Latin}0-9]*(?:[ ’'.:-]+[\\p{Latin}0-9]+)*~u", $text, $matches) !== 1) {
-                return $results;
-            }
-            $phrase = $matches[0][0];
-            if (($name !== null && $name !== $phrase)
-                || ! preg_match("~^(?:x )?[A-Z][a-zA-Z0-9]*(?:(?: +| *: *|[’'.-])(?:[A-Z0-9][a-zA-Z0-9]*|of|de|the)){0,4}$~D", $phrase)) {
-                return $results;
-            }
-            $name = $phrase;
         }
-
-        $source = preg_replace($this->identifierPattern($item['brand']), ' | ', $item['source']);
-        $pattern = '~(?<![\pL\pN])'.preg_quote($name, '~').'(?![\pL\pN])~u';
-        if (preg_match_all($pattern, $source) !== 1
-            || ! preg_match('/\p{Latin}{3}/u', preg_replace($pattern, ' ', $source))
-            || preg_match('/\b(?:fit|regular|slim|tapered|relaxed|oversized|classic|straight|short|long|sleeve|cotton|leather|wool|logo|monogram|oxford)\b/i', $name)) {
+        $name = $this->names->sharedName($source, $item['brand'], $ka, $ru, array_keys($item['terms'] ?? []));
+        if ($name === null) {
             return $results;
-        }
-        foreach (array_keys($item['terms'] ?? []) as $term) {
-            if (preg_match($this->identifierPattern((string) $term), $name)) {
-                return $results;
-            }
         }
         foreach (['ka', 'ru'] as $locale) {
             $results[$locale]['flags'] = ['possible_model:'.$name];

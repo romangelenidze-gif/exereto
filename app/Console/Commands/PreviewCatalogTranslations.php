@@ -152,13 +152,7 @@ class PreviewCatalogTranslations extends Command
             $inputs = $this->withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
             if ($recheck) {
                 foreach ($batch as $i => $item) {
-                    foreach (['ka', 'ru'] as $locale) {
-                        $saved = $item['result'][$locale];
-                        $batch[$i]['result'][$locale]['flags'] = $translator->previewFlags(
-                            $inputs[$i], $saved['title'], $locale, in_array('ambiguous', $saved['flags'], true)
-                        );
-                    }
-                    $batch[$i]['result'] = $translator->classifyRetainedName($inputs[$i], $batch[$i]['result']);
+                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $item['result']);
                     if ($recover) {
                         $batch[$i]['locales'] = array_values(array_diff(['ka', 'ru'], $item['locales'] ?? ['ka', 'ru']));
                     }
@@ -245,16 +239,24 @@ class PreviewCatalogTranslations extends Command
         sort($files);
         $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
+        $nameChecks = $newNameChecks = 0;
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
             $inputs = $this->withTerms($batch, $dictionary, false);
-            $sources = $details = [];
+            $sources = $details = $names = [];
             $id = 0;
             foreach ($batch as $i => $item) {
+                $rechecked = $translator->recheckPair($inputs[$i], $item['result']);
                 foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                     $key = CatalogTitleMemory::identity($feed, $item['sku'], $locale);
                     $sources[$key] = $item['input']['source'];
                     $candidate = $item['result'][$locale];
+                    if (CatalogTitleReviewer::isNameCheck($rechecked[$locale]['flags'])) {
+                        $names[$key] = [
+                            'name_check_now' => $rechecked[$locale]['flags'][0],
+                            'new_name_check' => ! CatalogTitleReviewer::isNameCheck($candidate['flags']),
+                        ];
+                    }
                     if (! $candidate['flags']) {
                         continue;
                     }
@@ -276,10 +278,16 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 $shown[$row->current_key] = true;
+                if (isset($names[$row->current_key])) {
+                    $nameChecks++;
+                    $newNameChecks += (int) $names[$row->current_key]['new_name_check'];
+                    $details[$row->current_key] = ($details[$row->current_key] ?? []) + $names[$row->current_key];
+                }
                 $this->line(json_encode([$row->locale, $row->source, $row->title, json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR), $details[$row->current_key] ?? null],
                     JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
             }
         }
+        $this->info("NameChecks={$nameChecks} NewNameChecks={$newNameChecks}");
         $this->info('Batches='.count($files).' Review='.count($shown).' Requests=0');
 
         return self::SUCCESS;
