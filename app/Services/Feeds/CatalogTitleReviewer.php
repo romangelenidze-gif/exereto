@@ -39,7 +39,9 @@ Compare product type, attributes, fit, color, materials, gender, negation, codes
 Checks are fallible clues. Preserve proper names and identifiers. Translate generic English and Greek terms.
 Choose correct only when a reliable complete replacement fixes the issue. Return the full corrected title.
 Choose model only for a possible_model flag when the unchanged phrase is definitely the proper model
-or collection name, not a generic description, color or fit, and the rest of the candidate is accurate.
+or collection, named motif or brand collaboration, and the rest of the candidate is accurate.
+Capitalization alone proves nothing. Reject generic descriptions, colors, fits, missing details
+and untranslated product types even when they appear alongside a genuine name.
 For model return the candidate unchanged. Otherwise choose uncertain and return an empty title.
 PROMPT;
         $rows = $this->client->generate($pairs, $prompt, 'Return id, decision and title for every input.', [

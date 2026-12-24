@@ -161,6 +161,16 @@ class CatalogGeminiPreviewTest extends TestCase
         $translator = app(CatalogTitleTranslator::class);
         foreach ([
             ['Cloudtilt', 'Cloudtilt Sneakers', 'Cloudtilt', false, 'possible_model:Cloudtilt'],
+            ['Chasy', 'Trousers Chasy', 'Chasy', false, 'possible_model:Chasy'],
+            ["D'Orsay", "D'Orsay Sneakers", "D'Orsay", false, "possible_model:D'Orsay"],
+            ['Triple S.2', 'Triple S.2 Gradient Sneakers', 'Triple S.2', false, 'possible_model:Triple S.2'],
+            ["'Boke Flower'", "'Boke Flower' Shirt", "'Boke Flower'", false, 'possible_model:Boke Flower'],
+            ['BB Loop', 'BB Loop Belt', 'BB Loop', false, 'possible_model:BB Loop'],
+            ['Monthly Colors : October', 'Monthly Colors : October Trousers', 'Monthly Colors : October', false, 'possible_model:Monthly Colors : October'],
+            ['x Pringle of Scotland', 'x Pringle of Scotland Vest', 'x Pringle of Scotland', false, 'possible_model:x Pringle of Scotland'],
+            ['Logo', 'Logo Signet Ring', 'Logo', false, 'mixed'],
+            ['Monogram', 'Monogram Workwear Jacket', 'Monogram', false, 'mixed'],
+            ['Chasy', 'Trousers ChasyExtra', 'Chasy', false, 'mixed'],
             ['Louis Junior Spikes', 'Louis Junior Spikes Sneakers', 'Louis Junior Spikes', false, 'possible_model:Louis Junior Spikes'],
             ['Regular Tapered Fit', 'Regular Tapered Fit Jeans', 'Regular Tapered Fit', false, 'mixed'],
             ['Oxford', 'Oxford Shirt', 'Oxford', false, 'mixed'],
