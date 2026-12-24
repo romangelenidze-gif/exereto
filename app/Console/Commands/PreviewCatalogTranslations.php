@@ -22,6 +22,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[Signature('translations:preview-gemini {feed}
     {--run-free : Send one batch on the configured free project}
     {--show : Replay the last saved batch offline}
+    {--show-review= : List current review entries from the last N processed batches}
     {--retry-last : Translate the same saved inputs again with --run-free}
     {--recheck : Recalculate flags on the last batch offline}
     {--publish-last : Publish unflagged titles offline}
@@ -39,10 +40,11 @@ class PreviewCatalogTranslations extends Command
         $publish = $this->option('publish-last');
         $queue = $this->option('queue-last');
         $process = $this->option('process-next');
+        $review = $this->option('show-review');
         if ($this->option('second-pass') && ! $process) {
             return self::INVALID;
         }
-        if (count(array_filter([$publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show')])) > 1
+        if (count(array_filter([$publish, $queue, $process, $this->option('recheck'), $this->option('retry-last'), $this->option('show'), $review !== null])) > 1
             || ($process && ! $this->option('run-free'))) {
             return self::INVALID;
         }
@@ -53,6 +55,13 @@ class PreviewCatalogTranslations extends Command
         if (! preg_match('/^[a-z0-9_-]+$/D', $feed) || ($this->option('show') && $this->option('run-free'))
             || ($this->option('retry-last') && ! $this->option('run-free'))) {
             return self::INVALID;
+        }
+        if ($review !== null) {
+            if ($this->option('run-free') || ! preg_match('/^[1-9][0-9]*$/D', $review)) {
+                return self::INVALID;
+            }
+
+            return $this->showReview($feed, (int) $review);
         }
         $lock = Cache::lock('translations:pilot:ka-v2', 600);
         if (! $lock->get()) {
@@ -168,6 +177,37 @@ class PreviewCatalogTranslations extends Command
         } finally {
             $lock->release();
         }
+    }
+
+    private function showReview(string $feed, int $limit): int
+    {
+        $disk = Storage::disk('local');
+        $files = array_filter($disk->files("translations/bilingual-v1/{$feed}/processed"), static fn (string $file): bool => str_ends_with($file, '.json'));
+        sort($files);
+        $files = array_slice($files, -$limit);
+        $shown = [];
+        foreach ($files as $file) {
+            $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
+            $sources = [];
+            foreach ($batch as $item) {
+                foreach (['ka', 'ru'] as $locale) {
+                    $sources[CatalogTitleMemory::identity($feed, $item['sku'], $locale)] = $item['input']['source'];
+                }
+            }
+            $rows = DB::table('catalog_title_memories')->whereIn('current_key', array_keys($sources))
+                ->where('status', 'review')->orderBy('id')->get();
+            foreach ($rows as $row) {
+                if ($sources[$row->current_key] !== $row->source || isset($shown[$row->current_key])) {
+                    continue;
+                }
+                $shown[$row->current_key] = true;
+                $this->line(json_encode([$row->locale, $row->source, $row->title, json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR)],
+                    JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+            }
+        }
+        $this->info('Batches='.count($files).' Review='.count($shown).' Requests=0');
+
+        return self::SUCCESS;
     }
 
     /**

@@ -45,6 +45,12 @@ class CatalogGeminiPreviewTest extends TestCase
             ->expectsOutputToContain('Published=1 Requests=2 Queued=1')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
+        $report = 'translations:preview-gemini demo --show-review=4';
+        $this->artisan($report)->expectsOutputToContain($ru)
+            ->expectsOutput('Batches=1 Review=1 Requests=0')->assertSuccessful();
+        $this->artisan($report.' --run-free')->assertExitCode(2);
+        DB::table('catalog_title_memories')->where('locale', 'ru')->update(['status' => 'confirmed']);
+        $this->artisan($report)->expectsOutput('Batches=1 Review=0 Requests=0')->assertSuccessful();
         Http::assertSentCount(2);
         Sleep::fake(false);
     }
