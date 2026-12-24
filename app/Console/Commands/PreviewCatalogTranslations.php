@@ -34,6 +34,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--queue-last : Queue flagged titles offline}
     {--process-next : With --run-free publish and queue one new batch}
     {--retry-review : Preview pending reviews or retry once with --process-next --run-free --second-pass}
+    {--review-names : Reuse paired mixed drafts for name confirmation only, without generating translations}
     {--recover-last-review : Publish only clean missing sibling titles from the last processed review batch offline}
     {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
 #[Description('Preview KA/RU titles or explicitly publish and route them for review')]
@@ -89,7 +90,11 @@ class PreviewCatalogTranslations extends Command
         $queue = $this->option('queue-last');
         $process = $this->option('process-next');
         $review = $this->option('show-review');
-        $retryReview = $this->option('retry-review');
+        $namesOnly = $this->option('review-names');
+        if ($namesOnly && $this->option('retry-review')) {
+            return self::INVALID;
+        }
+        $retryReview = $this->option('retry-review') || $namesOnly;
         $window = $this->option('window');
         if ($window && ($recover || $publish || $queue || $review !== null || $retryReview || $this->option('show')
             || $this->option('retry-last') || $this->option('recheck')
@@ -134,7 +139,11 @@ class PreviewCatalogTranslations extends Command
         try {
             $disk = Storage::disk('local');
             $directory = 'translations/bilingual-v1/'.$feed;
-            $pending = $directory.($retryReview ? '/retry.batch' : '/pending.batch');
+            $pending = $directory.match (true) {
+                $namesOnly => '/names.batch',
+                $retryReview => '/retry.batch',
+                default => '/pending.batch',
+            };
             if ($window && ! $process && $disk->exists($pending)) {
                 $this->line("Feed={$feed} Pending=1");
 
@@ -192,15 +201,18 @@ class PreviewCatalogTranslations extends Command
                 return $this->displayRows($batch, 0);
             }
             $inputs = $this->withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
-            if ($recheck) {
+            if ($recheck || $namesOnly) {
                 foreach ($batch as $i => $item) {
                     $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $item['result']);
+                    if ($namesOnly && ! $this->canConfirmNames($batch[$i]['result'], $item['before'])) {
+                        throw new RuntimeException('Draft no longer eligible for name confirmation.');
+                    }
                     if ($recover) {
                         $batch[$i]['locales'] = array_values(array_diff(['ka', 'ru'], $item['locales'] ?? ['ka', 'ru']));
                     }
                 }
 
-                if ($resume) {
+                if ($resume || $namesOnly) {
                     return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 0);
                 }
                 if ($publish || $queue || $recover) {
@@ -437,6 +449,22 @@ class PreviewCatalogTranslations extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * @param  array<string,array{title:string,flags:list<string>}>  $results
+     * @param  array<string,string>  $drafts
+     */
+    private function canConfirmNames(array $results, array $drafts): bool
+    {
+        foreach (['ka', 'ru'] as $locale) {
+            if (! CatalogTitleReviewer::isNameCheck($results[$locale]['flags'])
+                || $results[$locale]['title'] !== $drafts[$locale]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @param array<int|string,bool> $seen
      * @return list<array<string,mixed>>
      */
@@ -455,7 +483,12 @@ class PreviewCatalogTranslations extends Command
         $write = $window && $this->option('process-next');
         $query = FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
             ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path']);
-        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, &$seen, &$batch): bool {
+        $namesOnly = $this->option('review-names');
+        if ($namesOnly) {
+            $query->whereIn('sku', DB::table('catalog_title_memories')->select('sku')->where('feed', $feed)
+                ->whereNotNull('current_key')->whereNull('editor_id')->where('status', 'review')->where('locale', 'ka'));
+        }
+        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, &$seen, &$batch): bool {
             $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
                 ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
             $productsById = $products->keyBy('id');
@@ -471,8 +504,11 @@ class PreviewCatalogTranslations extends Command
                     }
                     if ($retryReview) {
                         if ($row && $row->status === 'review' && $row->source === $product->name
-                            && $row->editor_id === null && ! isset($seen[$row->id])
-                            && ! in_array('manual', json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR), true)) {
+                            && $row->editor_id === null && ! isset($seen[$row->id])) {
+                            $reasons = json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR);
+                            if (in_array('manual', $reasons, true) || ($namesOnly && $reasons !== ['mixed'])) {
+                                continue;
+                            }
                             $eligible[$product->id][$locale] = $row->title;
                             $revisions[$product->id][$locale] = $row->id;
                         }
@@ -490,6 +526,16 @@ class PreviewCatalogTranslations extends Command
                 }
             }
             $glossary = $published = 0;
+            $nameInputs = [];
+            if ($namesOnly) {
+                $pairs = [];
+                foreach ($eligible as $id => $titles) {
+                    if (count($titles) === 2) {
+                        $pairs[] = ['sku' => $productsById[$id]->sku, 'input' => ['id' => $id] + $this->translationInput($productsById[$id])];
+                    }
+                }
+                $nameInputs = array_column($this->withTerms($pairs, $dictionary, true), null, 'id');
+            }
             foreach ($productsById as $id => $product) {
                 if ($window) {
                     if ($glossary + count($matches[$id] ?? []) > 2 * self::SIZE) {
@@ -528,9 +574,21 @@ class PreviewCatalogTranslations extends Command
                 if (isset($seen[$fingerprint]) || mb_strlen($input['source']) > 300) {
                     continue;
                 }
-                $seen[$fingerprint] = true;
-                $batch[] = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
+                $entry = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
                     'before' => $before, 'locales' => $locales, 'revisions' => $revisions[$id] ?? []];
+                if ($namesOnly) {
+                    if (! isset($nameInputs[$id])) {
+                        continue;
+                    }
+                    $pair = array_map(static fn (string $title): array => ['title' => $title, 'flags' => ['mixed']], $before);
+                    $checked = app(CatalogTitleTranslator::class)->recheckPair($nameInputs[$id], $pair);
+                    if (! $this->canConfirmNames($checked, $before)) {
+                        continue;
+                    }
+                    $entry['result'] = $checked;
+                }
+                $seen[$fingerprint] = true;
+                $batch[] = $entry;
                 if (count($batch) === self::SIZE) {
                     break;
                 }

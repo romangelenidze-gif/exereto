@@ -5,6 +5,32 @@ namespace App\Services\Feeds;
 final class CatalogNameRecognizer
 {
     /**
+     * A Greek description can surround a single Latin model and article block.
+     * Inspect it before masking the catalog model, which may be the numeric suffix.
+     *
+     * @param  list<string>  $terms
+     */
+    public function structuredName(string $source, string $ka, string $ru, array $terms): ?string
+    {
+        if (! preg_match('~\p{Greek}{3}~u', $source)) {
+            return null;
+        }
+        $name = $this->latinSpan($ka);
+        if ($name === null || $name !== $this->latinSpan($ru) || $this->containsDescription($name, $terms)) {
+            return null;
+        }
+        $outside = preg_replace('~(?<![\pL\pN-])'.preg_quote($name, '~').'(?![\pL\pN-])~u', ' ', $source, -1, $matches);
+        if ($matches !== 1 || preg_match('~\p{Latin}~u', $outside)) {
+            return null;
+        }
+        if (preg_match('~\d{3,}|[A-Z]\d+[A-Z-]|^[A-Z]-\p{Lu}\p{Ll}+|^[A-Z]{3,}$~u', $name)) {
+            return preg_replace('~ (?:[A-Z0-9-]*\d[A-Z0-9-]*)(?: [A-Z0-9-]+)*$~D', '', $name);
+        }
+
+        return null;
+    }
+
+    /**
      * The same intact source span must account for all remaining Latin words in both titles.
      *
      * @param  list<string>  $terms
@@ -43,7 +69,7 @@ final class CatalogNameRecognizer
             return null;
         }
         $span = $matches[0][0];
-        $word = '(?:\p{Lu}[\p{Latin}0-9]*|[0-9]+|of|de|the|by)';
+        $word = '(?:\p{Lu}[\p{Latin}0-9]*|[0-9][A-Z0-9]*|of|de|the|by)';
 
         return preg_match("~^(?:x )?\p{Lu}[\p{Latin}0-9]*(?:(?: +| *[:+] *|[’'.-]){$word}){0,7}$~uD", $span) ? $span : null;
     }

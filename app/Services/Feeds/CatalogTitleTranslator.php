@@ -223,7 +223,9 @@ Optional editor_terms are suggestions for the description without the brand, key
 Check them against the source independently. Never infer additional facts from a suggestion.
 Keep the brand first if it starts the source. Never guess a product type from a model name alone.
 Write a redundant repeated brand only once. Preserve model names, codes and their repetitions,
-except for a redundant copy of the model code after the color code and four-digit frame size in eyewear.
+except for a redundant copy of the model code after the color code and frame size in eyewear.
+Keep the complete eyewear model, color code and size together, including the literal size ONE SIZE.
+In Russian, match the color to the noun even after identifiers (очки черные, оправа черная).
 Distinguish sweatshirt from sweater, quilted construction from a printed pattern, and puffer from down filling.
 Use სწორი ჭრის for straight fit, თავისუფალი ჭრის for relaxed fit, and შალის ნარევის for wool blend.
 Fit descriptors are not model names. For Regular Tapered Fit jeans use
@@ -245,10 +247,10 @@ PROMPT;
                     throw new RuntimeException('Invalid bilingual translation.');
                 }
                 $title = trim($row[$locale]);
-                $flags = $this->previewFlags($item, $title, $locale, $row['review']);
+                $flags = $row['review'] ? ['ambiguous'] : [];
                 $results[$item['id']][$locale] = compact('title', 'flags');
             }
-            $results[$item['id']] = $this->classifyRetainedName($item, $results[$item['id']]);
+            $results[$item['id']] = $this->recheckPair($item, $results[$item['id']]);
         }
 
         return $results;
@@ -260,8 +262,15 @@ PROMPT;
      */
     public function previewFlags(array $item, string $title, string $locale, bool $review): array
     {
-        $comparison = $this->comparisonSource($item['source'], $item['brand'], $title);
-        $flags = $this->signals($comparison, $title, $item['brand'], $item['model'], $locale);
+        $optical = OpticalTitle::parse($item['source'], $item['brand']);
+        $comparison = $optical?->comparisonSource($title) ?? $item['source'];
+        $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
+        if ($optical && ! $optical->intact($title)) {
+            $flags[] = 'optical_identifiers';
+        }
+        if ($optical && $locale === 'ru' && $optical->agreeColor($title) !== $title) {
+            $flags[] = 'agreement';
+        }
         if ($item['brand'] !== '' && preg_match_all($this->identifierPattern($item['brand']), $title) > 1) {
             $flags[] = 'duplicate_brand';
         }
@@ -311,6 +320,10 @@ PROMPT;
      */
     public function recheckPair(array $item, array $results): array
     {
+        $optical = OpticalTitle::parse($item['source'], $item['brand']);
+        if ($optical) {
+            $results['ru']['title'] = $optical->agreeColor($results['ru']['title']);
+        }
         foreach (['ka', 'ru'] as $locale) {
             $saved = $results[$locale];
             $results[$locale]['flags'] = $this->previewFlags(
@@ -337,15 +350,15 @@ PROMPT;
         $source = $item['source'];
         $ka = $results['ka']['title'];
         $ru = $results['ru']['title'];
-        foreach ([$item['brand'], $item['model']] as $identifier) {
-            if ($identifier !== '') {
-                $pattern = $this->identifierPattern($identifier);
-                $source = preg_replace($pattern, ' | ', $source);
-                $ka = preg_replace($pattern, ' | ', $ka);
-                $ru = preg_replace($pattern, ' | ', $ru);
-            }
+        $terms = array_keys($item['terms'] ?? []);
+        $brand = $this->identifierPattern($item['brand']);
+        $brandPresent = preg_match($brand, $source);
+        [$source, $ka, $ru] = preg_replace($brand, ' | ', [$source, $ka, $ru]);
+        $name = $brandPresent ? $this->names->structuredName($source, $ka, $ru, $terms) : null;
+        if ($item['model'] !== '') {
+            [$source, $ka, $ru] = preg_replace($this->identifierPattern($item['model']), ' | ', [$source, $ka, $ru]);
         }
-        $name = $this->names->sharedName($source, $item['brand'], $ka, $ru, array_keys($item['terms'] ?? []));
+        $name ??= $this->names->sharedName($source, $item['brand'], $ka, $ru, $terms);
         if ($name === null) {
             return $results;
         }
@@ -354,28 +367,6 @@ PROMPT;
         }
 
         return $results;
-    }
-
-    private function comparisonSource(string $source, string $brand, string $title): string
-    {
-        if ($brand === '' || preg_match_all($this->identifierPattern($brand), $source) !== 2) {
-            return $source;
-        }
-
-        // Optical feeds can echo the model after the complete model/color/size block.
-        $pattern = '~\A'.preg_quote($brand, '~').'\s+(?:ΓΥΑΛΙΑ ΗΛΙΟΥ|ΣΚΕΛΕΤΟΣ ΟΡΑΣΕΩΣ)\s+'.preg_quote($brand, '~')
-            .'\s+(?:[A-Z]+\s+)*(?<block>(?<model>(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]+) [A-Z0-9]+(?:/[A-Z0-9]+)? \d{4})'
-            .' (?<echo>\k<model>)(?:\s+\p{Greek}+)*\z~u';
-        if (! preg_match($pattern, $source, $matches, PREG_OFFSET_CAPTURE)) {
-            return $source;
-        }
-        [$echo, $offset] = $matches['echo'];
-        if (preg_match_all($this->identifierPattern($echo), $title) !== 1
-            || ! preg_match('~(?<!\S)'.preg_quote($matches['block'][0], '~').'(?!\S)~u', $title)) {
-            return $source;
-        }
-
-        return substr_replace($source, '', $offset - 1, strlen($echo) + 1);
     }
 
     private function matchesNumbers(string $source, string $title): bool

@@ -77,6 +77,32 @@ class CatalogTranslationRotationTest extends TestCase
         }
     }
 
+    public function test_optical_titles_preserve_sizes_and_numeric_models_and_agree_with_the_russian_noun(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['ΣΚΕΛΕΤΟΣ ΟΡΑΣΕΩΣ', '7146 6279 5517', 'оправа для очков', 'зеленый', 'зеленая'],
+            ['ΓΥΑΛΙΑ ΗΛΙΟΥ', '2169 300689 5717', 'солнцезащитные очки', 'бронзовый', 'бронзовые'],
+            ['ΓΥΑΛΙΑ ΗΛΙΟΥ', 'IK22601 A ONE SIZE', 'солнцезащитные очки', 'черный', 'черные'],
+        ] as [$type, $block, $noun, $color, $expected]) {
+            $model = explode(' ', $block)[0];
+            $item = ['source' => "PLAY $type PLAY $block $model Μαύρο", 'brand' => 'PLAY', 'model' => $model];
+            $pair = [
+                'ka' => ['title' => "PLAY სათვალე $block შავი", 'flags' => []],
+                'ru' => ['title' => "PLAY $noun $block $color", 'flags' => []],
+            ];
+            $checked = $translator->recheckPair($item, $pair);
+            $this->assertSame("PLAY $noun $block $expected", $checked['ru']['title']);
+            $this->assertSame([], $checked['ru']['flags']);
+            $this->assertSame([], $checked['ka']['flags']);
+        }
+        foreach (['IK22601 A', 'IK22601 B ONE SIZE', 'IK22602 A ONE SIZE'] as $damaged) {
+            $this->assertContains('optical_identifiers', $translator->previewFlags($item, "PLAY $noun $damaged черные", 'ru', false));
+        }
+        $item['source'] = 'PLAY ΓΥΑΛΙΑ ΗΛΙΟΥ PLAY JUNIOR IK22601 A ONE SIZE IK22601 Μαύρο';
+        $this->assertContains('optical_identifiers', $translator->previewFlags($item, $checked['ru']['title'], 'ru', false));
+    }
+
     public function test_preview_does_not_publish_and_execution_requires_configuration_and_a_completed_sync(): void
     {
         Http::fake();

@@ -58,6 +58,45 @@ class CatalogGeminiPreviewTest extends TestCase
         Sleep::fake(false);
     }
 
+    public function test_name_review_reuses_both_current_drafts_once_and_only_publishes_exact_confirmations(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        $ka = 'PLAY Arizona Eva 1015471 ვარდისფერი ჩუსტები';
+        $ru = 'Тапочки PLAY Arizona Eva 1015471 розовые';
+        DB::table('feed_products')->update(['name' => 'Παντόφλες PLAY Arizona Eva 1015471 Ροζ']);
+        foreach (FeedProduct::all() as $product) {
+            $memory->propose($product, 'ka', $ka, ['mixed']);
+            if ($product->sku !== 'S0') {
+                $memory->propose($product, 'ru', $ru, match ($product->sku) {
+                    'S1' => ['manual'],
+                    'S2' => ['mixed', 'ambiguous'],
+                    default => ['mixed'],
+                });
+            }
+        }
+        Http::fake(function (Request $request) use ($ka, $ru) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertSame([$ka, $ru], array_column($payload, 'candidate'));
+            $this->assertSame(['confirm_proper_name', 'confirm_proper_name'], array_column($payload, 'requested_action'));
+            $rows = [
+                ['id' => 1, 'decision' => 'confirm_proper_name', 'title' => $ka],
+                ['id' => 2, 'decision' => 'confirm_proper_name', 'title' => $ru.'!'],
+            ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $command = 'translations:preview-gemini demo --review-names';
+        $this->artisan($command)->expectsOutputToContain('Rows=1 Requests=0')->assertSuccessful();
+        $this->artisan($command.' --run-free --process-next')->assertExitCode(2);
+        Http::assertNothingSent();
+        $run = $command.' --run-free --process-next --second-pass';
+        $this->artisan($run)->expectsOutputToContain('Published=1 Requests=1 Queued=0')->assertSuccessful();
+        $this->artisan($run)->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'locale' => 'ru', 'status' => 'review', 'title' => $ru]);
+    }
+
     public function test_archived_mixed_titles_can_be_routed_to_name_review_offline_without_publishing(): void
     {
         $source = 'PLAY Ανδρικό Molecule 01 + Cistus';
@@ -342,6 +381,7 @@ class CatalogGeminiPreviewTest extends TestCase
     {
         $translator = app(CatalogTitleTranslator::class);
         foreach ([
+            ['лиоцелл', 'из лиоцелла', 'без лиоцелла'],
             ['кошелёк', 'набор с КОШЕЛЬКОМ', 'набор с кошелькомодом'],
             ['платье', 'комплект с платьем', 'комплект с плащом'],
             ['спортивная куртка', 'со спортивной курткой', 'со спортивным курткой'],
@@ -404,6 +444,39 @@ class CatalogGeminiPreviewTest extends TestCase
             $this->assertContains($flag, $checked['ru']['flags']);
             $this->assertSame(['mixed'], $checked['ka']['flags']);
         }
+    }
+
+    public function test_greek_descriptions_with_an_intact_article_block_request_name_confirmation_only(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['Arizona Eva 1015471', '1015471', 'Arizona Eva'],
+            ['Arizona Big Buckle Eva 1029651', '', 'Arizona Big Buckle Eva'],
+            ['New 87781 D', '', 'New'],
+            ['J Eclyper J65LRF 0BCKC C0817 D', 'J65LRF', 'J Eclyper'],
+            ['MI08-BRYAN-06', '', 'MI08-BRYAN-06'],
+            ['H-Hyde-BIB-264', '', 'H-Hyde-BIB-264'],
+            ['H-Phillipson', '', 'H-Phillipson'],
+            ['FOX', '', 'FOX'],
+            ['Leather 1015471', '', null],
+            ['Unclear Words', '', null],
+        ] as [$block, $model, $expected]) {
+            $item = ['source' => "Παντόφλες PLAY $block Μαύρο", 'brand' => 'PLAY', 'model' => $model];
+            $pair = [
+                'ka' => ['title' => "PLAY $block შავი ჩუსტები", 'flags' => []],
+                'ru' => ['title' => "Тапочки PLAY $block черные", 'flags' => []],
+            ];
+            $checked = $translator->recheckPair($item, $pair);
+            foreach (['ka', 'ru'] as $locale) {
+                $this->assertSame([$expected ? "possible_model:$expected" : 'mixed'], $checked[$locale]['flags'], $block);
+            }
+        }
+        $item['source'] = 'Παντόφλες PLAY Arizona 1015471 Μαύρο';
+        $pair['ka']['title'] = 'PLAY Arizona 1015471 შავი ჩუსტები';
+        $pair['ru']['title'] = 'Тапочки PLAY Madrid 1015471 черные';
+        $this->assertSame(['mixed'], $translator->recheckPair($item, $pair)['ka']['flags']);
+        $pair['ru']['title'] = 'Тапочки PLAY Arizona 1015472 черные';
+        $this->assertContains('numbers', $translator->recheckPair($item, $pair)['ru']['flags']);
     }
 
     public function test_bilingual_name_hints_preserve_review_and_do_not_hide_untranslated_terms(): void
