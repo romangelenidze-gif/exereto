@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleTranslator;
+use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\GeminiPilotClient;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Symfony\Component\Console\Output\OutputInterface;
+
+#[Signature('translations:preview-gemini {feed} {--run-free : Send one batch on the configured free project} {--show : Replay the last saved batch offline}')]
+#[Description('Preview unresolved KA/RU titles without publishing or modifying the review queue')]
+class PreviewCatalogTranslations extends Command
+{
+    private const SIZE = 20;
+
+    public function handle(CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): int
+    {
+        $feed = $this->argument('feed');
+        if (! preg_match('/^[a-z0-9_-]+$/D', $feed) || ($this->option('show') && $this->option('run-free'))) {
+            return self::INVALID;
+        }
+        $lock = Cache::lock('translations:pilot:ka-v2', 600);
+        if (! $lock->get()) {
+            $this->error('Another translation pilot is running.');
+
+            return self::FAILURE;
+        }
+        try {
+            $disk = Storage::disk('local');
+            $directory = 'translations/bilingual-v1/'.$feed;
+            $seen = [];
+            $last = [];
+            $files = $disk->files($directory);
+            sort($files);
+            foreach ($files as $file) {
+                if (! str_ends_with($file, '.json')) {
+                    continue;
+                }
+                $last = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
+                foreach ($last as $row) {
+                    $seen[$row['fingerprint']] = true;
+                }
+            }
+            if ($this->option('show')) {
+                return $this->displayRows($last, 0);
+            }
+            $batch = $this->selectBatch($feed, $seen, $dictionary, $localizer);
+            if (! $batch || ! $this->option('run-free')) {
+                return $this->displayRows($batch, 0);
+            }
+            $key = trim((string) config('services.gemini.api_key'));
+            if ($key === '') {
+                throw new RuntimeException('GEMINI_API_KEY is missing.');
+            }
+            $results = $translator->bilingualPreview(array_column($batch, 'input'), $key);
+            foreach ($batch as $i => $item) {
+                $batch[$i]['result'] = $results[$item['input']['id']];
+            }
+            $path = $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
+            if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
+                throw new RuntimeException('Could not save preview.');
+            }
+
+            return $this->displayRows($batch, 1);
+        } catch (RuntimeException|\JsonException $error) {
+            $this->error($error->getMessage());
+
+            return self::FAILURE;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** @param array<string,bool> $seen
+     * @return list<array<string,mixed>>
+     */
+    private function selectBatch(string $feed, array $seen, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer): array
+    {
+        $terms = [];
+        foreach (['ka', 'ru'] as $locale) {
+            $terms[$locale] = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
+                ->pluck('text_'.$locale, 'source_text')->filter()->all();
+            if (! $terms[$locale]) {
+                throw new RuntimeException('Import both glossaries first.');
+            }
+        }
+        $batch = [];
+        FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
+            ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path'])
+            ->chunkById(250, function ($products) use ($feed, $dictionary, $localizer, $terms, &$seen, &$batch): bool {
+                $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
+                    ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->pluck('sku')->flip();
+                $inputs = [];
+                foreach ($products as $product) {
+                    if (! $known->has($product->sku)) {
+                        $inputs[$product->id] = ['title' => $product->name];
+                    }
+                }
+                $productsById = $products->keyBy('id');
+                $eligible = [];
+                foreach ($terms as $locale => $map) {
+                    $cards = $localizer->localizeCardTitles($inputs, $locale);
+                    foreach ($cards as $id => $card) {
+                        $reason = $dictionary->assessTitle($productsById[$id], $card['title'], $locale, $map)['reason'];
+                        if (! in_array($reason, ['missing_phrase', 'multiple_fragments', 'agreement'], true)) {
+                            unset($inputs[$id]);
+
+                            continue;
+                        }
+                        $eligible[$id][$locale] = $card['title'];
+                    }
+                }
+                foreach (array_keys($inputs) as $id) {
+                    $product = $productsById[$id];
+                    $model = (string) $product->model_code;
+                    $input = [
+                        'source' => html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                        'brand' => trim((string) $product->brand),
+                        'model' => str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX) ? '' : $model,
+                        'category' => mb_substr((string) $product->category_path, 0, 160),
+                    ];
+                    $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
+                    if (isset($seen[$fingerprint]) || mb_strlen($input['source']) > 300) {
+                        continue;
+                    }
+                    $seen[$fingerprint] = true;
+                    $batch[] = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input, 'before' => $eligible[$id]];
+                    if (count($batch) === self::SIZE) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+
+        return $batch;
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private function displayRows(array $rows, int $requests): int
+    {
+        $flagged = 0;
+        foreach ($rows as $row) {
+            $result = $row['result'] ?? null;
+            if ($result && ($result['ka']['flags'] || $result['ru']['flags'])) {
+                $flagged++;
+            }
+            $this->line(json_encode(['sku' => $row['sku'], 'source' => $row['input']['source'], 'before' => $row['before'], 'result' => $result],
+                JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+        }
+        $this->info('Rows='.count($rows)." Requests={$requests} Flagged={$flagged} Published=0");
+
+        return self::SUCCESS;
+    }
+}
