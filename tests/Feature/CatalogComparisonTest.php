@@ -24,7 +24,8 @@ class CatalogComparisonTest extends TestCase
         parent::setUp();
         config(['scout.driver' => 'meilisearch', 'scout.meilisearch.host' => 'http://example.test', 'home_categories.feeds' => []]);
         $this->index = $this->createMock(Indexes::class);
-        $this->tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $this->tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
+        $this->tiles->method('meiliClient')->willReturn($this->createStub(Client::class));
         $this->tiles->method('meiliIndex')->willReturn($this->index);
         $this->app->instance(FeedCategoryTiles::class, $this->tiles);
     }
@@ -196,7 +197,7 @@ class CatalogComparisonTest extends TestCase
         $client = $this->createMock(Client::class);
         $buckets = array_fill(0, 12, ['estimatedTotalHits' => 0]);
         $buckets[0]['estimatedTotalHits'] = 1;
-        $client->expects($this->exactly(2))->method('multiSearch')->willReturn(['results' => $buckets], []);
+        $client->expects($this->exactly(4))->method('multiSearch')->willReturn([], ['results' => $buckets], [], []);
         $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
         $tiles->method('meiliIndex')->willReturn($this->index);
         $tiles->method('meiliClient')->willReturn($client);

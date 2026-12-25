@@ -185,6 +185,35 @@ trait BuildsCatalogFacets
         return ['root_slug' => $root, 'chain_slugs' => $chainSlugs];
     }
 
+    /**
+     * @param  array<string,list<string>>  $groups
+     * @return array<string,array<string,mixed>>
+     */
+    private function groupedFacetResults(string $text, array $groups): array
+    {
+        if (count($groups) < 2) {
+            return [];
+        }
+
+        try {
+            $index = (new FeedProduct)->searchableAs();
+            $queries = [];
+            foreach ($groups as $condition => $facets) {
+                $queries[] = (new SearchQuery)->setIndexUid($index)->setQuery($text)
+                    ->setFilter([$condition])->setFacets($facets)->setMatchingStrategy('all')->setLimit(0);
+            }
+            $results = $this->meiliClient()->multiSearch($queries)['results'] ?? [];
+            if (! array_is_list($results) || count($results) !== count($groups)) {
+                return [];
+            }
+
+            return array_filter(array_combine(array_keys($groups), $results),
+                static fn (mixed $result): bool => is_array($result['facetDistribution'] ?? null));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
     private function computeMeiliFacets(CatalogIndexQuery $query, array $filters, array $profile): ?array
     {
         if (! $this->isMeiliReady()) {
@@ -212,11 +241,17 @@ trait BuildsCatalogFacets
             $dist = [];
             $priceStats = null;
             $tileCounts = null;
-            $index = $this->meiliIndex();
+            $requested = $groups;
             foreach ($groups as $condition => $facets) {
-                $res = $index->search($query->text, [
-                    'filter' => $condition, 'facets' => in_array('category_slugs', $facets, true)
-                        ? array_values(array_unique([...$facets, 'gender', 'discount_percent'])) : $facets,
+                if (in_array('category_slugs', $facets, true)) {
+                    $requested[$condition] = array_values(array_unique([...$facets, 'gender', 'discount_percent']));
+                }
+            }
+            $results = $this->groupedFacetResults($query->text, $requested);
+            $index = null;
+            foreach ($groups as $condition => $facets) {
+                $res = $results[$condition] ?? ($index ??= $this->meiliIndex())->search($query->text, [
+                    'filter' => $condition, 'facets' => $requested[$condition],
                     'matchingStrategy' => 'all', 'limit' => 0,
                 ]);
                 $distribution = $this->extractFacetDistribution($res);

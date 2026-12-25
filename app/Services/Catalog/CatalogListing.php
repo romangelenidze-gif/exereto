@@ -32,7 +32,7 @@ final readonly class CatalogListing
         if ($query !== '' || $compareOnly) {
             $base = $this->tiles->searchBaseQuery($query, $compareOnly);
 
-            return $this->page($base, $params, self::searchPrefix($query, $compareOnly, $signature));
+            return $this->page($base, $params, self::searchPrefix($query, $compareOnly, $signature), $query === '');
         }
 
         // Spec tags only exist in the index. Keep tagged searches on its filtered results.
@@ -43,7 +43,7 @@ final readonly class CatalogListing
             }
         }
 
-        return $this->page($this->tiles->searchBaseQuery(''), $params, self::searchPrefix('', false, $signature));
+        return $this->page($this->tiles->searchBaseQuery(''), $params, self::searchPrefix('', false, $signature), true);
     }
 
     public static function searchPrefix(string $query, bool $compareOnly, string $signature): string
@@ -62,11 +62,12 @@ final readonly class CatalogListing
         return md5(json_encode($this->tiles->normalizeFiltersForCache($params->filters)));
     }
 
-    private function page(Builder $base, CatalogFilters $params, string $prefix): CatalogPage
+    private function page(Builder $base, CatalogFilters $params, string $prefix, bool $landing = false): CatalogPage
     {
         $filtered = $this->tiles->applyUserFilters($base, $params->filters);
         [$products, $total] = $this->tiles->paginateGroupedCards(
-            $filtered, $params->filters['sort'], $params->page, $params->perPage, $prefix
+            $filtered, $params->filters['sort'], $params->page, $params->perPage, $prefix,
+            shareRows: $landing && ! $params->hasConstraints() && $params->filters['sort'] === 'relevance'
         );
 
         return new CatalogPage($products, $total, $params);

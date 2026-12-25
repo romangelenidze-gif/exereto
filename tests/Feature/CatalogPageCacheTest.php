@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
 
@@ -38,9 +39,10 @@ class CatalogPageCacheTest extends TestCase
         ]);
     }
 
-    private function tiles(Indexes $index): FeedCategoryTiles
+    private function tiles(Indexes $index, ?Client $client = null): FeedCategoryTiles
     {
-        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex'])->getMock();
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
+        $tiles->method('meiliClient')->willReturn($client ?? $this->createStub(Client::class));
         $tiles->method('meiliIndex')->willReturn($index);
 
         return $tiles;
@@ -73,6 +75,7 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame('ru', app()->getLocale());
 
         Cache::forever('catalog:version', 8);
+        Cache::forever('titles:version:ru', 'new-titles');
         foreach (['en', 'ru', 'ka', 'el'] as $locale) {
             app()->setLocale($locale);
             foreach ([false, true] as $compare) {
@@ -165,22 +168,31 @@ class CatalogPageCacheTest extends TestCase
     {
         $requests = [];
         $index = $this->createMock(Indexes::class);
-        $index->expects($this->exactly(2))->method('search')->willReturnCallback(
-            function (string $q, array $params) use (&$requests): array {
-                $requests[] = $params;
-                if ($params['facets'] === ['brand']) {
-                    return ['facetDistribution' => ['brand' => ['Adidas' => 3, 'Nike' => 7]]];
+        $index->expects($this->never())->method('search');
+        $client = $this->createMock(Client::class);
+        $client->expects($this->once())->method('multiSearch')->willReturnCallback(
+            function (array $queries) use (&$requests): array {
+                foreach ($queries as $query) {
+                    $params = $query->toArray();
+                    $params['filter'] = $params['filter'][0];
+                    $requests[] = $params;
                 }
 
-                return ['facetDistribution' => [
-                    'feed' => ['modivo' => 3], 'category_slugs' => ['clothing' => 3],
-                    'gender' => ['kids' => 1], 'discount_percent' => ['0' => 2, '25' => 1],
-                ], 'facetStats' => ['price' => ['min' => 10, 'max' => 10]]];
+                return ['results' => [
+                    ['facetDistribution' => ['brand' => ['Adidas' => 3, 'Nike' => 7]]],
+                    ['facetDistribution' => [
+                        'feed' => ['modivo' => 3], 'category_slugs' => ['clothing' => 3],
+                        'gender' => ['kids' => 1], 'discount_percent' => ['0' => 2, '25' => 1],
+                    ], 'facetStats' => ['price' => ['min' => 10, 'max' => 10]]],
+                ]];
             }
         );
-        $tiles = $this->tiles($index);
+        $tiles = $this->tiles($index, $client);
         $filters = ['brands' => ['Adidas']];
         $facets = $tiles->buildFacetsForSearch('', $filters);
+        $this->assertSame(['all', 'all'], array_column($requests, 'matchingStrategy'));
+        $this->assertSame([0, 0], array_column($requests, 'limit'));
+        $this->assertSame(['brand'], $requests[0]['facets']);
         $this->assertSame(['Adidas', 'Nike'], array_column($facets['brands'], 'name'));
         $this->assertSame(3, $facets['stores'][0]['count']);
         $this->assertStringNotContainsString('brand IN', $requests[0]['filter']);
@@ -190,6 +202,24 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame(['clothing' => 3, 'kids' => 1, 'sales-offers' => 1], array_column($tiles->matchingTiles($links, $facets), 'count', 'slug'));
         $this->assertSame($links, $tiles->matchingTiles($links, []));
         $this->assertSame($facets, $tiles->buildFacetsForSearch('', $filters));
+    }
+
+    public function test_incomplete_facet_group_retries_only_the_missing_distribution(): void
+    {
+        $client = $this->createMock(Client::class);
+        $client->expects($this->once())->method('multiSearch')->willReturn(['results' => [
+            ['facetDistribution' => ['brand' => ['Adidas' => 3]]],
+            ['error' => 'unavailable'],
+        ]]);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')
+            ->with('sport', $this->callback(static fn (array $params): bool => in_array('feed', $params['facets'], true)
+                && str_contains($params['filter'], 'brand IN ["Adidas"]')))
+            ->willReturn(['facetDistribution' => ['feed' => ['modivo' => 3]]]);
+
+        $facets = $this->tiles($index, $client)->buildFacetsForSearch('sport', ['brands' => ['Adidas']]);
+        $this->assertSame('Adidas', $facets['brands'][0]['name']);
+        $this->assertSame(3, $facets['stores'][0]['count']);
     }
 
     public function test_temporary_meilisearch_outage_does_not_pin_sql_fallback_for_hours(): void
