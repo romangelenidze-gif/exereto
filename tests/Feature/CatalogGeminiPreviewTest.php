@@ -19,6 +19,32 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_prompt_comparison_sends_only_one_description_twice_and_reuses_raw_answers(): void
+    {
+        Sleep::fake();
+        Storage::disk('local')->put('translations/pivot/hionidis.json', json_encode(['rows' => [[
+            'ru' => 'Мужские белые кроссовки SALOMON ACS PRO Sportstyle',
+            'after' => 'კროსოვერები SALOMON ACS PRO Sportstyle',
+        ]]]));
+        $prompts = [];
+        Http::fake(function (Request $request) use (&$prompts) {
+            $this->assertSame([['id' => 1, 'ru' => 'Мужские белые кроссовки']], json_decode($request['contents'][0]['parts'][0]['text'], true));
+            $prompts[] = $request['systemInstruction']['parts'][0]['text'];
+            $rows = [['id' => 1, 'ka' => count($prompts) === 1 ? 'კროსოვერები' : 'ბოტასები']];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:compare-prompts')->expectsOutputToContain('simple=pending')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->artisan('translations:compare-prompts --run-free')
+            ->expectsOutputToContain('simple=კროსოვერები')->expectsOutputToContain('catalog=ბოტასები')
+            ->expectsOutputToContain('saved_batch=კროსოვერები SALOMON')->expectsOutputToContain('Requests=2')->assertSuccessful();
+        $this->artisan('translations:compare-prompts --run-free')->expectsOutputToContain('Requests=0')->assertSuccessful();
+        Http::assertSentCount(2);
+        $this->assertNotSame($prompts[0], $prompts[1]);
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+    }
+
     public function test_offline_pivot_audit_restores_catalog_terms_and_checks_numbers_after_removing_the_sku(): void
     {
         Http::preventStrayRequests();
