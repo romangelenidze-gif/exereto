@@ -16,22 +16,22 @@ final class LlmStatistics
         $batches = self::recentTitleBatches();
         $time = now()->timestamp;
         $batches[] = compact('feed', 'time', 'attempts', 'dictionary', 'gemini', 'queued', 'completed');
-        Cache::put(self::TITLE_BATCHES, array_values($batches), 86400);
+        Cache::put(self::TITLE_BATCHES, array_values($batches), 7 * 86400);
     }
 
     /** @return array<int,array{feed:string,time:int,attempts:int,dictionary:int,gemini:int,queued:int,completed:bool}> */
-    private static function recentTitleBatches(): array
+    private static function recentTitleBatches(int $days = 7): array
     {
-        $cutoff = now()->timestamp - 86400;
+        $cutoff = now()->timestamp - $days * 86400;
 
         return array_filter(Cache::get(self::TITLE_BATCHES, []), static fn (array $batch): bool => $batch['time'] > $cutoff);
     }
 
     /** @return array<string,array{runs:int,errors:int,attempts:int,dictionary:int,gemini:int,queued:int,last:string,completed:bool,percent:?float}> */
-    public static function titleBatches(): array
+    public static function titleBatches(int $days = 1): array
     {
         $totals = [];
-        foreach (self::recentTitleBatches() as $batch) {
+        foreach (self::recentTitleBatches($days) as $batch) {
             $feed = $batch['feed'];
             $row = $totals[$feed] ?? ['runs' => 0, 'errors' => 0, 'attempts' => 0, 'dictionary' => 0, 'gemini' => 0, 'queued' => 0];
             $row['runs']++;

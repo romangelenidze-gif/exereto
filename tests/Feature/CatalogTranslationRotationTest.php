@@ -218,5 +218,10 @@ class CatalogTranslationRotationTest extends TestCase
         $this->travel(22)->hours();
         $this->assertSame(['second'], array_keys(LlmStatistics::titleBatches()));
         $this->assertNull(LlmStatistics::titleBatches()['second']['percent']);
+        $this->artisan('translations:rotate --report --run-free')->assertExitCode(2);
+        $this->artisan('translations:rotate --report')
+            ->expectsOutput('Feed=TOTAL Runs=2 Errors=0 Requests=2 Dictionary=1 Gemini=2 Queued=1 Review=25%')->assertSuccessful();
+        $this->travel(6)->days();
+        $this->assertSame(['second'], array_keys(LlmStatistics::titleBatches(7)));
     }
 }

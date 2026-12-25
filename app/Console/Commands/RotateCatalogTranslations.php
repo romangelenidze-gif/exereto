@@ -3,12 +3,14 @@
 namespace App\Console\Commands;
 
 use App\Services\Feeds\TranslationPilotQuota;
+use App\Services\LlmStatistics;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 
-#[Signature('translations:rotate {--run-free : Process one configured feed after a successful nightly sync}')]
+#[Signature('translations:rotate {--run-free : Process one configured feed after a successful nightly sync}
+    {--report : Show the last seven days of recorded rotation results without running a batch}')]
 #[Description('Preview bounded KA/RU translation batches for active feeds or process one feed in rotation')]
 class RotateCatalogTranslations extends Command
 {
@@ -16,6 +18,24 @@ class RotateCatalogTranslations extends Command
 
     public function handle(TranslationPilotQuota $quota): int
     {
+        if ($this->option('report')) {
+            if ($this->option('run-free')) {
+                return self::INVALID;
+            }
+            $rows = LlmStatistics::titleBatches(7);
+            $total = [];
+            foreach (['runs', 'errors', 'attempts', 'dictionary', 'gemini', 'queued'] as $field) {
+                $total[$field] = array_sum(array_column($rows, $field));
+            }
+            foreach ($rows + ['TOTAL' => $total] as $feed => $row) {
+                $titles = $row['dictionary'] + $row['gemini'] + $row['queued'];
+                $share = $titles ? round(100 * $row['queued'] / $titles, 1).'%' : '-';
+                $this->line("Feed={$feed} Runs={$row['runs']} Errors={$row['errors']} Requests={$row['attempts']}"
+                    ." Dictionary={$row['dictionary']} Gemini={$row['gemini']} Queued={$row['queued']} Review={$share}");
+            }
+
+            return self::SUCCESS;
+        }
         $active = [];
         foreach (config('feeds.feeds', []) as $feed => $settings) {
             if (($settings['enabled'] ?? false) && ! empty($settings['url'])

@@ -56,6 +56,24 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertSame(['numbers', 'ambiguous'], $translator->previewFlags($input, 'PLAY Arizona Eva тапочки 43', 'ru', true));
     }
 
+    public function test_registry_allows_intact_article_blocks_without_hiding_words_or_invented_gender(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $input = ['source' => 'Παντόφλες Birkenstock Arizona 1021704 S Καφέ', 'brand' => 'Birkenstock', 'model' => '', 'protected_name' => 'Arizona'];
+        $title = 'Тапочки Birkenstock Arizona 1021704 S, коричневые';
+        $this->assertSame([], $translator->previewFlags($input, $title, 'ru', false));
+        $this->assertContains('codes', $translator->previewFlags($input, str_replace(' S,', ' D,', $title), 'ru', false));
+        $this->assertContains('mixed', $translator->previewFlags($input, $title.' Kids', 'ru', false));
+        $this->assertContains('child_gender', $translator->previewFlags($input, $title.' для мальчиков', 'ru', false));
+        $ka = 'Birkenstock Arizona 1021704 S გოგონას ჩუსტები, ყავისფერი';
+        $this->assertContains('child_gender', $translator->previewFlags($input, $ka, 'ka', false));
+        $input['source'] .= ' Girls';
+        $this->assertSame([], $translator->previewFlags($input, $ka, 'ka', false));
+        $glasses = ['source' => 'OAKLEY ΓΥΑΛΙΑ ΗΛΙΟΥ OAKLEY HOLBROOK 0OO9102 9102D6 5718 0OO9102 Μαύρο',
+            'brand' => 'OAKLEY', 'model' => '', 'protected_name' => 'HOLBROOK'];
+        $this->assertSame([], $translator->previewFlags($glasses, 'Солнцезащитные очки OAKLEY HOLBROOK 0OO9102 9102D6 5718 черные', 'ru', false));
+    }
+
     public function test_registry_review_only_releases_unchanged_clean_pairs_on_explicit_apply(): void
     {
         Http::fake();

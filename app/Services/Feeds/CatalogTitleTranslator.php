@@ -162,6 +162,15 @@ RU;
     }
 
     /** @return list<string> */
+    private function articleSuffixes(string $title): array
+    {
+        preg_match_all('~(?<![\pL\pN-])[0-9]{4,} [A-Z](?![\pL\pN-])~u', $title, $matches);
+        sort($matches[0], SORT_STRING);
+
+        return $matches[0];
+    }
+
+    /** @return list<string> */
     public function signals(string $source, string $title, string $brand, string $model, string $locale = 'ka'): array
     {
         $flags = [];
@@ -265,14 +274,25 @@ PROMPT;
     {
         $optical = OpticalTitle::parse($item['source'], $item['brand']);
         $comparison = $optical?->comparisonSource($title) ?? $item['source'];
+        $codes = $this->codes($comparison);
+        $codesChanged = $codes !== $this->codes($title);
         $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
         if (isset($item['protected_name'])) {
+            $suffixes = $this->articleSuffixes($comparison);
+            $codesChanged = $codesChanged || $suffixes !== $this->articleSuffixes($title);
+            if ((preg_match('~\bмальчик|ბიჭ~iu', $title) && ! preg_match('~\b(?:boys?\b|αγ[οό]ρ)~iu', $comparison))
+                || (preg_match('~\bдевоч|გოგო~iu', $title) && ! preg_match('~\b(?:girls?\b|κορ[ιί]τσ)~iu', $comparison))) {
+                $flags[] = 'child_gender';
+            }
             $name = preg_quote($item['protected_name'], '~');
             $pattern = '~(?<![\pL\pN-])'.$name.'(?![\pL\pN-])~u';
             $outside = preg_replace($pattern, ' ', $title, -1, $copies);
             if ($copies !== 1 || preg_match($pattern.'i', $outside)) {
                 $flags[] = 'protected_name';
-            } elseif (in_array('mixed', $flags, true)) {
+            } elseif (! $codesChanged && in_array('mixed', $flags, true)) {
+                foreach ([...$codes, ...$suffixes] as $identifier) {
+                    $outside = preg_replace($this->identifierPattern($identifier), ' ', $outside);
+                }
                 foreach ([$item['brand'], $item['model']] as $identifier) {
                     if ($identifier !== '') {
                         $outside = preg_replace($this->identifierPattern($identifier), ' ', $outside);
@@ -317,7 +337,7 @@ PROMPT;
                 $flags[] = 'term:'.$phrase;
             }
         }
-        if ($this->codes($comparison) !== $this->codes($title)) {
+        if ($codesChanged) {
             $flags[] = 'codes';
         }
         if (($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title))
