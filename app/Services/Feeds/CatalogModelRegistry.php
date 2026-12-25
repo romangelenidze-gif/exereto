@@ -24,6 +24,46 @@ PROMPT;
 
     public function __construct(private readonly GeminiPilotClient $client) {}
 
+    private function pairKey(string $brand, string $candidate): string
+    {
+        return hash('sha256', serialize([mb_strtolower(trim($brand)), mb_strtolower(trim($candidate))]));
+    }
+
+    /**
+     * Reuse the shortlist extractor. A partial match in a longer unknown name is insufficient.
+     *
+     * @param  list<array{sku:string,input:array{source:string,brand:string,model:string}}>  $batch
+     * @return array<int,string> Source spellings keyed by batch position.
+     */
+    public function protectedNames(array $batch, CatalogModelCandidates $names): array
+    {
+        $keys = $spellings = [];
+        foreach ($batch as $index => $row) {
+            $input = $row['input'];
+            $brand = $names->brand($input['brand']);
+            $source = $input['source'];
+            if ($brand === '' || ! $names->contains($source, $input['brand'])) {
+                continue;
+            }
+            $candidate = $names->extract($source, $brand, $input['model'], $row['sku'], '');
+            if ($candidate === null || $names->contains($input['brand'], $candidate)) {
+                continue;
+            }
+            $pattern = '~(?<![\pL\pN-])'.preg_quote($candidate, '~').'(?![\pL\pN-])~iu';
+            if (preg_match_all($pattern, $source, $matches) === 1) {
+                $keys[$index] = $this->pairKey($brand, $candidate);
+                $spellings[$index] = $matches[0][0];
+            }
+        }
+        if (! $keys) {
+            return [];
+        }
+        $known = DB::table('catalog_model_names')->where('decision', 'name')
+            ->whereIn('pair_key', array_unique($keys))->pluck('pair_key')->all();
+
+        return array_intersect_key($spellings, array_intersect($keys, $known));
+    }
+
     /**
      * @param  iterable<array<string,string|int>>  $rows
      * @return list<array<string,string|int>>
@@ -33,7 +73,7 @@ PROMPT;
         $batch = [];
         $candidates = [];
         foreach ($rows as $row) {
-            $key = hash('sha256', serialize([mb_strtolower(trim($row['brand'])), mb_strtolower(trim($row['candidate']))]));
+            $key = $this->pairKey($row['brand'], $row['candidate']);
             $candidates[$key] = ['pair_key' => $key] + $row;
             if (count($candidates) >= 250) {
                 $this->appendUnknown($batch, $candidates);

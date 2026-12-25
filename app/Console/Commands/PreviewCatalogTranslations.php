@@ -3,6 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogModelCandidates;
+use App\Services\Feeds\CatalogModelRegistry;
 use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleMemory;
@@ -35,6 +37,8 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--process-next : With --run-free publish and queue one new batch}
     {--retry-review : Preview pending reviews or retry once with --process-next --run-free --second-pass}
     {--review-names : Reuse paired mixed drafts for name confirmation only, without generating translations}
+    {--registry-review : Count eligible KA/RU draft pairs offline and show up to 20 examples}
+    {--apply-registry : Publish up to 20 eligible pairs offline with --registry-review}
     {--recover-last-review : Publish only clean missing sibling titles from the last processed review batch offline}
     {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
 #[Description('Preview KA/RU titles or explicitly publish and route them for review')]
@@ -91,10 +95,15 @@ class PreviewCatalogTranslations extends Command
         $process = $this->option('process-next');
         $review = $this->option('show-review');
         $namesOnly = $this->option('review-names');
+        $registryReview = $this->option('registry-review');
+        if (($this->option('apply-registry') && ! $registryReview)
+            || ($registryReview && ($namesOnly || $this->option('retry-review') || $this->option('run-free')))) {
+            return self::INVALID;
+        }
         if ($namesOnly && $this->option('retry-review')) {
             return self::INVALID;
         }
-        $retryReview = $this->option('retry-review') || $namesOnly;
+        $retryReview = $this->option('retry-review') || $namesOnly || $registryReview;
         $window = $this->option('window');
         if ($window && ($recover || $publish || $queue || $review !== null || $retryReview || $this->option('show')
             || $this->option('retry-last') || $this->option('recheck')
@@ -137,6 +146,15 @@ class PreviewCatalogTranslations extends Command
             return self::FAILURE;
         }
         try {
+            if ($registryReview) {
+                $batch = $this->selectBatch($feed, [], $dictionary, $localizer, true);
+                if (! $this->option('apply-registry')) {
+                    return self::SUCCESS;
+                }
+                $this->saveTitles($feed, $batch, true, false, 0);
+
+                return self::SUCCESS;
+            }
             $disk = Storage::disk('local');
             $directory = 'translations/bilingual-v1/'.$feed;
             $pending = $directory.match (true) {
@@ -274,6 +292,13 @@ class PreviewCatalogTranslations extends Command
     private function withTerms(array $batch, CatalogTermDictionary $dictionary, bool $required): array
     {
         $inputs = array_column($batch, 'input');
+        if (! $inputs) {
+            return [];
+        }
+        $protected = app(CatalogModelRegistry::class)->protectedNames($batch, app(CatalogModelCandidates::class));
+        foreach ($protected as $index => $name) {
+            $inputs[$index]['protected_name'] = $name;
+        }
         $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
             ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
         if ($required && $glossary->isEmpty()) {
@@ -465,6 +490,37 @@ class PreviewCatalogTranslations extends Command
         return true;
     }
 
+    /**
+     * @param  array<string,mixed>  $input
+     * @param  array{ka:string,ru:string}  $drafts
+     * @param  array{checked:int,matched:int,eligible:int}  $counts
+     * @return array<string,array{title:string,flags:list<string>}>|null
+     */
+    private function checkNameDrafts(array $input, array $drafts, array &$counts): ?array
+    {
+        $registry = $this->option('registry-review');
+        if ($registry) {
+            $counts['checked']++;
+            if (! isset($input['protected_name'])) {
+                return null;
+            }
+            $counts['matched']++;
+        }
+        $pair = array_map(static fn (string $title): array => ['title' => $title, 'flags' => ['mixed']], $drafts);
+        $checked = app(CatalogTitleTranslator::class)->recheckPair($input, $pair);
+        if (! $registry) {
+            return $this->canConfirmNames($checked, $drafts) ? $checked : null;
+        }
+        foreach (['ka', 'ru'] as $locale) {
+            if ($checked[$locale]['flags'] || $checked[$locale]['title'] !== $drafts[$locale]) {
+                return null;
+            }
+        }
+        $counts['eligible']++;
+
+        return $checked;
+    }
+
     /** @param array<int|string,bool> $seen
      * @return list<array<string,mixed>>
      */
@@ -483,12 +539,15 @@ class PreviewCatalogTranslations extends Command
         $write = $window && $this->option('process-next');
         $query = FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
             ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path']);
-        $namesOnly = $this->option('review-names');
+        $registryReview = $this->option('registry-review');
+        $namesOnly = $this->option('review-names') || $registryReview;
         if ($namesOnly) {
             $query->whereIn('sku', DB::table('catalog_title_memories')->select('sku')->where('feed', $feed)
                 ->whereNotNull('current_key')->whereNull('editor_id')->where('status', 'review')->where('locale', 'ka'));
         }
-        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, &$seen, &$batch): bool {
+        $audit = $registryReview && ! $this->option('apply-registry');
+        $counts = ['checked' => 0, 'matched' => 0, 'eligible' => 0];
+        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, $registryReview, $audit, &$counts, &$seen, &$batch): bool {
             $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
                 ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
             $productsById = $products->keyBy('id');
@@ -571,7 +630,7 @@ class PreviewCatalogTranslations extends Command
                 }
                 $input = $this->translationInput($product);
                 $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
-                if (isset($seen[$fingerprint]) || mb_strlen($input['source']) > 300) {
+                if ((! $registryReview && isset($seen[$fingerprint])) || mb_strlen($input['source']) > 300) {
                     continue;
                 }
                 $entry = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
@@ -580,9 +639,17 @@ class PreviewCatalogTranslations extends Command
                     if (! isset($nameInputs[$id])) {
                         continue;
                     }
-                    $pair = array_map(static fn (string $title): array => ['title' => $title, 'flags' => ['mixed']], $before);
-                    $checked = app(CatalogTitleTranslator::class)->recheckPair($nameInputs[$id], $pair);
-                    if (! $this->canConfirmNames($checked, $before)) {
+                    $checked = $this->checkNameDrafts($nameInputs[$id], $before, $counts);
+                    if ($checked === null) {
+                        continue;
+                    }
+                    if ($audit) {
+                        if ($counts['eligible'] <= self::SIZE) {
+                            $this->line(json_encode(['sku' => $product->sku, 'source' => $input['source'],
+                                'name' => $nameInputs[$id]['protected_name']] + $before,
+                                JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+                        }
+
                         continue;
                     }
                     $entry['result'] = $checked;
@@ -608,6 +675,9 @@ class PreviewCatalogTranslations extends Command
                 ->orderByDesc('id')->limit(self::PAGE_SIZE)->get());
         } else {
             $query->chunkById(self::PAGE_SIZE, $scan);
+        }
+        if ($audit) {
+            $this->info("Feed={$feed} MixedPairs={$counts['checked']} Matched={$counts['matched']} Eligible={$counts['eligible']} Requests=0 Published=0");
         }
 
         return $batch;

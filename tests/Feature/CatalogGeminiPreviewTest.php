@@ -19,6 +19,68 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function registerName(string $brand, string $candidate, string $decision = 'name'): void
+    {
+        DB::table('catalog_model_names')->insert([
+            'pair_key' => hash('sha256', serialize([mb_strtolower($brand), mb_strtolower($candidate)])),
+            'brand' => $brand, 'candidate' => $candidate, 'decision' => $decision, 'example' => "$brand $candidate",
+            'products' => 10, 'distinct_titles' => 5, 'feed_count' => 2, 'classifier' => 'fake', 'checked_at' => now(),
+        ]);
+    }
+
+    public function test_registry_keeps_source_spelling_and_saves_the_extra_review_request(): void
+    {
+        $this->registerName('Play', 'Arizona EVA');
+        DB::table('feed_products')->update(['name' => 'Παντόφλες PLAY Arizona Eva 1015471 Ροζ']);
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertSame('Arizona Eva', $payload[0]['protected_name']);
+            $rows = [['id' => 1, 'ka' => 'PLAY Arizona Eva 1015471 ვარდისფერი ჩუსტები',
+                'ru' => 'Тапочки PLAY Arizona Eva 1015471 розовые', 'review' => false]];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
+            ->expectsOutputToContain('Published=2 Requests=1 Queued=0')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
+    public function test_registry_only_excuses_the_exact_name_and_keeps_independent_checks(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $input = ['source' => 'PLAY Arizona Eva 42', 'brand' => 'PLAY', 'model' => '', 'protected_name' => 'Arizona Eva'];
+        foreach (['PLAY тапочки 42', 'PLAY Arizona тапочки 42', 'PLAY Arizona Eva-X тапочки 42', 'PLAY Arizona Eva Arizona Eva тапочки 42'] as $title) {
+            $this->assertContains('protected_name', $translator->previewFlags($input, $title, 'ru', false));
+        }
+        $this->assertContains('mixed', $translator->previewFlags($input, 'PLAY Arizona Eva Leather тапочки 42', 'ru', false));
+        $this->assertSame(['numbers', 'ambiguous'], $translator->previewFlags($input, 'PLAY Arizona Eva тапочки 43', 'ru', true));
+    }
+
+    public function test_registry_review_only_releases_unchanged_clean_pairs_on_explicit_apply(): void
+    {
+        Http::fake();
+        $this->registerName('PLAY', 'Arizona Eva');
+        $this->registerName('OTHER', 'Arizona Eva', 'uncertain');
+        DB::table('feed_products')->update(['name' => 'Παντόφλες PLAY Arizona Eva 1015471 Ροζ']);
+        DB::table('feed_products')->where('sku', 'S1')->update(['brand' => 'OTHER', 'name' => 'Παντόφλες OTHER Arizona Eva 1015471 Ροζ']);
+        $memory = app(CatalogTitleMemory::class);
+        foreach (FeedProduct::all() as $product) {
+            $memory->propose($product, 'ka', $product->brand.' Arizona Eva 1015471 ვარდისფერი ჩუსტები', ['mixed']);
+            $number = $product->sku === 'S2' ? '123' : '1015471';
+            $memory->propose($product, 'ru', "Тапочки {$product->brand} Arizona Eva $number розовые", $product->sku === 'S3' ? ['manual'] : ['mixed']);
+        }
+        $command = 'translations:preview-gemini demo --registry-review';
+        $this->artisan($command.' --run-free')->assertExitCode(2);
+        $this->artisan('translations:preview-gemini demo --apply-registry')->assertExitCode(2);
+        $this->artisan($command)->expectsOutputToContain('"sku":"S0"')
+            ->expectsOutput('Feed=demo MixedPairs=3 Matched=2 Eligible=1 Requests=0 Published=0')->assertSuccessful();
+        $this->assertDatabaseMissing('catalog_title_memories', ['status' => 'automatic']);
+        $this->artisan($command.' --apply-registry')->expectsOutputToContain('Published=2 Requests=0 Queued=0')->assertSuccessful();
+        $this->artisan($command)->expectsOutputToContain('Eligible=0 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'locale' => 'ru', 'status' => 'automatic']);
+        Http::assertNothingSent();
+    }
+
     public function test_second_pass_can_confirm_a_retained_model_but_cannot_replace_it(): void
     {
         Sleep::fake(true, true);
