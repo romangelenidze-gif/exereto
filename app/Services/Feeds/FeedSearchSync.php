@@ -137,8 +137,8 @@ class FeedSearchSync
             $removeStart = hrtime(true);
             $remove = $snapshot->removalIds();
             if (! $preview) {
-                foreach (array_chunk($remove, self::ID_WINDOW) as $ids) {
-                    $index->waitForSuccess($index->delete($ids));
+                foreach (array_chunk($remove, self::ID_WINDOW) as $removalBatch) {
+                    $index->waitForSuccess($index->delete($removalBatch));
                 }
             }
 

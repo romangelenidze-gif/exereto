@@ -119,6 +119,34 @@ class FeedSearchSyncTest extends TestCase
         $this->assertSame($filters[0], $filters[3]);
     }
 
+    public function test_shadow_keeps_verifying_after_deletions_and_blocks_delta_on_a_missed_change(): void
+    {
+        config(['scout.meilisearch.feed_sync' => 'shadow']);
+        $one = $this->product(1);
+        $two = $this->product(2);
+        $this->index->expects($this->exactly(3))->method('getDocuments')->willReturn(
+            $this->page([$one, $two]), $this->page([['price' => 25] + $one, $two]), $this->page([$one])
+        );
+        $this->index->expects($this->once())->method('addDocuments')->willReturn(['taskUid' => 1]);
+        $this->index->expects($this->once())->method('deleteDocuments')->with([2])->willReturn(['taskUid' => 2]);
+        $this->client->method('waitForTask')->willReturn(['status' => 'succeeded']);
+        Log::spy();
+        $sync = app(FeedSearchSync::class);
+        $sync->sync('demo');
+        DB::table('feed_products')->where('id', 2)->update(['is_active' => false]);
+        $sync->sync('demo');
+        Log::shouldHaveReceived('info')->with('Feed search sync', \Mockery::on(
+            static fn (array $stats): bool => $stats['checkpoint']['mode'] === 'verify'
+                && $stats['checkpoint']['missed'] === 1 && $stats['removed'] === 1
+        ))->once();
+        config(['scout.meilisearch.feed_sync' => 'delta']);
+        $sync->sync('demo');
+        Log::shouldHaveReceived('info')->with('Feed search sync', \Mockery::on(
+            static fn (array $stats): bool => $stats['checkpoint']['mode'] === 'verify'
+                && $stats['checkpoint']['missed'] === 0
+        ))->once();
+    }
+
     public function test_shadow_detects_index_drift_and_a_failed_write_forces_a_full_retry(): void
     {
         config(['scout.meilisearch.feed_sync' => 'delta']);
