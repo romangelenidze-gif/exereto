@@ -19,6 +19,36 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_offline_pivot_audit_restores_catalog_terms_and_checks_numbers_after_removing_the_sku(): void
+    {
+        Http::preventStrayRequests();
+        $rows = [];
+        foreach ([
+            ['Adidas', '', 'ΠΑΠΟΥΤΣΙΑ ASTRASTAR', 'Кроссовки Adidas ASTRASTAR', 'კროსოვერები Adidas ASTRASTAR', ['mixed', 'added_brand']],
+            ['Novalac', '6458', 'Novalac Γάλα 400g', 'Novalac 6458 смесь 400г', 'Novalac 6458 ნარევი 400გ', ['added_model', 'numbers']],
+            ['Novalac', '6459', 'Novalac Γάλα 400g', 'Novalac 6459 смесь 400г', 'Novalac 6459 ნარევი 500გ', ['added_model', 'numbers']],
+            ['Organic Shop', '', 'Organic Shop Festive Confection σετ', 'Organic Shop Festive Confection набор', 'Organic Shop Festive Confection ნაკრები', ['mixed']],
+        ] as $i => [$brand,$model,$source,$ru,$ka,$reasons]) {
+            $sku = '11388-'.($model ?: $i);
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['sku' => $sku, 'name' => $source, 'brand' => $brand, 'model_code' => $model]);
+            $rows[] = compact('sku', 'source', 'ru') + ['category' => '', 'before' => '-', 'after' => $ka, 'strict' => $reasons, 'ru_reasons' => $reasons];
+        }
+        $rows[] = ['sku' => 'gone'];
+        $path = 'translations/pivot/demo.json';
+        $snapshot = json_encode(compact('rows'));
+        Storage::disk('local')->put($path, $snapshot);
+        $this->artisan('translations:preview-pivot --feed=demo --recheck --run-free')->assertExitCode(2);
+        $this->artisan('translations:preview-pivot --feed=demo --recheck --show')
+            ->expectsOutputToContain('სპორტული ფეხსაცმელი Adidas ASTRASTAR')
+            ->expectsOutputToContain('Novalac ნარევი 400გ')
+            ->expectsOutputToContain('"pivot_flags":["numbers"]')
+            ->expectsOutputToContain('Checked=4 Stale=1 DirectPairs=0 PivotPairs=2 PivotOnly=2 Either=2')
+            ->expectsOutputToContain('Requests=0 Published=0 Queued=0')->assertSuccessful();
+        $this->assertSame($snapshot, Storage::disk('local')->get($path));
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_pivot_uses_current_russian_text_restores_identifiers_and_only_simulates_relaxing_mixed(): void
     {
         $memory = app(CatalogTitleMemory::class);

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogPivotAudit;
 use App\Services\Feeds\CatalogRussianPivot;
 use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleInputs;
@@ -18,6 +19,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[Signature('translations:preview-pivot
     {--feed=* : Up to five feeds, 20 current KA reviews with RU titles each}
     {--run-free : Translate uncached samples using the shared Gemini quota}
+    {--recheck : Compare saved direct and pivot drafts against current catalog data offline}
     {--show : Show all saved comparisons offline}')]
 #[Description('Compare Georgian drafts with Russian-based translations without publishing or editing the queue')]
 class PreviewRussianPivot extends Command
@@ -27,7 +29,8 @@ class PreviewRussianPivot extends Command
         $feeds = array_unique($this->option('feed') ?: ['hionidis', 'adidas', 'epapoutsia', 'notino', 'pharm24']);
         $run = $this->option('run-free');
         $show = $this->option('show');
-        if (($show && $run) || count($feeds) > 5 || preg_grep('/^[a-z0-9_-]{1,64}$/D', $feeds, PREG_GREP_INVERT)) {
+        $audit = $this->option('recheck');
+        if ((($show || $audit) && $run) || count($feeds) > 5 || preg_grep('/^[a-z0-9_-]{1,64}$/D', $feeds, PREG_GREP_INVERT)) {
             return self::INVALID;
         }
         $lock = Cache::lock('translations:pilot:ka-v2', 600);
@@ -42,6 +45,14 @@ class PreviewRussianPivot extends Command
             foreach ($feeds as $feed) {
                 $path = "translations/pivot/{$feed}.json";
                 $saved = json_decode($disk->get($path) ?? '', true);
+                if ($audit) {
+                    if (! is_array($saved['rows'] ?? null)) {
+                        throw new RuntimeException("No valid saved sample for {$feed}.");
+                    }
+                    $this->auditReport($feed, $saved['rows'], $show);
+
+                    continue;
+                }
                 if ($show) {
                     $this->report($feed, $saved['rows'] ?? [], true);
 
@@ -81,6 +92,31 @@ class PreviewRussianPivot extends Command
                 $lock->release();
             }
         }
+    }
+
+    /** @param list<array<string,mixed>> $saved */
+    private function auditReport(string $feed, array $saved, bool $all): void
+    {
+        $rows = app(CatalogPivotAudit::class)->replay($feed, $saved);
+        $direct = $pivot = $extra = $shown = 0;
+        $changes = $blocked = [];
+        foreach ($rows as $row) {
+            $directOk = ! $row['ru_flags'] && ! $row['direct_flags'];
+            $pivotOk = ! $row['ru_flags'] && ! $row['pivot_flags'];
+            $direct += (int) $directOk;
+            $pivot += (int) $pivotOk;
+            $extra += (int) ($pivotOk && ! $directOk);
+            array_push($changes, ...$row['changes']);
+            if (! $directOk && ! $pivotOk) {
+                array_push($blocked, ...array_unique([...$row['ru_flags'], ...$row['pivot_flags']]));
+            }
+            if ($all || ($shown < 2 && $row['changes'] && ($directOk || $pivotOk))) {
+                $this->output->writeln(json_encode($row, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
+                $shown++;
+            }
+        }
+        $this->info("Feed={$feed} Checked=".count($rows).' Stale='.(count($saved) - count($rows))." DirectPairs={$direct} PivotPairs={$pivot} PivotOnly={$extra} Either=".($direct + $extra));
+        $this->line('Changes='.json_encode(array_count_values($changes)).' BlockedPivot='.json_encode(array_count_values($blocked), JSON_UNESCAPED_UNICODE));
     }
 
     /** @return list<array<string,mixed>> */
