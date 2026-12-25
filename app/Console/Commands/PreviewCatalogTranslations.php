@@ -3,15 +3,13 @@
 namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
-use App\Services\Feeds\CatalogModelCandidates;
-use App\Services\Feeds\CatalogModelRegistry;
 use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleHints;
+use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleReviewer;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
-use App\Services\Feeds\FeedVariantGrouper;
 use App\Services\Feeds\GeminiConnectionFailure;
 use App\Services\Feeds\GeminiPilotClient;
 use App\Services\LlmStatistics;
@@ -218,7 +216,7 @@ class PreviewCatalogTranslations extends Command
             if (! $batch || (! $recheck && ! $this->option('run-free'))) {
                 return $this->displayRows($batch, 0);
             }
-            $inputs = $this->withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
+            $inputs = CatalogTitleInputs::withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
             if ($recheck || $namesOnly) {
                 foreach ($batch as $i => $item) {
                     $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $item['result']);
@@ -285,48 +283,6 @@ class PreviewCatalogTranslations extends Command
         }
     }
 
-    /**
-     * @param  list<array<string,mixed>>  $batch
-     * @return list<array<string,mixed>>
-     */
-    private function withTerms(array $batch, CatalogTermDictionary $dictionary, bool $required): array
-    {
-        $inputs = array_column($batch, 'input');
-        if (! $inputs) {
-            return [];
-        }
-        $protected = app(CatalogModelRegistry::class)->protectedNames($batch, app(CatalogModelCandidates::class));
-        foreach ($protected as $index => $name) {
-            $inputs[$index]['protected_name'] = $name;
-        }
-        $glossary = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
-            ->whereNotNull('text_ka')->whereNotNull('text_ru')->get(['source_text', 'text_ka', 'text_ru'])->keyBy('source_text');
-        if ($required && $glossary->isEmpty()) {
-            throw new RuntimeException('Import both glossaries first.');
-        }
-        foreach ($inputs as $i => $input) {
-            $product = new FeedProduct;
-            $product->name = $input['source'];
-            $product->brand = $input['brand'];
-            $product->model_code = $input['model'];
-            $product->sku = $batch[$i]['sku'];
-            $words = explode(' ', $dictionary->description($product));
-            for ($start = 0; $start < count($words); $start++) {
-                for ($length = min(3, count($words) - $start); $length > 0; $length--) {
-                    $phrase = implode(' ', array_slice($words, $start, $length));
-                    $term = $glossary->get($phrase);
-                    if ($term && $term->text_ka && $term->text_ru) {
-                        $inputs[$i]['terms'][$phrase] = ['ka' => $term->text_ka, 'ru' => $term->text_ru];
-                        $start += $length - 1;
-                        break;
-                    }
-                }
-            }
-        }
-
-        return $inputs;
-    }
-
     private function showReview(string $feed, int $limit, CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary): int
     {
         $disk = Storage::disk('local');
@@ -338,7 +294,7 @@ class PreviewCatalogTranslations extends Command
         $termReviews = $cleanNow = ['ka' => 0, 'ru' => 0];
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
-            $inputs = $this->withTerms($batch, $dictionary, false);
+            $inputs = CatalogTitleInputs::withTerms($batch, $dictionary, false);
             $sources = $details = $names = $termChecks = [];
             $id = 0;
             foreach ($batch as $i => $item) {
@@ -613,10 +569,10 @@ class PreviewCatalogTranslations extends Command
                 $pairs = [];
                 foreach ($eligible as $id => $titles) {
                     if (count($titles) === 2) {
-                        $pairs[] = ['sku' => $productsById[$id]->sku, 'input' => ['id' => $id] + $this->translationInput($productsById[$id])];
+                        $pairs[] = ['sku' => $productsById[$id]->sku, 'input' => ['id' => $id] + CatalogTitleInputs::fromProduct($productsById[$id])];
                     }
                 }
-                $nameInputs = array_column($this->withTerms($pairs, $dictionary, true), null, 'id');
+                $nameInputs = array_column(CatalogTitleInputs::withTerms($pairs, $dictionary, true), null, 'id');
             }
             foreach ($productsById as $id => $product) {
                 if ($window) {
@@ -651,7 +607,7 @@ class PreviewCatalogTranslations extends Command
                         }
                     }
                 }
-                $input = $this->translationInput($product);
+                $input = CatalogTitleInputs::fromProduct($product);
                 $fingerprint = hash('sha256', serialize([GeminiPilotClient::MODEL, $input]));
                 if ((! $registryReview && isset($seen[$fingerprint])) || mb_strlen($input['source']) > 300) {
                     continue;
@@ -722,7 +678,7 @@ class PreviewCatalogTranslations extends Command
             foreach ($rows as $row) {
                 $id = $row['input']['id'];
                 $product = $products->get($id);
-                if (! $product || $product->sku !== $row['sku'] || $row['input'] !== ['id' => $id] + $this->translationInput($product)) {
+                if (! $product || $product->sku !== $row['sku'] || $row['input'] !== ['id' => $id] + CatalogTitleInputs::fromProduct($product)) {
                     $counts['stale'] += count($row['locales'] ?? ['ka', 'ru']);
 
                     continue;
@@ -762,19 +718,6 @@ class PreviewCatalogTranslations extends Command
         $this->automaticTitles = $counts['ka'] + $counts['ru'];
         $this->queuedTitles = $counts['queued_ka'] + $counts['queued_ru'];
         $this->info('Published='.$this->automaticTitles.' Requests='.$requests.' Queued='.$this->queuedTitles.' '.json_encode($counts, JSON_THROW_ON_ERROR));
-    }
-
-    /** @return array{source:string,brand:string,model:string,category:string} */
-    private function translationInput(FeedProduct $product): array
-    {
-        $model = (string) $product->model_code;
-
-        return [
-            'source' => html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-            'brand' => trim((string) $product->brand),
-            'model' => str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX) ? '' : $model,
-            'category' => mb_substr((string) $product->category_path, 0, 160),
-        ];
     }
 
     /** @param list<array<string,mixed>> $rows */

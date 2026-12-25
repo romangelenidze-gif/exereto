@@ -19,6 +19,60 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_pivot_uses_current_russian_text_restores_identifiers_and_only_simulates_relaxing_mixed(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        $product = FeedProduct::where('sku', 'S0')->firstOrFail();
+        $product->update(['name' => 'SALOMON Ανδρικό Λευκό ACS PRO Sportstyle', 'brand' => 'SALOMON']);
+        $memory->propose($product, 'ka', 'SALOMON მამაკაცის თეთრი ACS PRO Sportstyle', ['mixed']);
+        $memory->propose($product, 'ru', 'Мужские белые кроссовки SALOMON ACS PRO Sportstyle', ['mixed']);
+        $other = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory->propose($other, 'ka', 'PLAY მაისური 42', ['mixed']);
+        $memory->propose($other, 'ru', 'PLAY футболка 42', ['mixed']);
+        DB::table('catalog_title_memories')->where('sku', 'S1')->where('locale', 'ru')->update(['source' => 'old']);
+        $before = DB::table('catalog_title_memories')->orderBy('id')->get()->toArray();
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertCount(1, $payload);
+            $this->assertSame('Мужские белые кроссовки {0}', $payload[0]['ru_template']);
+            $this->assertSame(['{0}' => 'SALOMON ACS PRO Sportstyle'], $payload[0]['spans']);
+            $rows = [['id' => 1, 'ka_template' => 'მამაკაცის თეთრი ბოტასები {0}', 'name' => 'ACS PRO Sportstyle', 'review' => false]];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-pivot --feed=demo')->expectsOutputToContain('Sample=1 Cached=0')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->artisan('translations:preview-pivot --feed=demo --run-free')
+            ->expectsOutputToContain('მამაკაცის თეთრი ბოტასები SALOMON ACS PRO Sportstyle')
+            ->expectsOutputToContain('GeorgianChanged=1 BeforeClean=0 StrictClean=0 RelaxedClean=1 PairClean=1')->assertSuccessful();
+        $this->artisan('translations:preview-pivot --feed=demo --run-free')->expectsOutputToContain('Requests=0')->assertSuccessful();
+        $this->artisan('translations:preview-pivot --feed=demo --show')->expectsOutputToContain('ACS PRO Sportstyle')->assertSuccessful();
+        Http::assertSentCount(1);
+        $this->assertEquals($before, DB::table('catalog_title_memories')->orderBy('id')->get()->toArray());
+    }
+
+    public function test_pivot_rejects_lost_codes_untranslated_descriptions_and_uncertain_names(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['ABC 42', 'PRO White Socks', 'XYZ'] as $i => $model) {
+            $product = FeedProduct::where('sku', 'S'.$i)->firstOrFail();
+            $product->update(['name' => "PLAY Ανδρικό $model"]);
+            $memory->propose($product, 'ka', "PLAY მამაკაცის $model", ['mixed']);
+            $memory->propose($product, 'ru', "Мужские PLAY $model", ['mixed']);
+        }
+        $rows = [
+            ['id' => 1, 'ka_template' => 'მამაკაცის', 'name' => 'ABC', 'review' => false],
+            ['id' => 2, 'ka_template' => 'მამაკაცის {0}', 'name' => 'PRO White Socks', 'review' => false],
+            ['id' => 3, 'ka_template' => 'მამაკაცის {0}', 'name' => 'XYZ', 'review' => true],
+        ];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+        $this->artisan('translations:preview-pivot --feed=demo --run-free')
+            ->expectsOutputToContain('StrictClean=0 RelaxedClean=0 PairClean=0')->assertSuccessful();
+        $this->artisan('translations:preview-pivot --feed=demo --show')
+            ->expectsOutputToContain('placeholders')->expectsOutputToContain('PRO White Socks')->expectsOutputToContain('ambiguous')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
     private function registerName(string $brand, string $candidate, string $decision = 'name'): void
     {
         DB::table('catalog_model_names')->insert([
