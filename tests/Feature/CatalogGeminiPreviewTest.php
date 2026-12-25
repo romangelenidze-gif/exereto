@@ -73,6 +73,9 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command.' --run-free')->assertExitCode(2);
         $this->artisan('translations:preview-gemini demo --apply-registry')->assertExitCode(2);
         $this->artisan($command)->expectsOutputToContain('"sku":"S0"')
+            ->expectsOutputToContain('"unmatched":"Παντόφλες OTHER')
+            ->expectsOutputToContain('"blocked":{"ru":["numbers"]}')
+            ->expectsOutput('BlockedPairs={"numbers":1}')
             ->expectsOutput('Feed=demo MixedPairs=3 Matched=2 Eligible=1 Requests=0 Published=0')->assertSuccessful();
         $this->assertDatabaseMissing('catalog_title_memories', ['status' => 'automatic']);
         $this->artisan($command.' --apply-registry')->expectsOutputToContain('Published=2 Requests=0 Queued=0')->assertSuccessful();

@@ -493,7 +493,7 @@ class PreviewCatalogTranslations extends Command
     /**
      * @param  array<string,mixed>  $input
      * @param  array{ka:string,ru:string}  $drafts
-     * @param  array{checked:int,matched:int,eligible:int}  $counts
+     * @param  array{checked:int,matched:int,eligible:int,blocked:array<string,int>}  $counts
      * @return array<string,array{title:string,flags:list<string>}>|null
      */
     private function checkNameDrafts(array $input, array $drafts, array &$counts): ?array
@@ -502,6 +502,11 @@ class PreviewCatalogTranslations extends Command
         if ($registry) {
             $counts['checked']++;
             if (! isset($input['protected_name'])) {
+                if (! $this->option('apply-registry') && $counts['checked'] - $counts['matched'] <= 2) {
+                    $this->line(json_encode(['unmatched' => $input['source'], 'brand' => $input['brand']],
+                        JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+                }
+
                 return null;
             }
             $counts['matched']++;
@@ -511,10 +516,28 @@ class PreviewCatalogTranslations extends Command
         if (! $registry) {
             return $this->canConfirmNames($checked, $drafts) ? $checked : null;
         }
+        $issues = [];
         foreach (['ka', 'ru'] as $locale) {
-            if ($checked[$locale]['flags'] || $checked[$locale]['title'] !== $drafts[$locale]) {
-                return null;
+            $flags = $checked[$locale]['flags'];
+            if ($checked[$locale]['title'] !== $drafts[$locale]) {
+                $flags[] = 'changed_title';
             }
+            if ($flags) {
+                $issues[$locale] = $flags;
+            }
+        }
+        if ($issues) {
+            $reasons = array_unique(array_merge(...array_values($issues)));
+            sort($reasons);
+            $reason = implode('|', $reasons);
+            $counts['blocked'][$reason] = ($counts['blocked'][$reason] ?? 0) + 1;
+            if (! $this->option('apply-registry') && $counts['matched'] - $counts['eligible'] <= 3) {
+                $this->line(json_encode(['blocked' => $issues, 'source' => $input['source'],
+                    'name' => $input['protected_name']] + $drafts,
+                    JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+            }
+
+            return null;
         }
         $counts['eligible']++;
 
@@ -546,7 +569,7 @@ class PreviewCatalogTranslations extends Command
                 ->whereNotNull('current_key')->whereNull('editor_id')->where('status', 'review')->where('locale', 'ka'));
         }
         $audit = $registryReview && ! $this->option('apply-registry');
-        $counts = ['checked' => 0, 'matched' => 0, 'eligible' => 0];
+        $counts = ['checked' => 0, 'matched' => 0, 'eligible' => 0, 'blocked' => []];
         $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, $registryReview, $audit, &$counts, &$seen, &$batch): bool {
             $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
                 ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
@@ -677,6 +700,10 @@ class PreviewCatalogTranslations extends Command
             $query->chunkById(self::PAGE_SIZE, $scan);
         }
         if ($audit) {
+            if ($counts['blocked']) {
+                arsort($counts['blocked']);
+                $this->line('BlockedPairs='.json_encode($counts['blocked'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), null, OutputInterface::OUTPUT_RAW);
+            }
             $this->info("Feed={$feed} MixedPairs={$counts['checked']} Matched={$counts['matched']} Eligible={$counts['eligible']} Requests=0 Published=0");
         }
 
