@@ -137,6 +137,7 @@ return [
     */
 
     'meilisearch' => [
+        'feed_sync' => env('MEILI_FEED_SYNC', 'full'),
         'host' => env('MEILISEARCH_HOST', 'http://localhost:7700'),
         'key' => env('MEILISEARCH_KEY'),
         'index-settings' => [

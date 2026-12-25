@@ -107,16 +107,13 @@ class FeedProduct extends Model
     /**
      * @param  array{spans?:array<string,array<string,string>>,categories?:array<string,string>,colors?:array<string,string>,normalizedColors?:array<string,string>,tiles?:array<string,array{list<string>,list<string>}>}  $cache
      */
-    public function searchDocument(array &$cache): array
+    public function searchContext(array &$cache): array
     {
         $dict = self::getTranslationDictionary();
         $row = (object) $this->getAttributes();
-        $row->specs = $this->specs;
         $categoryId = ! empty($row->category_id) ? (int) $row->category_id : null;
-        $offerPrice = (float) ($row->offer_min_price ?? 0);
 
         $rawName = trim((string) ($row->name ?? ''));
-        $titleEl = $rawName;
         $cache['spans'] ??= [];
         $titleEn = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'en', $dict, $cache['spans']);
         $titleRu = FeedEntityLocalizer::translateTextWithDictionary($rawName, 'ru', $dict, $cache['spans']);
@@ -126,6 +123,24 @@ class FeedProduct extends Model
         $colour = (string) ($row->colour ?? '');
         $catKeywords = $cache['categories'][$path] ??= self::searchKeywords(explode(',', $path), $dict);
         $colorKeywords = $cache['colors'][$colour] ??= self::searchKeywords(preg_split('/\s*[\/,]\s*/u', $colour) ?: [], $dict);
+
+        return [
+            'title_en' => $titleEn, 'title_ru' => $titleRu, 'title_ka' => $titleKa,
+            'category_keywords' => $catKeywords, 'color_keywords' => $colorKeywords,
+            'category_slugs' => $categoryId ? (Category::ancestorSlugsMap()[$categoryId] ?? []) : [],
+        ];
+    }
+
+    public function searchDocument(array &$cache): array
+    {
+        $context = $this->searchContext($cache);
+        $row = (object) $this->getAttributes();
+        $row->specs = $this->specs;
+        $categoryId = ! empty($row->category_id) ? (int) $row->category_id : null;
+        $offerPrice = (float) ($row->offer_min_price ?? 0);
+        $rawName = trim((string) ($row->name ?? ''));
+        $path = (string) ($row->category_path ?? '');
+        $colour = (string) ($row->colour ?? '');
 
         $genderKeywords = match ($row->gender ?? null) {
             'men' => 'men мужские мужская мужской для мужчин მამაკაცის ανδρικα',
@@ -156,20 +171,18 @@ class FeedProduct extends Model
             'group_key' => $groupKey,
             'has_multiple_offers' => trim((string) ($row->offer_group_key ?? '')) !== '' && (int) ($row->offers_count ?? 0) >= 2,
             'brand' => (string) ($row->brand ?? ''),
-            'title_el' => $titleEl,
-            'title_en' => $titleEn,
-            'title_ru' => $titleRu,
-            'title_ka' => $titleKa,
-            'category_keywords' => $catKeywords,
-            'color_keywords' => $colorKeywords,
+            'title_el' => $rawName,
+            'title_en' => $context['title_en'],
+            'title_ru' => $context['title_ru'],
+            'title_ka' => $context['title_ka'],
+            'category_keywords' => $context['category_keywords'],
+            'color_keywords' => $context['color_keywords'],
             'gender_keywords' => $genderKeywords,
             'search_text' => FeedText::normalize((string) ($row->search_text ?? '')),
             'category_top' => (string) ($row->category_top ?? ''),
             'category_path' => $path,
             'category_id' => $categoryId,
-            'category_slugs' => $categoryId
-                ? (Category::ancestorSlugsMap()[$categoryId] ?? [])
-                : [],
+            'category_slugs' => $context['category_slugs'],
             'gender' => (string) ($row->gender ?? 'unisex'),
             'colour_main' => $colourMain,
             'sizes_list' => $this->extractSearchableSizeLabels(),

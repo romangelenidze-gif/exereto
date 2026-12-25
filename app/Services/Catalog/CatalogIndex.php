@@ -19,6 +19,14 @@ final class CatalogIndex
         $this->index = $client->index((new FeedProduct)->searchableAs());
     }
 
+    public function feedCount(string $feed): int
+    {
+        $query = (new DocumentsQuery)->setFilter(['feed = '.CatalogIndexQuery::meiliQuote($feed)])
+            ->setFields(['id'])->setLimit(1);
+
+        return $this->index->getDocuments($query)->getTotal();
+    }
+
     /**
      * Read raw documents without search ranking or distinct grouping. Callers must
      * consume the whole scan before writing, as mutations can shift page offsets.

@@ -7,10 +7,12 @@ use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\CatalogIndexSyncFailed;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\FeedSearchCheckpoint;
 use App\Services\Feeds\FeedSearchSync;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Meilisearch\Client;
 use Meilisearch\Contracts\DocumentsQuery;
 use Meilisearch\Contracts\DocumentsResults;
@@ -30,6 +32,7 @@ class FeedSearchSyncTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Storage::fake('local');
         config([
             'feeds.feeds.demo' => ['enabled' => true], 'scout.driver' => 'meilisearch',
             'scout.queue' => false, 'scout.chunk.searchable' => 2, 'scout.prefix' => 'test_',
@@ -57,6 +60,112 @@ class FeedSearchSyncTest extends TestCase
         return new DocumentsResults([
             'offset' => $offset, 'limit' => 500, 'total' => $total ?? count($rows), 'results' => $rows,
         ]);
+    }
+
+    public function test_verified_delta_reads_only_changed_search_inputs_and_periodically_rechecks_everything(): void
+    {
+        config(['scout.meilisearch.feed_sync' => 'shadow']);
+        $one = $this->product(1);
+        $two = $this->product(2);
+        $three = $this->product(3);
+        $four = $this->product(4, ['name' => 'Παπούτσια']);
+        $all = [$one, $two, $three, $four];
+        $filters = [];
+        $this->index->expects($this->exactly(6))->method('getDocuments')->willReturnCallback(
+            function (DocumentsQuery $query) use (&$filters, $all, $two, $three, $four): DocumentsResults {
+                if (($query->toArray()['fields'] ?? null) === ['id']) {
+                    return $this->page([['id' => 1]], 0, 4);
+                }
+                $filters[] = $query->toArray()['filter'];
+                if (count($filters) === 3) {
+                    return $this->page([$two, $three, $four]);
+                }
+                if (count($filters) === 4) {
+                    return $this->page(FeedProduct::query()->visible()->get()->map->toSearchableArray()->all());
+                }
+
+                return $this->page($all);
+            });
+        $sent = [];
+        $this->index->expects($this->exactly(2))->method('addDocuments')->willReturnCallback(
+            static function (array $documents) use (&$sent): array {
+                array_push($sent, ...$documents);
+
+                return ['taskUid' => count($sent)];
+            });
+        $this->index->expects($this->once())->method('deleteDocuments')->with([3])->willReturn(['taskUid' => 4]);
+        $this->client->method('waitForTask')->willReturn(['status' => 'succeeded']);
+        $sync = app(FeedSearchSync::class);
+        $sync->sync('demo');
+        $sync->sync('demo');
+        config(['scout.meilisearch.feed_sync' => 'delta']);
+        DB::table('feed_products')->update(['updated_at' => now(), 'last_seen_at' => now()]);
+        $sync->sync('demo');
+        $this->assertCount(2, $filters);
+        DB::table('feed_products')->where('id', 2)->update(['offer_min_price' => 29.99]);
+        DB::table('feed_products')->where('id', 3)->update(['cascade_hidden' => true]);
+        DB::table('entity_translations')->insert([
+            'entity_type' => 'title_prefix', 'source_text' => 'Παπούτσια',
+            'source_hash' => EntityTranslation::hash('Παπούτσια'), 'text_en' => 'shoes',
+        ]);
+        $this->product(5);
+        $sync->sync('demo');
+        $this->assertSame('id IN [2,4,5,3]', $filters[2][1]);
+        $this->assertSame([2, 4, 5], array_column($sent, 'id'));
+        $this->assertSame(29.99, $sent[0]['price']);
+        $this->assertSame('Shoes', $sent[1]['title_en']);
+        $this->travel(7)->days();
+        $sync->sync('demo');
+        $this->assertSame($filters[0], $filters[3]);
+    }
+
+    public function test_shadow_detects_index_drift_and_a_failed_write_forces_a_full_retry(): void
+    {
+        config(['scout.meilisearch.feed_sync' => 'delta']);
+        $doc = $this->product(1);
+        $this->index->expects($this->exactly(6))->method('getDocuments')->willReturn(
+            $this->page([$doc]), $this->page([['price' => 25] + $doc]), $this->page([$doc]),
+            $this->page([['id' => 1]]), $this->page([$doc]), $this->page([$doc])
+        );
+        $this->index->method('addDocuments')->willReturn(['taskUid' => 12]);
+        $this->client->method('waitForTask')->willReturn(['status' => 'succeeded'], ['status' => 'failed']);
+        Log::spy();
+        $sync = app(FeedSearchSync::class);
+        $sync->sync('demo');
+        $sync->sync('demo');
+        Log::shouldHaveReceived('info')->with('Feed search sync', \Mockery::on(
+            static fn (array $stats): bool => $stats['checkpoint']['missed'] === 1
+        ))->once();
+        $sync->sync('demo');
+        DB::table('feed_products')->update(['price' => 60]);
+        try {
+            $sync->sync('demo');
+            $this->fail('Expected a failed replacement');
+        } catch (CatalogIndexSyncFailed) {
+            Storage::disk('local')->assertMissing(FeedSearchCheckpoint::path('demo'));
+        }
+        DB::table('feed_products')->update(['price' => 50]);
+        $sync->sync('demo');
+    }
+
+    public function test_delta_recovers_a_reset_index_and_does_not_consume_state_in_preview(): void
+    {
+        config(['scout.meilisearch.feed_sync' => 'delta']);
+        $doc = $this->product(1);
+        $this->index->expects($this->exactly(5))->method('getDocuments')->willReturn(
+            $this->page([$doc]), $this->page([$doc]), $this->page([$doc]), $this->page([]), $this->page([])
+        );
+        $this->index->expects($this->once())->method('addDocuments')->with([$doc], 'id')->willReturn(['taskUid' => 7]);
+        $this->client->method('waitForTask')->willReturn(['status' => 'succeeded']);
+        $sync = app(FeedSearchSync::class);
+        $sync->sync('demo');
+        $sync->sync('demo');
+        $disk = Storage::disk('local');
+        $state = $disk->get(FeedSearchCheckpoint::path('demo'));
+        $this->assertNotNull($state);
+        $sync->preview('demo');
+        $this->assertSame($state, $disk->get(FeedSearchCheckpoint::path('demo')));
+        $sync->sync('demo');
     }
 
     public function test_size_filters_only_include_available_sizes_and_keep_other_store_stock(): void

@@ -16,18 +16,29 @@ final class FeedIndexSnapshot
 
     private int $sizeOrderOnly = 0;
 
+    /** @param list<int>|null $ids */
     public function __construct(
         private readonly string $feed,
         CatalogIndex $index,
         private readonly ?FeedSearchDifferences $differences = null,
+        ?array $ids = null,
     ) {
-        $query = (new DocumentsQuery)->setLimit(500)
-            ->setFilter(['feed = '.CatalogIndexQuery::meiliQuote($feed)]);
+        if ($ids === []) {
+            return;
+        }
+        $filters = ['feed = '.CatalogIndexQuery::meiliQuote($feed)];
+        $allowed = null;
+        if ($ids !== null) {
+            $filters[] = 'id IN ['.implode(',', $ids).']';
+            $allowed = array_fill_keys($ids, true);
+        }
+        $query = (new DocumentsQuery)->setLimit(500)->setFilter($filters);
 
         foreach ($index->documents($query) as $offset => $document) {
             $id = $document['id'] ?? null;
             if ((! is_int($id) && ! is_string($id)) || (int) $id < 1 || (string) (int) $id !== (string) $id
-                || ($document['feed'] ?? null) !== $feed || isset($this->remaining[$id])) {
+                || ($document['feed'] ?? null) !== $feed || isset($this->remaining[$id])
+                || ($allowed !== null && ! isset($allowed[$id]))) {
                 throw new CatalogIndexSyncFailed("Invalid Meilisearch document for feed {$feed} at offset {$offset}.");
             }
 
