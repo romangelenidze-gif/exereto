@@ -67,6 +67,7 @@ class TranslationReview extends Page
         'untranslated_term' => 'Остался непереведённый термин',
         'no_russian' => 'Нет русского текста',
         'wrong_script' => 'Посторонний алфавит',
+        'units' => 'Проверьте вес или объём',
         'added_latin' => 'В переводе появились новые слова латиницей',
         'invalid_title' => 'Проверьте длину и символы',
         'missing:short' => 'Проверьте признак «короткий»',

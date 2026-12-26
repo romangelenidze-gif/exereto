@@ -19,7 +19,7 @@ final readonly class OpticalTitle
         }
         $quoted = preg_quote($brand, '~');
         $pattern = '~\A'.$quoted.'\s+(?:(?:ΠΟΛΩΤΙΚΑ )?ΓΥΑΛΙΑ ΗΛΙΟΥ|ΣΚΕΛΕΤΟΣ ΟΡΑΣΕΩΣ)\s+'.$quoted.'\s+'
-            .'(?<series>(?:[A-Z]+ )*)(?<block>(?<model>(?=[A-Z0-9]*\d)[A-Z0-9]{3,}) [A-Z0-9]+(?:/[A-Z0-9]+)? (?:\d{4}|ONE SIZE))'
+            .'(?<series>(?:[A-Z]+ )*)(?<block>(?<model>(?:[A-Z]+ ){0,4}(?=[A-Z0-9]*\d)[A-Z0-9]{2,}(?:/[A-Z0-9]+)?) [A-Z0-9]+(?:/[A-Z0-9]+)? (?:\d{4}|ONE SIZE))'
             .' (?<echo>\k<model>)(?:\s+\p{Greek}+)*\z~u';
         if (! preg_match($pattern, $source, $matches, PREG_OFFSET_CAPTURE)) {
             return null;
@@ -31,7 +31,7 @@ final readonly class OpticalTitle
     public function intact(string $title): bool
     {
         if (str_contains($this->source, ' ΠΟΛΩΤΙΚΑ ΓΥΑΛΙΑ ΗΛΙΟΥ ')
-            && ! preg_match('~\b(?:поляризационные солнцезащитные очки|პოლარიზებული მზის სათვალე)\b~iu', $title)) {
+            && ! preg_match('~\b(?:поляризационные солнцезащитные очки|პოლარიზებული მზის სათვალე|polari[sz]ed sunglasses)\b~iu', $title)) {
             return false;
         }
 

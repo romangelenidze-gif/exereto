@@ -28,17 +28,20 @@ final class CatalogTitleRules
         return null;
     }
 
-    private function withoutExtraModel(string $title, string $source, string $brand, string $model): string
+    private function withoutExtraModel(string $title, string $source, string $model, string $sku): string
     {
-        if ($brand === '' || ! preg_match('~^(?=(?:\D*\d){2})[a-z0-9][a-z0-9._/-]{3,}$~iD', $model)
-            || preg_match('~^\d+(?:[./-]\d+|ml|mg|mcg|g|l|cm|mm|kg|iu)$~iD', $model)
+        if (! preg_match('~^(?=(?:\D*\d){2})[a-z0-9][a-z0-9._/ -]{3,}$~iD', $model)
+            || preg_match('~^\d+\s*(?:[./]\d+|ml|mg|mcg|g|gr|l|cm|mm|kg|iu|caps)$~iD', $model)
+            || (preg_match('~^\d+-\d+$~D', $model) && ! str_ends_with($sku, '-'.$model))
             || mb_stripos($source, $model) !== false || mb_substr_count(mb_strtolower($title), mb_strtolower($model)) !== 1) {
             return $title;
         }
 
         $code = preg_quote($model, '~');
-        $label = preg_quote($brand, '~');
-        $pattern = '~(?<![\pL\pN])'.$label.'\K\s+'.$code.'(?=\s|$)(?!\s+(?:ml|mg|mcg|g|l|cm|mm|kg|iu|units?|мкг|мл|мг|г|кг|л|см|мм|грамм|ме)\b)~iu';
+        if (preg_match('~\b(?:размер|size|spf|модель|model)\s+'.$code.'\b~iu', $title)) {
+            return $title;
+        }
+        $pattern = '~(?:,\s+|\s+)'.$code.'(?=\s|$)(?!\s+(?:ml|mg|mcg|g|gr|l|cm|mm|kg|iu|units?|мкг|мл|мг|г|кг|л|см|мм|грамм|ме)\b)~iu';
 
         return preg_replace($pattern, '', $title);
     }
@@ -57,7 +60,7 @@ final class CatalogTitleRules
             $model = $input['model'];
             foreach ($pair as $locale => $entry) {
                 $context = $input;
-                $entry['title'] = $this->withoutExtraModel($entry['title'], $input['source'], $brand, $model);
+                $entry['title'] = $this->withoutExtraModel($entry['title'], $input['source'], $model, $sku);
                 $pattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
                 if ($brand !== '' && ! preg_match($pattern, $context['source']) && preg_match_all($pattern, $entry['title']) === 1) {
                     $context['source'] = $brand.' '.$context['source'];

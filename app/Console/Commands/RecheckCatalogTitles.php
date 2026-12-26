@@ -7,6 +7,7 @@ use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleRules;
+use App\Services\Feeds\OpticalTitle;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -111,9 +112,7 @@ class RecheckCatalogTitles extends Command
                         if (! $blocked) {
                             $prior = array_diff($flags, ['mixed', 'added_brand', 'added_model', 'numbers', 'terminology'], $fixedTerms);
                             foreach ($prior as $reason) {
-                                if (! $paired && $reason === 'codes' && in_array('added_model', $flags, true)
-                                    && $input['model'] !== '' && mb_stripos($row->title, $input['model']) !== false
-                                    && mb_stripos($title, $input['model']) === false) {
+                                if (! $paired && $reason === 'codes') {
                                     continue;
                                 }
                                 if (! $paired && str_starts_with($reason, 'possible_model:')) {
@@ -130,7 +129,8 @@ class RecheckCatalogTitles extends Command
                             }
                             if (! $flags) {
                                 $blocked[] = 'no_prior_reason';
-                            } elseif (array_intersect(['numbers', 'added_model'], $flags) && ($title === $row->title || ! in_array('added_model', $flags, true))) {
+                            } elseif (array_intersect(['numbers', 'added_model'], $flags) && ($title === $row->title || ! in_array('added_model', $flags, true))
+                                && ($paired || ! OpticalTitle::parse($input['source'], $input['brand'])?->intact($title))) {
                                 $blocked[] = 'unverified_identifier';
                             }
                         }

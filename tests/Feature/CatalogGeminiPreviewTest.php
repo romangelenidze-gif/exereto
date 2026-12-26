@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTitleMemory;
+use App\Services\Feeds\CatalogTitleRules;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\TranslationPilotQuota;
 use App\Services\LlmStatistics;
@@ -225,6 +226,86 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic', 'title' => 'PLAY Urban портмоне 42']);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
         Http::assertSentCount(2);
+    }
+
+    public function test_recheck_handles_feed_codes_in_the_middle_or_end_without_losing_real_models(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        $titles = [];
+        foreach ([
+            ['Adidas', 'ORA44', 'ΠΑΠΟΥΤΣΙΑ SUPERSTAR II', 'Обувь Adidas SUPERSTAR II ORA44', 'Обувь Adidas SUPERSTAR II'],
+            ['Polo Ralph Lauren', 'Classics 710671468001', 'Longsleeve Polo Ralph Lauren', 'Лонгслив Polo Ralph Lauren Classics 710671468001', 'Лонгслив Polo Ralph Lauren'],
+            ['Clinique', '0192333291924', 'Clinique For Men SPF50 75ml', 'CLINIQUE For Men 0192333291924 крем SPF50 75мл', 'CLINIQUE For Men крем SPF50 75мл'],
+            ['Denon', '1908376', 'Denon AVC-X4800H Ραδιοενισχυτής', 'Радиоусилитель DENON 1908376', null],
+        ] as $i => [$brand, $model, $source, $title, $expected]) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => $source, 'model_code' => $model, 'brand' => $brand]);
+            $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, ['added_model', 'numbers', 'codes']);
+            $titles[$i] = $expected;
+        }
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=3 Requests=0')->assertSuccessful();
+        foreach ($titles as $i => $title) {
+            $this->assertSame($title, $memory->published(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru'));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_trailing_vendor_code_is_removed_without_erasing_a_size_or_age_range(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $rules = app(CatalogTitleRules::class);
+        $input = ['source' => 'ROADER Size 55', 'model' => '143267-1276', 'brand' => 'Samsonite'];
+        $title = 'Рюкзак Samsonite ROADER размер 55';
+        $checked = $rules->check($input, '12705-143267-1276', ['ru' => ['title' => $title.', 143267-1276', 'flags' => []]]);
+        $this->assertSame(['title' => $title, 'flags' => []], $checked['ru']);
+        foreach (['размер 1234 черный' => '1234', '12-24 месяца' => '12-24'] as $extra => $code) {
+            $input['model'] = $code;
+            $checked = $rules->check($input, '123', ['ru' => ['title' => $title.' '.$extra, 'flags' => []]]);
+            $this->assertContains('numbers', $checked['ru']['flags']);
+        }
+    }
+
+    public function test_equivalent_codes_and_intact_optical_blocks_can_clear_old_warnings(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([
+            ['Ludi', 'Ludi 3d Παζλ', '3D-пазл Ludi', 'codes'],
+            ['CARRERA', 'CARRERA ΓΥΑΛΙΑ ΗΛΙΟΥ CARRERA VICTORY C 07/S 7C59O 9901 VICTORY C 07/S Μαύρο', 'Солнцезащитные очки CARRERA VICTORY C 07/S 7C59O 9901 черные', 'numbers'],
+            ['EMPORIO ARMANI', 'EMPORIO ARMANI ΓΥΑΛΙΑ ΗΛΙΟΥ EMPORIO ARMANI 2162 30019A 5421 2162 Μαύρο', 'Солнцезащитные очки EMPORIO ARMANI 2162 30019A 5421 черные', 'numbers'],
+            ['CARRERA', 'CARRERA ΓΥΑΛΙΑ ΗΛΙΟΥ CARRERA VICTORY C 07/S 7C59O 9901 VICTORY C 07/S Μαύρο', 'Солнцезащитные очки CARRERA VICTORY C 07/S 7C59A 9901 черные', 'numbers'],
+        ] as $i => [$brand, $source, $title, $reason]) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => $source, 'brand' => $brand]);
+            $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, [$reason]);
+        }
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=3 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'status' => 'review']);
+    }
+
+    public function test_measurement_spellings_and_catalog_phrases_keep_essential_information(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $translator = app(CatalogTitleTranslator::class);
+        foreach ([
+            ['Powder 7,6gr', 'Пудра 7,6 г', 'Пудра 7,6 мг'],
+            ['Supplement 90caps', 'Добавка 90 капсул', 'Добавка 90 таблеток'],
+            ['Milk 50 ml', 'Молоко 50 мл', 'Молоко 50 г'],
+        ] as [$source, $valid, $invalid]) {
+            $item = ['source' => $source, 'brand' => '', 'model' => ''];
+            $this->assertSame([], $translator->previewFlags($item, $valid, 'ru', false), $valid);
+            $this->assertNotEmpty($translator->previewFlags($item, $invalid, 'ru', false), $invalid);
+        }
+        foreach ([
+            ['Λούτρινο Beanie Babies', 'beanie', 'шапка бини', 'Мягкая игрушка Beanie Babies', 'Мягкая игрушка Beanie'],
+            ['Πολωτικά Γυαλιά Ηλίου', 'πολωτικα γυαλια ηλιου', 'поляризационные солнцезащитные очки', 'Солнцезащитные очки, поляризационные', 'Солнцезащитные очки'],
+            ['LX Graphic T-Shirt', 'graphic t-shirt', 'футболка с принтом', 'Футболка LX с коротким рукавом и принтом', 'Футболка LX с коротким рукавом'],
+            ['Ginger + Tea σαμπουάν', 'ginger', 'имбирь', 'Ginger + Tea шампунь', 'Шампунь'],
+        ] as [$source, $term, $translation, $valid, $invalid]) {
+            $item = ['source' => $source, 'brand' => '', 'model' => '', 'terms' => [$term => ['ru' => $translation]]];
+            $this->assertSame([], $translator->previewFlags($item, $valid, 'ru', false), $valid);
+            $this->assertContains('term:'.$term, $translator->previewFlags($item, $invalid, 'ru', false));
+        }
     }
 
     public function test_english_piece_count_is_not_a_model_code(): void

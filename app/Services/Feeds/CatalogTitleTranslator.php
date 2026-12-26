@@ -154,6 +154,9 @@ RU;
     /** @return list<string> */
     private function codes(string $title): array
     {
+        $title = preg_replace('~(?<![\pL\pN])(\d+)[dD](?![\pL\pN])~u', '$1D', $title);
+        $title = preg_replace('~(?<![\pL\pN])(\d+)\s*(?:caps|capsules?|капсул(?:а|ы|у)?)(?![\pL\pN])~iu', '$1caps', $title);
+        $title = preg_replace('~(?<![\pL\pN])(\d+)\s*(?:gr|grams?|грамм(?:а|ов)?)(?![\pL\pN])~iu', '$1g', $title);
         preg_match_all('/(?<![a-z0-9])(?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*(?![a-z0-9])/i', $title, $matches);
         $codes = array_values(array_filter($matches[0], static fn (string $code): bool => ! preg_match('/^\d+(?:ml|cm|mm|kg|mg|g|l|h)$/i', $code)));
         sort($codes, SORT_STRING);
@@ -369,6 +372,9 @@ KA;
         }
         $codesChanged = $codes !== $this->codes($codeTitle);
         $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
+        if ($locale !== 'ka' && ! config('services.gemini.georgian_titles') && $this->measures($comparison) !== $this->measures($title)) {
+            $flags[] = 'units';
+        }
         if (isset($item['protected_name'])) {
             $suffixes = $this->articleSuffixes($comparison);
             $codesChanged = $codesChanged || $suffixes !== $this->articleSuffixes($title);
@@ -426,6 +432,10 @@ KA;
         }
         foreach ($item['terms'] ?? [] as $phrase => $pair) {
             if (isset($pair[$locale]) && ! $this->containsTerm($title, $pair[$locale], $locale)) {
+                if ($locale === 'ru' && ! config('services.gemini.georgian_titles')
+                    && $this->names->retainedInName($source, $description, (string) $phrase)) {
+                    continue;
+                }
                 $flags[] = 'term:'.$phrase;
             }
         }
@@ -499,6 +509,27 @@ KA;
         }
 
         return $results;
+    }
+
+    /** @return list<string> */
+    private function measures(string $title): array
+    {
+        $units = [
+            'g' => 'g|gr|grams?|г|грамм(?:а|ов)?|γρ',
+            'mg' => 'mg|мг|миллиграмм(?:а|ов)?',
+            'kg' => 'kg|кг|килограмм(?:а|ов)?',
+            'ml' => 'ml|мл|миллилитр(?:а|ов)?',
+        ];
+        $values = [];
+        foreach ($units as $unit => $forms) {
+            preg_match_all('~(?<![\pL\pN])(\d+(?:[.,]\d+)?)\s*(?:'.$forms.')(?![\pL\pN])~iu', $title, $matches);
+            foreach ($matches[1] as $number) {
+                $values[] = str_replace(',', '.', $number).$unit;
+            }
+        }
+        sort($values, SORT_STRING);
+
+        return $values;
     }
 
     private function matchesNumbers(string $source, string $title): bool

@@ -4,6 +4,24 @@ namespace App\Services\Feeds;
 
 final class CatalogNameRecognizer
 {
+    public function retainedInName(string $source, string $title, string $term): bool
+    {
+        if (! preg_match('~^[a-z]+$~D', $term) || ! preg_match('~\p{Greek}~u', $source)) {
+            return false;
+        }
+        $word = '\p{Lu}\p{Latin}+';
+        $token = '(?i:'.preg_quote($term, '~').')';
+        $pair = '~(?<!\pL)(?:'.$token.'(?: \+)? '.$word.'|'.$word.'(?: \+)? '.$token.')(?!\pL)~u';
+        if (preg_match_all($pair, $source, $matches) === 1) {
+            $name = $matches[0][0];
+            if ($this->isNameCandidate(str_replace(' + ', ' ', $name)) && str_contains($title, $name)) {
+                return true;
+            }
+        }
+
+        return preg_match('~\| ('.$token.' \p{Latin}+)$~uD', $source, $shade) && str_ends_with($title, $shade[0]);
+    }
+
     public function isNameCandidate(string $span): bool
     {
         return $this->latinSpan($span) === $span && ! $this->containsDescription($span, []);
