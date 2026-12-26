@@ -22,6 +22,7 @@ class CatalogTranslationRotationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.gemini.georgian_titles' => true]);
         Sleep::fake(true, true);
         Storage::fake('local');
         Http::preventStrayRequests();

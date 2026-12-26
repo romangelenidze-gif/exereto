@@ -21,7 +21,7 @@ final class CatalogTitleReviewQueue
         }
 
         $terms = [];
-        foreach (['ka', 'ru'] as $locale) {
+        foreach (CatalogTitleMemory::translationLocales() as $locale) {
             $terms[$locale] = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->pluck('text_'.$locale, 'source_text')->filter()->all();
         }

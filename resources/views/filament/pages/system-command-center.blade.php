@@ -304,7 +304,7 @@
         </div>
 
         <div class="ex-cc-card">
-            <strong>Перевод названий · KA и RU за 24 часа</strong>
+            <strong>Перевод названий · {{ config('services.gemini.georgian_titles') ? 'KA и RU' : 'RU' }} за 24 часа</strong>
             <div class="ex-cc-sub">
                 Ротация каждые 10 минут · {{ match (config('services.gemini.title_feeds', '')) {
                     '' => 'выключена', '*' => 'все активные фиды', default => str_replace(',', ', ', config('services.gemini.title_feeds')),

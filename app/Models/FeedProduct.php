@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Catalog\ContextualFilterTaxonomy;
 use App\Services\Feeds\AwinLink;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\ColorNormalizer;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedText;
@@ -507,7 +508,8 @@ class FeedProduct extends Model
             if ($needsTitle || $needsColour) {
                 $dict = self::getTranslationDictionary($locale);
                 if ($needsTitle) {
-                    $title = FeedEntityLocalizer::translateTextWithDictionary($title, $locale, $dict);
+                    $language = CatalogTitleMemory::displayLocale($locale);
+                    $title = FeedEntityLocalizer::translateTextWithDictionary($title, $language, self::getTranslationDictionary($language));
                 }
                 if ($needsColour) {
                     $colour = FeedEntityLocalizer::translateTextWithDictionary($colour, $locale, $dict);

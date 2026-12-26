@@ -40,11 +40,14 @@ final class CatalogTitleRules
         $brand = $input['brand'];
         $model = $input['model'];
         $ru = $pair['ru']['title'];
-        $ka = $pair['ka']['title'];
+        $ka = $pair['ka']['title'] ?? null;
         $brandPattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
         if ($brand !== '' && ! preg_match($brandPattern, $input['source'])
-            && preg_match_all($brandPattern, $ru) === 1 && preg_match_all($brandPattern, $ka) === 1) {
+            && preg_match_all($brandPattern, $ru) === 1 && ($ka === null || preg_match_all($brandPattern, $ka) === 1)) {
             $input['source'] = $brand.' '.$input['source'];
+        }
+        if ($ka === null) {
+            return $this->translator->recheckPair($input, $pair);
         }
         $prefix = '~^('.preg_quote($brand, '~').')\s+'.preg_quote($model, '~').'\s+(?=\S)~iu';
         if ($brand !== '' && preg_match('/^\d{4,}$/D', $model) && str_ends_with($sku, '-'.$model)

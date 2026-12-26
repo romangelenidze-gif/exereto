@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AutocompleteEntry;
 use App\Models\FeedProduct;
 use App\Services\Catalog\BrandDirectory;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedText;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -98,7 +99,7 @@ class ProductAutocompleteService
                 continue;
             }
 
-            $label = $entry->titleFor($locale);
+            $label = $entry->titleFor($entry->type === 'model' ? CatalogTitleMemory::displayLocale($locale) : $locale);
             $normLabel = mb_strtolower(trim($label));
             if ($normLabel === '' || isset($seenLabels[$normLabel])) {
                 continue;
@@ -132,7 +133,8 @@ class ProductAutocompleteService
 
         // Если из-за опечатки SQL-таблица дала мало подсказок — добираем модели из Meilisearch
         if ($modelCount < 4 && config('scout.driver') === 'meilisearch' && ! empty(config('scout.meilisearch.host'))) {
-            $this->appendMeilisearchSuggestions($typed, $locale, $titleCol, $out, $seenLabels, $modelCount);
+            $productColumn = 'title_'.CatalogTitleMemory::displayLocale($locale);
+            $this->appendMeilisearchSuggestions($typed, $locale, $productColumn, $out, $seenLabels, $modelCount);
         }
 
         return $out;

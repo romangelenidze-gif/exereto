@@ -19,9 +19,23 @@ class TranslationReviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_paused_georgian_titles_use_english_memory_and_only_show_russian_work(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $product = $this->product('A1');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($product, 'en', 'English wallet', 1, null);
+        $memory->propose($product, 'ka', 'Previous', ['mixed']);
+        $this->assertSame('English wallet', app(FeedEntityLocalizer::class)->localizeCardTitles([$product->toCard()], 'ka')[0]['title']);
+        Livewire::test(TranslationReview::class)->assertSee('Нет переводов на проверке')->assertSee('Добавить RU');
+        $memory->propose($product, 'ru', 'Кошелёк', ['mixed']);
+        Livewire::test(TranslationReview::class)->assertSee('Русский')->assertDontSee('Грузинский');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.gemini.georgian_titles' => true]);
         Http::preventStrayRequests();
         $this->actingAs(User::factory()->create(['role' => 'manager']));
     }

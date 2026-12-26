@@ -20,7 +20,7 @@
     </style>
     <div class="tr-tools">
         <strong>Товаров на проверке · {{ $remaining }}</strong>
-        <x-filament::button color="gray" wire:click="$toggle('english')">{{ $english ? 'Грузинский и русский' : 'Английская очередь' }}</x-filament::button>
+        <x-filament::button color="gray" wire:click="$toggle('english')">{{ $english ? (config('services.gemini.georgian_titles') ? 'Грузинский и русский' : 'Русская очередь') : 'Английская очередь' }}</x-filament::button>
         <select class="tr-input" aria-label="Фид" wire:model.live="feedFilter">
             <option value="">Все фиды</option>
             @foreach ($feeds->push($feedFilter)->filter()->unique() as $feed)
@@ -99,10 +99,10 @@
         <form class="tr-tools" wire:submit="addProduct">
             <input class="tr-input" aria-label="Код фида" placeholder="Фид, например hionidis" wire:model="merchant" required maxlength="64">
             <input class="tr-input" aria-label="Артикул" placeholder="Артикул (SKU)" wire:model="sku" required maxlength="64">
-            <x-filament::button type="submit" color="gray">Добавить {{ $english ? 'EN' : 'KA' }}</x-filament::button>
-            @unless ($english)
+            <x-filament::button type="submit" color="gray">Добавить {{ strtoupper($locales[0]) }}</x-filament::button>
+            @if (count($locales) > 1)
                 <x-filament::button type="button" wire:click="addProduct('ru')" color="gray">Добавить RU</x-filament::button>
-            @endunless
+            @endif
             @error('sku') <p role="alert" class="tr-error">{{ $message }}</p> @enderror
         </form>
     </x-filament::section>

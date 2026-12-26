@@ -119,7 +119,7 @@ class TranslationReview extends Page
         }
 
         abort_unless(in_array($language, ['ka', 'ru'], true), 403);
-        $locale = $this->english ? 'en' : $language;
+        $locale = $this->english ? 'en' : (config('services.gemini.georgian_titles') ? $language : 'ru');
         $title = app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
         $id = app(CatalogTitleMemory::class)->propose($product, $locale, $title, ['manual']);
         $this->feedFilter = '';
@@ -146,7 +146,7 @@ class TranslationReview extends Page
     /** @return list<string> */
     private function locales(): array
     {
-        return $this->english ? ['en'] : ['ka', 'ru'];
+        return $this->english ? ['en'] : CatalogTitleMemory::translationLocales();
     }
 
     private function advance(?int $after = null): void
@@ -240,7 +240,7 @@ class TranslationReview extends Page
 
     public function useSuggestion(string $locale): void
     {
-        abort_unless(! $this->english && in_array($locale, ['ka', 'ru'], true), 403);
+        abort_unless(! $this->english && in_array($locale, $this->locales(), true), 403);
         [, $product, $translations] = $this->current();
         $entry = $translations[$locale] ?? null;
         $hint = $product ? app(CatalogTitleMemory::class)->hintFor($product, $locale) : null;
@@ -259,7 +259,7 @@ class TranslationReview extends Page
 
     public function retryTranslation(string $locale = 'ka'): void
     {
-        abort_unless(! $this->english && in_array($locale, ['ka', 'ru'], true), 403);
+        abort_unless(! $this->english && in_array($locale, $this->locales(), true), 403);
         [, $product, $translations] = $this->current();
         $row = $translations[$locale] ?? null;
         $field = 'drafts.'.$locale;

@@ -19,6 +19,26 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_paused_georgian_rotation_requests_only_russian_and_preserves_old_drafts(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
+        $product = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ka', 'Old', ['mixed']);
+        Http::fake(function (Request $request) {
+            $this->assertSame(['id', 'ru', 'review'], $request['generationConfig']['responseJsonSchema']['items']['required']);
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ru":"PLAY футболка 42","review":false}]']]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')
+            ->assertSuccessful();
+        $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'title' => 'Old', 'status' => 'review']);
+        $this->artisan('translations:recheck-queue')->expectsOutputToContain('QueueBefore=0')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
     public function test_interrupted_georgian_stage_resumes_from_russian_without_repeating_the_first_request(): void
     {
         DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
@@ -878,6 +898,7 @@ class CatalogGeminiPreviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.gemini.georgian_titles' => true]);
         Sleep::fake(true, true);
         Storage::fake('local');
         config(['services.gemini.api_key' => 'fake', 'services.gemini.pilot_daily_limit' => 10]);

@@ -74,14 +74,15 @@ class FeedProductController extends Controller
         $selectors = $variants->forProduct($product, $version);
         $relatedProducts = $recommendations->forProduct($product, $version);
 
+        $titleLanguage = CatalogTitleMemory::displayLocale($locale);
         $localized = Cache::remember(
-            "product:localized:v4:{$version}:{$locale}:{$product->id}",
+            "product:localized:v5:{$version}:{$locale}:{$titleLanguage}:{$product->id}",
             now()->addHours(4),
             fn () => $localizer->localizeProduct($product, $locale)
         );
 
         $outboundUrl = $product->outboundUrl();
-        $localized['title'] = app(CatalogTitleMemory::class)->published($product, $locale)
+        $localized['title'] = app(CatalogTitleMemory::class)->published($product, $titleLanguage)
             ?? ProductSeo::displayTitle($product, $localized['title']);
 
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);

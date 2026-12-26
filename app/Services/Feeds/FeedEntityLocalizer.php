@@ -637,7 +637,9 @@ class FeedEntityLocalizer
 
         $dict = $this->buildProductDictionary($rawTitle, $rawColour, $rawSpecs, $rawCategories, $locale, $dictionary);
 
-        $title = self::translateTextWithDictionary($rawTitle, $locale, $dict);
+        $language = CatalogTitleMemory::displayLocale($locale);
+        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup(self::displayHashes($rawTitle, ''), $language);
+        $title = self::translateTextWithDictionary($rawTitle, $language, $titleDict);
 
         $colour = self::translateColour($rawColour, $locale, $dict);
 
@@ -767,7 +769,9 @@ class FeedEntityLocalizer
         }
 
         $dict = TranslationDictionary::lookup(array_values(array_unique($allHashes)), $locale);
-        $saved = app(CatalogTitleMemory::class)->cardTitles($cards, $locale);
+        $language = CatalogTitleMemory::displayLocale($locale);
+        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup(array_values(array_unique($allHashes)), $language);
+        $saved = app(CatalogTitleMemory::class)->cardTitles($cards, $language);
         foreach ($cards as $i => $card) {
             $rawTitle = (string) ($card['title'] ?? '');
             if (isset($saved[$i])) {
@@ -775,7 +779,7 @@ class FeedEntityLocalizer
             } elseif ($rawTitle !== '') {
                 $decodedTitle = html_entity_decode($rawTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $cards[$i]['title'] = self::containsGreek($decodedTitle)
-                    ? self::translateTextWithDictionary($rawTitle, $locale, $dict)
+                    ? self::translateTextWithDictionary($rawTitle, $language, $titleDict)
                     : $decodedTitle;
             }
 

@@ -15,6 +15,27 @@ class FeedEntityLocalizerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_georgian_store_uses_english_only_for_product_titles(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $localizer = app(FeedEntityLocalizer::class);
+        foreach ([
+            ['title_prefix', 'ΑΒΓ', 'Wallet', 'საფულე'],
+            ['color', 'Cloud White', 'White', 'თეთრი'],
+            ['category_segment', 'ΔΕΖ', 'Bags', 'ჩანთები'],
+        ] as [$type, $source, $en, $ka]) {
+            EntityTranslation::create(['entity_type' => $type, 'source_hash' => EntityTranslation::hash($source),
+                'source_text' => $source, 'text_en' => $en, 'text_ka' => $ka]);
+        }
+        $product = new FeedProduct(['name' => 'Model ΑΒΓ', 'colour' => 'Cloud White', 'category_path' => 'ΔΕΖ']);
+        $detail = $localizer->localizeProduct($product, 'ka');
+        $card = $localizer->localizeCardTitles([['title' => $product->name, 'colour' => $product->colour]], 'ka')[0];
+        $this->assertSame('Model Wallet', $detail['title']);
+        $this->assertSame($detail['title'], $card['title']);
+        $this->assertSame('თეთრი', $card['colour']);
+        $this->assertSame(['ჩანთები'], $detail['categories']);
+    }
+
     public function test_card_and_product_share_translations_without_changing_swatch_source_or_links(): void
     {
         $localizer = app(FeedEntityLocalizer::class);

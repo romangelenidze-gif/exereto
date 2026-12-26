@@ -17,7 +17,20 @@ final class CatalogTitleMemory
 
     public static function version(string $locale): string
     {
-        return (string) Cache::get('titles:version:'.$locale, '0');
+        $language = self::displayLocale($locale);
+
+        return $language.':'.Cache::get('titles:version:'.$language, '0');
+    }
+
+    public static function displayLocale(string $locale): string
+    {
+        return $locale === 'ka' && ! config('services.gemini.georgian_titles') ? 'en' : $locale;
+    }
+
+    /** @return list<string> */
+    public static function translationLocales(): array
+    {
+        return config('services.gemini.georgian_titles') ? ['ka', 'ru'] : ['ru'];
     }
 
     public static function identity(string $feed, string $sku, string $locale): string

@@ -394,14 +394,13 @@ KA;
         if ($optical) {
             $results['ru']['title'] = $optical->agreeColor($results['ru']['title']);
         }
-        foreach (['ka', 'ru'] as $locale) {
-            $saved = $results[$locale];
+        foreach ($results as $locale => $saved) {
             $results[$locale]['flags'] = $this->previewFlags(
                 $item, $saved['title'], $locale, in_array('ambiguous', $saved['flags'], true)
             );
         }
 
-        return $this->classifyRetainedName($item, $results);
+        return isset($results['ka']) ? $this->classifyRetainedName($item, $results) : $results;
     }
 
     /**

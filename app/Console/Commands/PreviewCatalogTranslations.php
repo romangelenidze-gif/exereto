@@ -95,6 +95,12 @@ class PreviewCatalogTranslations extends Command
         $review = $this->option('show-review');
         $namesOnly = $this->option('review-names');
         $registryReview = $this->option('registry-review');
+        $georgian = config('services.gemini.georgian_titles');
+        if (! $georgian && ($namesOnly || $registryReview || $recover)) {
+            $this->error('Bilingual review is paused.');
+
+            return self::INVALID;
+        }
         if (($this->option('apply-registry') && ! $registryReview)
             || ($registryReview && ($namesOnly || $this->option('retry-review') || $this->option('run-free')))) {
             return self::INVALID;
@@ -155,7 +161,7 @@ class PreviewCatalogTranslations extends Command
                 return self::SUCCESS;
             }
             $disk = Storage::disk('local');
-            $directory = 'translations/bilingual-v1/'.$feed;
+            $directory = ($georgian ? 'translations/bilingual-v1/' : 'translations/russian-v1/').$feed;
             $pending = $directory.match (true) {
                 $namesOnly => '/names.batch',
                 $retryReview => '/retry.batch',
@@ -273,6 +279,11 @@ class PreviewCatalogTranslations extends Command
             }
             foreach ($translationInputs as $i => $input) {
                 $id = $input['id'];
+                if (! $georgian) {
+                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ru' => $ru[$id]]);
+
+                    continue;
+                }
                 if (isset($batch[$i]['saved']['ka'])) {
                     $ka[$id] = ['title' => $batch[$i]['saved']['ka'], 'flags' => []];
                 } else {
@@ -282,7 +293,7 @@ class PreviewCatalogTranslations extends Command
             if ($kaInputs) {
                 $ka += $this->request(fn (): array => $translator->translateStage($kaInputs, 'ka', $key), $requests);
             }
-            foreach ($batch as $i => $item) {
+            foreach ($georgian ? $batch : [] as $i => $item) {
                 $id = $item['input']['id'];
                 if (in_array('ambiguous', $ru[$id]['flags'], true) && ! isset($item['saved']['ka'])) {
                     $ka[$id]['flags'] = ['ambiguous'];
@@ -322,7 +333,8 @@ class PreviewCatalogTranslations extends Command
     private function showReview(string $feed, int $limit, CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary): int
     {
         $disk = Storage::disk('local');
-        $files = array_filter($disk->files("translations/bilingual-v1/{$feed}/processed"), static fn (string $file): bool => str_ends_with($file, '.json'));
+        $directory = config('services.gemini.georgian_titles') ? 'bilingual-v1' : 'russian-v1';
+        $files = array_filter($disk->files("translations/{$directory}/{$feed}/processed"), static fn (string $file): bool => str_ends_with($file, '.json'));
         sort($files);
         $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
@@ -461,7 +473,7 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 $batch[$i]['result'][$locale] = ['title' => $checked['title'], 'flags' => []];
-                if ($locale === 'ru' && in_array('missing:sneakers', $checkedPair['ka']['flags'], true)
+                if ($locale === 'ru' && in_array('missing:sneakers', $checkedPair['ka']['flags'] ?? [], true)
                     && ! $batch[$i]['result']['ka']['flags']) {
                     $batch[$i]['result']['ka']['flags'][] = 'missing:sneakers';
                 }
@@ -558,7 +570,7 @@ class PreviewCatalogTranslations extends Command
     private function selectBatch(string $feed, array $seen, CatalogTermDictionary $dictionary, FeedEntityLocalizer $localizer, bool $retryReview): array
     {
         $terms = [];
-        foreach (['ka', 'ru'] as $locale) {
+        foreach (CatalogTitleMemory::translationLocales() as $locale) {
             $terms[$locale] = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->pluck('text_'.$locale, 'source_text')->filter()->all();
             if (! $terms[$locale]) {
@@ -653,7 +665,7 @@ class PreviewCatalogTranslations extends Command
                 $before = $eligible[$id];
                 $locales = array_keys($before);
                 if ($retryReview) {
-                    foreach (['ka', 'ru'] as $locale) {
+                    foreach (CatalogTitleMemory::translationLocales() as $locale) {
                         if (! $known->has(CatalogTitleMemory::identity($feed, $product->sku, $locale))) {
                             $locales[] = $locale;
                         }
@@ -666,7 +678,7 @@ class PreviewCatalogTranslations extends Command
                 }
                 $entry = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
                     'before' => $before, 'locales' => $locales, 'revisions' => $revisions[$id] ?? []];
-                foreach (array_diff(['ru', 'ka'], $locales) as $locale) {
+                foreach (array_diff(CatalogTitleMemory::translationLocales(), $locales) as $locale) {
                     $saved = $known->get(CatalogTitleMemory::identity($feed, $product->sku, $locale));
                     if ($saved && $saved->source === $product->name && in_array($saved->status, ['confirmed', 'automatic'], true) && trim((string) $saved->title) !== '') {
                         $entry['saved'][$locale] = $saved->title;

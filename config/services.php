@@ -56,6 +56,7 @@ return [
         'api_key' => env('GEMINI_API_KEY'),
         'pilot_daily_limit' => (int) env('GEMINI_PILOT_DAILY_LIMIT', 350),
         'hionidis_auto' => env('GEMINI_HIONIDIS_AUTO', false),
+        'georgian_titles' => env('GEORGIAN_PRODUCT_TITLES', false),
         'title_feeds' => trim((string) env('GEMINI_TITLE_FEEDS', '')),
         'model' => env('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
         'cache_ttl' => env('GEMINI_CACHE_TTL', 10800),

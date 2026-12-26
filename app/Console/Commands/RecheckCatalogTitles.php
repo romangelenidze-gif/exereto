@@ -21,7 +21,7 @@ class RecheckCatalogTitles extends Command
     public function handle(CatalogTitleRules $rules, CatalogTermDictionary $dictionary, CatalogTitleMemory $memory): int
     {
         $pending = DB::table('catalog_title_memories')->whereNotNull('current_key')
-            ->whereIn('locale', ['ka', 'ru'])->where('status', 'review');
+            ->whereIn('locale', CatalogTitleMemory::translationLocales())->where('status', 'review');
         if ($this->option('feed') !== null) {
             $pending->where('feed', $this->option('feed'));
         }
@@ -34,11 +34,11 @@ class RecheckCatalogTitles extends Command
         }
         $covered = (clone $catalog)->whereExists(function (Builder $query): void {
             $query->selectRaw('1')->from('catalog_title_memories as m')
-                ->whereNotNull('m.current_key')->whereIn('m.locale', ['ka', 'ru'])
+                ->whereNotNull('m.current_key')->whereIn('m.locale', CatalogTitleMemory::translationLocales())
                 ->whereColumn('m.feed', 'feed_products.feed')->whereColumn('m.sku', 'feed_products.sku')
                 ->whereColumn('m.source', 'feed_products.name');
         })->count();
-        $this->line("Catalog={$catalog->count()} WithCurrentKAorRU={$covered} QueueBefore={$before}");
+        $this->line("Catalog={$catalog->count()} ".(config('services.gemini.georgian_titles') ? 'WithCurrentKAorRU' : 'WithCurrentRU')."={$covered} QueueBefore={$before}");
         $examples = max(0, min(100, (int) $this->option('examples')));
         $total = 0;
         $published = 0;
@@ -54,7 +54,7 @@ class RecheckCatalogTitles extends Command
                 $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
                     ->whereIn('sku', $keys)->get(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path'])->keyBy('sku');
                 $known = DB::table('catalog_title_memories')->whereNotNull('current_key')->where('feed', $feed)
-                    ->whereIn('sku', $keys)->whereIn('locale', ['ka', 'ru'])->get()->keyBy('current_key');
+                    ->whereIn('sku', $keys)->whereIn('locale', CatalogTitleMemory::translationLocales())->get()->keyBy('current_key');
                 $batch = [];
                 foreach ($keys as $sku) {
                     $product = $products->get($sku);
@@ -65,7 +65,7 @@ class RecheckCatalogTitles extends Command
                         continue;
                     }
                     $pair = $rows = [];
-                    foreach (['ka', 'ru'] as $locale) {
+                    foreach (CatalogTitleMemory::translationLocales() as $locale) {
                         $row = $known->get(CatalogTitleMemory::identity($feed, $sku, $locale));
                         if (! $row || $row->source !== $product->name || trim((string) $row->title) === '') {
                             $skips[] = ! $row ? 'missing_'.$locale : ($row->source !== $product->name ? 'stale_'.$locale : 'empty_'.$locale);
@@ -79,7 +79,7 @@ class RecheckCatalogTitles extends Command
                         $rows[$locale] = $row;
                         $pair[$locale] = ['title' => $row->title, 'flags' => $flags];
                     }
-                    if (count($pair) !== 2) {
+                    if (count($pair) !== count(CatalogTitleMemory::translationLocales())) {
                         $skipped++;
 
                         continue;
