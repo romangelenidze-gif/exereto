@@ -309,7 +309,7 @@
                 <div class="ex-cc-sub">Оригинал → RU и EN. Грузинская витрина использует английское название. В колонках RU и EN указано, сколько переводов опубликовано и сколько передано редактору с момента включения разбивки.</div>
             @endunless
             <div class="ex-cc-sub">
-                Ротация каждые 10 минут · {{ match (config('services.gemini.title_feeds', '')) {
+                Ротация после синхронизации · {{ config('services.gemini.georgian_titles') ? 'каждые 10 минут до 20 товаров' : 'каждые 5 минут до 40 товаров' }} · {{ match (config('services.gemini.title_feeds', '')) {
                     '' => 'выключена', '*' => 'все активные фиды', default => str_replace(',', ', ', config('services.gemini.title_feeds')),
                 } }}
             </div>

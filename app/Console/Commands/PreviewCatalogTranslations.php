@@ -40,11 +40,15 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--registry-review : Count eligible KA/RU draft pairs offline and show up to 20 examples}
     {--apply-registry : Publish up to 20 eligible pairs offline with --registry-review}
     {--recover-last-review : Publish only clean missing sibling titles from the last processed review batch offline}
-    {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
+    {--second-pass : Recheck flagged translations in groups of up to 40 during --process-next}')]
 #[Description('Preview catalog titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
 {
     private const SIZE = 20;
+
+    private const ROTATION_SIZE = 40;
+
+    private const ROTATION_CHARACTERS = 3000;
 
     private const PAGE_SIZE = 250;
 
@@ -222,7 +226,7 @@ class PreviewCatalogTranslations extends Command
 
                 return self::SUCCESS;
             }
-            if ($useLast && (! $last || count($last) > self::SIZE)) {
+            if ($useLast && (! $last || count($last) > ($window && ! $georgian ? self::ROTATION_SIZE : self::SIZE))) {
                 throw new RuntimeException('No valid previous batch.');
             }
             if (! $batch || (! $recheck && ! $this->option('run-free'))) {
@@ -243,7 +247,12 @@ class PreviewCatalogTranslations extends Command
                 }
 
                 if ($resume || $namesOnly) {
-                    return $this->finishBatch($feed, $pending, $batch, $inputs, 0);
+                    $status = $this->finishBatch($feed, $pending, $batch, $inputs, 0);
+                    if ($window && $status === self::SUCCESS && isset($batch[0]['rotation_cursor'])) {
+                        Cache::forever('translations:rotation:cursor:'.$feed, $batch[0]['rotation_cursor']);
+                    }
+
+                    return $status;
                 }
                 if ($publish || $queue || $recover) {
                     $this->saveTitles($feed, $batch, $publish || $recover, $queue, 0);
@@ -268,7 +277,14 @@ class PreviewCatalogTranslations extends Command
                 foreach ($batch as $i => $item) {
                     $translationInputs[$i]['locales'] = $item['locales'];
                 }
-                $translated = $this->request(fn (): array => $translator->translateCatalog($translationInputs, $key), $requests);
+                try {
+                    $translated = $this->request(fn (): array => $translator->translateCatalog($translationInputs, $key), $requests);
+                } catch (RuntimeException $error) {
+                    if ($window && count($batch) > self::SIZE) {
+                        Cache::put('translations:rotation:small:'.$feed, true, now()->addHours(3));
+                    }
+                    throw $error;
+                }
                 foreach ($batch as $i => $item) {
                     $batch[$i]['result'] = app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $translated[$item['input']['id']]);
                 }
@@ -311,6 +327,9 @@ class PreviewCatalogTranslations extends Command
                     }
                     $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ka' => $ka[$id], 'ru' => $ru[$id]]);
                 }
+            }
+            if ($window) {
+                $batch[0]['rotation_cursor'] = $this->nextCursor;
             }
             $path = $process ? $pending : $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
             if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
@@ -458,12 +477,13 @@ class PreviewCatalogTranslations extends Command
         if ($pairs && $this->option('second-pass')) {
             $fingerprint = hash('sha256', serialize($pairs));
             $audit = $batch[0]['audit'] ?? null;
-            if (($audit['fingerprint'] ?? null) !== $fingerprint) {
+            $verdicts = ($audit['fingerprint'] ?? null) === $fingerprint ? $audit['verdicts'] : [];
+            foreach (array_chunk(array_slice($pairs, count($verdicts)), 2 * self::SIZE) as $chunk) {
                 $key = trim((string) config('services.gemini.api_key'));
                 if ($key === '') {
                     throw new RuntimeException('GEMINI_API_KEY is missing.');
                 }
-                $verdicts = $this->request(fn (): array => app(CatalogTitleReviewer::class)->reviewFlagged($pairs, $key), $requests);
+                $verdicts += $this->request(fn (): array => app(CatalogTitleReviewer::class)->reviewFlagged($chunk, $key), $requests);
                 $audit = $batch[0]['audit'] = compact('fingerprint', 'verdicts');
                 if (! $disk->put($pending.'.tmp', json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))
                     || ! $disk->move($pending.'.tmp', $pending)) {
@@ -620,7 +640,10 @@ class PreviewCatalogTranslations extends Command
         }
         $audit = $registryReview && ! $this->option('apply-registry');
         $counts = ['checked' => 0, 'matched' => 0, 'eligible' => 0, 'blocked' => []];
-        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, $registryReview, $audit, &$counts, &$seen, &$batch): bool {
+        $fast = $window && ! config('services.gemini.georgian_titles');
+        $size = $fast && ! Cache::has('translations:rotation:small:'.$feed) ? self::ROTATION_SIZE : self::SIZE;
+        $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, $registryReview, $audit, $fast, $size, &$counts, &$seen, &$batch): bool {
+            $characters = 0;
             $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
                 ->whereIn('locale', CatalogTitleMemory::translationLocales())->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
             $productsById = $products->keyBy('id');
@@ -675,7 +698,8 @@ class PreviewCatalogTranslations extends Command
             }
             foreach ($productsById as $id => $product) {
                 if ($window) {
-                    if ($glossary + count($matches[$id] ?? []) > 2 * self::SIZE) {
+                    if ($glossary + count($matches[$id] ?? []) > 2 * $size
+                        || ($fast && $batch && $characters + mb_strlen($product->name) > self::ROTATION_CHARACTERS)) {
                         break;
                     }
                     $this->nextCursor = $id;
@@ -743,7 +767,8 @@ class PreviewCatalogTranslations extends Command
                 }
                 $seen[$fingerprint] = true;
                 $batch[] = $entry;
-                if (count($batch) === self::SIZE) {
+                $characters += mb_strlen($product->name);
+                if (count($batch) === $size) {
                     break;
                 }
             }
@@ -754,7 +779,7 @@ class PreviewCatalogTranslations extends Command
                 $this->line("Feed={$feed} Sample=".$products->count()." Glossary={$glossary} Gemini=".count($batch)." PublishedByGlossary={$published}");
             }
 
-            return count($batch) < self::SIZE;
+            return count($batch) < $size;
         };
         if ($window) {
             $cursor = (int) Cache::get('translations:rotation:cursor:'.$feed, 0);

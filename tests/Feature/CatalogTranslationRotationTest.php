@@ -183,6 +183,62 @@ class CatalogTranslationRotationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_fast_rotation_resumes_only_the_unfinished_review_chunk_and_advances_once(): void
+    {
+        config(['services.gemini.title_feeds' => 'first', 'services.gemini.georgian_titles' => false]);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        for ($i = 1; $i <= 41; $i++) {
+            $this->product('first', "Item{$i}", "Unknown Item {$i}");
+        }
+        $calls = [];
+        Http::fake(function (Request $request) use (&$calls) {
+            $items = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $review = isset($items[0]['candidate']);
+            $calls[] = [$review, count($items), $items[0]['source']];
+            if (count($calls) === 3) {
+                return Http::response([], 500);
+            }
+            $rows = [];
+            foreach ($items as $item) {
+                $n = (int) strrchr($item['source'], ' ');
+                $rows[] = $review
+                    ? ['id' => $item['id'], 'decision' => 'validate_unchanged', 'title' => $item['candidate']]
+                    : ['id' => $item['id'], 'ru' => "PLAY товар {$n}", 'en' => "PLAY Item {$n}", 'review_ru' => true, 'review_en' => true];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:rotate --run-free')->assertFailed();
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        $this->assertNull(Cache::get('translations:rotation:cursor:first'));
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=80 Requests=1')->assertSuccessful();
+        $this->assertSame([
+            [false, 40, 'PLAY Unknown Item 41'], [true, 40, 'PLAY Unknown Item 41'],
+            [true, 40, 'PLAY Unknown Item 21'], [true, 40, 'PLAY Unknown Item 21'],
+        ], $calls);
+        $this->artisan('translations:rotate')->expectsOutputToContain('Sample=1 Glossary=0 Gemini=1')->assertSuccessful();
+        Http::assertSentCount(4);
+    }
+
+    public function test_fast_rotation_bounds_long_titles_and_reduces_the_batch_after_a_truncated_response(): void
+    {
+        config(['services.gemini.title_feeds' => 'first', 'services.gemini.georgian_titles' => false]);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        for ($i = 1; $i <= 41; $i++) {
+            $this->product('first', "Item{$i}", "Unknown Item {$i}");
+        }
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'MAX_TOKENS']]])]);
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Gemini=40')->assertFailed();
+        $this->artisan('translations:rotate')->expectsOutputToContain('Gemini=20')->assertSuccessful();
+        $this->travel(4)->hours();
+        $this->artisan('translations:rotate')->expectsOutputToContain('Gemini=40')->assertSuccessful();
+        for ($i = 1; $i <= 20; $i++) {
+            $this->product('first', "Long{$i}", str_repeat('long ', 50).$i);
+        }
+        $this->artisan('translations:rotate')->expectsOutputToContain('Gemini=11 ')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
     public function test_one_batch_per_turn_and_no_cursor_advance_or_further_requests_on_quota_failure(): void
     {
         config(['services.gemini.title_feeds' => 'first']);

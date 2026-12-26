@@ -67,8 +67,9 @@ $expires = $night->copy()->addDay();
 
 if (config('services.gemini.title_feeds', '') !== '') {
     Schedule::command('translations:rotate --run-free --no-interaction')
-        ->everyTenMinutes()->withoutOverlapping(15)->runInBackground()
-        ->when(static fn (): bool => Cache::has($nightKey));
+        ->everyFiveMinutes()->withoutOverlapping(15)->runInBackground()
+        ->when(static fn (): bool => Cache::has($nightKey)
+            && (! config('services.gemini.georgian_titles') || now('UTC')->minute % 10 === 0));
 } elseif (config('services.gemini.hionidis_auto') === true) {
     Schedule::command('translations:preview-gemini hionidis --run-free --process-next --second-pass --no-interaction')
         ->everyTenMinutes()->withoutOverlapping(15)->runInBackground()
