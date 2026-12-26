@@ -97,7 +97,9 @@ class CatalogGeminiPreviewTest extends TestCase
         $product = FeedProduct::where('sku', 'S3')->firstOrFail();
         $memory->propose($product, 'ru', 'PLAY шампунь', []);
         $memory->propose($product, 'ka', 'PLAY Σαμπουάν', ['mixed', 'term:σαμπουαν']);
-        $this->artisan('translations:recheck-queue')->expectsOutputToContain('Catalog=4 WithCurrentKAorRU=4 QueueBefore=4')
+        $this->artisan('translations:recheck-queue --blocked=1')->expectsOutputToContain('Catalog=4 WithCurrentKAorRU=4 QueueBefore=4')
+            ->expectsOutputToContain('"blocked":')->expectsOutputToContain('Blocked=ka Titles=2')
+            ->expectsOutputToContain('SkippedProducts=0')
             ->expectsOutputToContain('QueueAfter=4 ProjectedQueue=2')->assertSuccessful();
         $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('EligibleTermRepairs=2')
             ->expectsOutputToContain('QueueAfter=2')->assertSuccessful();

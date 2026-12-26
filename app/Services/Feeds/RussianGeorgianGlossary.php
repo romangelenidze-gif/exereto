@@ -27,10 +27,78 @@ final class RussianGeorgianGlossary
         'губная помада' => 'ტუჩსაცხი',
         'ароматический диффузор' => 'არომატული დიფუზორი',
         'солнцезащитные очки' => 'მზის სათვალე',
+        'поляризационные солнцезащитные очки' => 'პოლარიზებული მზის სათვალე',
+        'поляризационные очки' => 'პოლარიზებული სათვალე',
+        'оправа для очков' => 'სათვალის ჩარჩო',
+        'очки' => 'სათვალე',
+        'очков' => 'სათვალის',
+        'поляризационные' => 'პოლარიზებული',
+        'размер' => 'ზომა',
+        'брюки' => 'შარვალი',
+        'рубашка поло' => 'პოლოს მაისური',
+        'поло' => 'პოლო',
+        'мягкая игрушка' => 'რბილი სათამაშო',
+        'игрушка' => 'სათამაშო',
+        'комплект' => 'კომპლექტი',
+        'с принтом' => 'პრინტით',
+        'мужской' => 'მამაკაცის',
+        'мужская' => 'მამაკაცის',
+        'мужское' => 'მამაკაცის',
+        'мужские' => 'მამაკაცის',
+        'женский' => 'ქალის',
+        'женская' => 'ქალის',
+        'женское' => 'ქალის',
+        'женские' => 'ქალის',
+        'детский' => 'ბავშვის',
+        'детская' => 'ბავშვის',
+        'детское' => 'ბავშვის',
+        'детские' => 'ბავშვის',
+        'черный' => 'შავი',
+        'черная' => 'შავი',
+        'черное' => 'შავი',
+        'черные' => 'შავი',
+        'синий' => 'ლურჯი',
+        'синяя' => 'ლურჯი',
+        'синее' => 'ლურჯი',
+        'синие' => 'ლურჯი',
+        'коричневый' => 'ყავისფერი',
+        'коричневая' => 'ყავისფერი',
+        'коричневое' => 'ყავისფერი',
+        'коричневые' => 'ყავისფერი',
         'подарочный набор' => 'სასაჩუქრე ნაკრები',
     ];
 
     public function __construct(private readonly GeorgianCatalogMorphology $morphology) {}
+
+    public static function normalize(string $text): string
+    {
+        return str_replace('ё', 'е', mb_strtolower($text));
+    }
+
+    /**
+     * @param  array<string,array{ru:string,ka:string}>  $terms
+     * @return array<string,string>
+     */
+    public static function hints(string $russian, array $terms): array
+    {
+        $dictionary = self::TERMS;
+        foreach ($terms as $term) {
+            $dictionary[self::normalize($term['ru'])] ??= $term['ka'];
+        }
+        unset($dictionary['']);
+        uksort($dictionary, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        $remaining = self::normalize($russian);
+        $hints = [];
+        foreach ($dictionary as $ru => $ka) {
+            $pattern = '~(?<![\pL\pN-])'.preg_quote($ru, '~').'(?![\pL\pN-])~u';
+            $remaining = preg_replace($pattern, '|', $remaining, -1, $matches);
+            if ($matches > 0) {
+                $hints[$ru] = $ka;
+            }
+        }
+
+        return $hints;
+    }
 
     /** @param array{source:string,category:string,brand:string,model:string,protected_name?:?string,terms?:array<string,array{ru:string,ka:string}>} $input */
     public function recover(array $input, string $ru, string $ka, array &$repairs): string

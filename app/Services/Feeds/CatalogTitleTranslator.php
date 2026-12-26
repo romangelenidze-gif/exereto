@@ -228,14 +228,9 @@ RU;
                 $item[$field] = $input[$field];
             }
         }
-        $terms = RussianGeorgianGlossary::TERMS;
-        foreach ($input['terms'] ?? [] as $term) {
-            $terms[$term['ru']] ??= $term['ka'];
-        }
-        foreach ($terms as $ru => $ka) {
-            if ($ru !== '' && preg_match('~(?<!\pL)'.preg_quote($ru, '~').'(?!\pL)~iu', $russian)) {
-                $item['glossary'][$ru] = $ka;
-            }
+        $hints = RussianGeorgianGlossary::hints($russian, $input['terms'] ?? []);
+        if ($hints) {
+            $item['glossary'] = $hints;
         }
         if (isset($input['editor_terms']['ka'])) {
             $item['editor_terms']['ka'] = $input['editor_terms']['ka'];

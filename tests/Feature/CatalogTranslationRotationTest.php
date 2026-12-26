@@ -79,6 +79,20 @@ class CatalogTranslationRotationTest extends TestCase
         }
     }
 
+    public function test_polarized_glasses_require_the_attribute_and_complete_identifier_block(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $item = ['id' => 1, 'source' => 'PLAY ΠΟΛΩΤΙΚΑ ΓΥΑΛΙΑ ΗΛΙΟΥ PLAY IK22601 A ONE SIZE IK22601 Μαύρο', 'brand' => 'PLAY', 'model' => 'IK22601'];
+        $ru = 'PLAY поляризационные солнцезащитные очки IK22601 A ONE SIZE чёрные';
+        $ka = 'PLAY პოლარიზებული მზის სათვალე IK22601 A ONE SIZE შავი';
+        $this->assertSame(['поляризационные солнцезащитные очки' => 'პოლარიზებული მზის სათვალე', 'черные' => 'შავი'],
+            $translator->georgianInput($item, $ru)['glossary']);
+        $this->assertSame([], $translator->previewFlags($item, $ru, 'ru', false));
+        $this->assertSame([], $translator->previewFlags($item, $ka, 'ka', false));
+        $this->assertNotEmpty($translator->previewFlags($item, str_replace('პოლარიზებული ', '', $ka), 'ka', false));
+        $this->assertNotEmpty($translator->previewFlags($item, str_replace(' A ', ' B ', $ru), 'ru', false));
+    }
+
     public function test_optical_titles_preserve_sizes_and_numeric_models_and_agree_with_the_russian_noun(): void
     {
         $translator = app(CatalogTitleTranslator::class);

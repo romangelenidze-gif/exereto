@@ -87,7 +87,7 @@ class CollectRussianCatalogTerms extends Command
     private function phrases(string $title): array
     {
         $seen = [];
-        preg_match_all('/[а-яё]+(?:-[а-яё]+)*(?:\s+[а-яё]+(?:-[а-яё]+)*)*/u', mb_strtolower($title), $runs);
+        preg_match_all('/[а-яё]+(?:-[а-яё]+)*(?:\s+[а-яё]+(?:-[а-яё]+)*)*/u', RussianGeorgianGlossary::normalize($title), $runs);
         foreach ($runs[0] as $run) {
             $words = preg_split('/\s+/u', $run);
             foreach ($words as $i => $word) {
