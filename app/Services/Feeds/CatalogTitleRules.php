@@ -39,8 +39,14 @@ final class CatalogTitleRules
         $input['protected_name'] ??= self::collection($input);
         $brand = $input['brand'];
         if (! isset($pair['ka'])) {
+            $model = $input['model'];
             foreach ($pair as $locale => $entry) {
                 $context = $input;
+                if ($brand !== '' && preg_match('/^\d{4,}$/D', $model) && ! str_contains($input['source'], $model)
+                    && (str_ends_with($sku, '-'.$model) || mb_stripos($input['source'], $brand) === false)) {
+                    $prefix = '~^('.preg_quote($brand, '~').')\s+'.$model.'\s+(?=\pL{3,})(?!(?:mcg|мкг|мл|мг|грамм|units?|iu|ме)\b)~iu';
+                    $entry['title'] = preg_replace($prefix, '$1 ', $entry['title']);
+                }
                 $pattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
                 if ($brand !== '' && ! preg_match($pattern, $context['source']) && preg_match_all($pattern, $entry['title']) === 1) {
                     $context['source'] = $brand.' '.$context['source'];

@@ -8,16 +8,18 @@ use RuntimeException;
 
 final class CatalogTitleInputs
 {
-    /** @return array{source:string,brand:string,model:string,category:string} */
+    /** @return array{source:string,brand:string,model:string,category:string,shade?:string} */
     public static function fromProduct(FeedProduct $product): array
     {
         $model = (string) $product->model_code;
+        $colour = trim((string) ($product->colour ?? ''));
 
         return [
             'source' => html_entity_decode($product->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'brand' => trim((string) $product->brand),
             'model' => str_starts_with($model, FeedVariantGrouper::GENERATED_PREFIX) ? '' : $model,
             'category' => mb_substr((string) $product->category_path, 0, 160),
+            ...($colour !== '' && str_ends_with(mb_strtolower($product->name), '| '.mb_strtolower($colour)) ? ['shade' => $colour] : []),
         ];
     }
 

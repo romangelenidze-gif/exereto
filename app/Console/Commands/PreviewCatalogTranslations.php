@@ -471,6 +471,9 @@ class PreviewCatalogTranslations extends Command
                 $checked = $checkedPair[$locale];
                 $reason = match (true) {
                     $verdict['decision'] === 'uncertain' => 'uncertain',
+                    $verdict['decision'] === 'verified' => CatalogTitleReviewer::canVerify($locale, $original['flags'])
+                        && $title !== '' && $title === $original['title'] && $checked['title'] === $title
+                        && ! array_diff($checked['flags'], ['mixed']) ? null : 'failed_checks',
                     $verdict['decision'] !== ($model ? 'model' : 'correct') => 'wrong_action',
                     $title === '' => 'empty',
                     $model && $title !== $original['title'] => 'changed_name_title',
@@ -597,7 +600,7 @@ class PreviewCatalogTranslations extends Command
         $window = $this->option('window');
         $write = $window && $this->option('process-next');
         $query = FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
-            ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path']);
+            ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path', 'colour']);
         $registryReview = $this->option('registry-review');
         $namesOnly = $this->option('review-names') || $registryReview;
         if ($namesOnly) {

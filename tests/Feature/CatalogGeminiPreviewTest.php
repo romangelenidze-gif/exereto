@@ -77,6 +77,78 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_second_pass_can_verify_unchanged_english_but_cannot_override_a_wrong_size(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (isset($payload[0]['requested_action'])) {
+                $this->assertSame(['replace_title', 'verify_title'], array_column($payload, 'requested_action'));
+                $rows = [
+                    ['id' => 1, 'decision' => 'validate_unchanged', 'title' => 'PLAY футболка 43'],
+                    ['id' => 2, 'decision' => 'validate_unchanged', 'title' => 'PLAY T-shirt 42'],
+                ];
+            } else {
+                $rows = [['id' => 1, 'ru' => 'PLAY футболка 43', 'review_ru' => true, 'en' => 'PLAY T-shirt 42', 'review_en' => true]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'automatic']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_second_pass_can_verify_a_print_but_must_copy_the_exact_candidate(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        DB::table('feed_products')->where('sku', 'S1')->update(['name' => 'Σκούφος με τύπωμα Make Today Happy']);
+        $ru = 'Шапка с принтом Make Today Happy';
+        Http::fake(function (Request $request) use ($ru) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (isset($payload[0]['requested_action'])) {
+                $this->assertSame(['verify_title', 'verify_title'], array_column($payload, 'requested_action'));
+                $rows = [
+                    ['id' => 1, 'decision' => 'validate_unchanged', 'title' => $ru],
+                    ['id' => 2, 'decision' => 'validate_unchanged', 'title' => 'Changed hat'],
+                ];
+            } else {
+                $rows = [['id' => 1, 'ru' => $ru, 'review_ru' => true, 'en' => 'Make Today Happy hat', 'review_en' => true]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
+    }
+
+    public function test_offline_review_only_removes_matching_metadata_and_keeps_real_quantity_errors(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['PLAY 15002 комплект 3 | CORAL GOLD', 'PLAY 15002 комплект 4 | CORAL GOLD', 'PLAY 15003 комплект 3 | CORAL GOLD', 'PLAY 15002 комплект 3 | BLUE'] as $i => $title) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['model_code' => '15002', 'name' => 'Σετ 3 | CORAL GOLD', 'colour' => 'Coral Gold']);
+            $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, ['added_brand', 'added_model', 'numbers', 'mixed']);
+        }
+        $this->artisan('translations:recheck-queue --apply --feed=demo')->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'title' => 'PLAY комплект 3 | CORAL GOLD', 'status' => 'automatic']);
+        Http::assertNothingSent();
+    }
+
+    public function test_english_piece_count_is_not_a_model_code(): void
+    {
+        $translator = app(CatalogTitleTranslator::class);
+        $input = ['source' => 'Σετ δώρου 4 τμχ | ΛΕΥΚΟ', 'brand' => '', 'model' => ''];
+        $this->assertSame([], $translator->previewFlags($input, '4-piece gift set | WHITE', 'en', false));
+        $this->assertContains('numbers', $translator->previewFlags($input, '5-piece gift set | WHITE', 'en', false));
+        $this->assertContains('codes', $translator->previewFlags($input, '4-piece gift set AB4 | WHITE', 'en', false));
+    }
+
     public function test_interrupted_georgian_stage_resumes_from_russian_without_repeating_the_first_request(): void
     {
         DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);

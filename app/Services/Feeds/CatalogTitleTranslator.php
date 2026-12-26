@@ -233,7 +233,9 @@ codes, sizes, units, quantities, material, gender and color. Do not copy metadat
 Translate generic Greek descriptions. Keep already English wording when correct. Use grammatical
 Russian agreement and matching Russian glossary terms. Preserve the full eyewear identifier block,
 including ONE SIZE, omitting only the redundant repeated model code after the size.
-Produce a single title for each requested locale. Set review_ru or review_en independently if uncertain.
+Produce a single title for each requested locale. Default each review flag to false. Set it to true
+only for unresolved factual uncertainty in that translation. A brand, printed slogan, named shade
+or a pipe separator is not by itself uncertain. Keep print text verbatim. Translate Greek colors.
 For unrequested locales return an empty string and false. Never translate one result from the other.
 PROMPT;
         $fields = [];
@@ -355,8 +357,21 @@ KA;
         $optical = OpticalTitle::parse($item['source'], $item['brand']);
         $comparison = $optical?->comparisonSource($title) ?? $item['source'];
         $codes = $this->codes($comparison);
-        $codesChanged = $codes !== $this->codes($title);
+        $codeTitle = $title;
+        if ($locale === 'en' && preg_match('~(?<![\pL\pN.,])(\d+)\s*τμχ\b~iu', $comparison, $pieces)) {
+            $codeTitle = preg_replace('~(?<![\pL\pN.,-])'.$pieces[1].'-piece(?![\pL\pN-])~iu', ' ', $title, 1);
+        }
+        $codesChanged = $codes !== $this->codes($codeTitle);
         $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
+        if ($locale === 'ru' && in_array('mixed', $flags, true)
+            && preg_match('~\|\s*([\p{Latin}][\p{Latin} -]{1,39})$~uD', $comparison, $shade)
+            && mb_strtolower($shade[1]) === mb_strtolower($item['shade'] ?? '')
+            && preg_match('~\|\s*'.preg_quote($shade[1], '~').'$~iuD', $title)) {
+            $body = explode('|', $title, 2)[0];
+            if (substr_count($title, '|') === 1 && ! in_array('mixed', $this->signals($comparison, $body, $item['brand'], $item['model'], $locale), true)) {
+                $flags = array_values(array_diff($flags, ['mixed']));
+            }
+        }
         if (isset($item['protected_name'])) {
             $suffixes = $this->articleSuffixes($comparison);
             $codesChanged = $codesChanged || $suffixes !== $this->articleSuffixes($title);
