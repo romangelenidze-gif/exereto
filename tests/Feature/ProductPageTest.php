@@ -187,12 +187,15 @@ class ProductPageTest extends TestCase
                 'detail' => $detail,
                 'options' => [
                     ['feed' => 'notos', 'sku' => 'BLUE', 'colour' => 'White / Blue'],
+                    ['feed' => 'notos', 'sku' => 'MULTI', 'colour' => 'Multicolor'],
                     ['feed' => 'notos', 'sku' => 'UNKNOWN', 'colour' => 'Shade 01', 'image_url' => 'https://store.example/item.jpg'],
                 ],
             ]);
             $dots->assertSee('background: '.ColorNormalizer::dotSwatch('Blue'))
                 ->assertSee('data-colorway="UNKNOWN"', false)
-                ->assertDontSee('<img', false)->assertDontSee('gradient')->assertDontSee('bg-white/85');
+                ->assertSee('data-colorway="MULTI"', false)
+                ->assertDontSee('<img', false)->assertDontSee('bg-white/85');
+            $this->assertSame(1, substr_count((string) $dots, ColorNormalizer::PALETTE['multicolor']['css']));
         }
         $this->blade($template, ['product' => $cards[1]])->assertDontSee('data-colorway=');
         $this->get($solo->detailUrl())->assertOk()->assertViewHas('alternativeColors', []);

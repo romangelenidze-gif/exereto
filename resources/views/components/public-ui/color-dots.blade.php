@@ -4,13 +4,18 @@
     @foreach($detail ? $options : array_slice($options, 0, 6) as $option)
         @php
             $background = null;
+            $palette = \App\Services\Feeds\ColorNormalizer::PALETTE;
             foreach (preg_split('~[/,|]+~u', $option['colour']) as $part) {
                 $shade = \App\Services\Feeds\ColorNormalizer::dotSwatch($part);
-                if (!$shade || !str_starts_with($shade, '#')) {
+                if ($shade === $palette['multicolor']['css'] || str_contains($part, $palette['multicolor']['ka'])) {
+                    $background = $palette['multicolor']['css'];
+                    break;
+                }
+                if (!$shade) {
                     continue;
                 }
                 $background ??= $shade;
-                if (!in_array($shade, ['#ffffff', '#1d1d1f'], true)) {
+                if (!in_array($shade, [$palette['white']['css'], $palette['black']['css']], true)) {
                     $background = $shade;
                     break;
                 }
