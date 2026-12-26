@@ -8,6 +8,7 @@ use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleReviewer;
+use App\Services\Feeds\CatalogTitleRules;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\GeminiConnectionFailure;
@@ -229,7 +230,7 @@ class PreviewCatalogTranslations extends Command
                 }
 
                 if ($resume || $namesOnly) {
-                    return $this->finishBatch($feed, $pending, $batch, $inputs, $translator, 0);
+                    return $this->finishBatch($feed, $pending, $batch, $inputs, 0);
                 }
                 if ($publish || $queue || $recover) {
                     $this->saveTitles($feed, $batch, $publish || $recover, $queue, 0);
@@ -260,7 +261,7 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
-                $status = $this->finishBatch($feed, $pending, $batch, $inputs, $translator, $requests);
+                $status = $this->finishBatch($feed, $pending, $batch, $inputs, $requests);
                 if ($window && $status === self::SUCCESS) {
                     Cache::forever('translations:rotation:cursor:'.$feed, $this->nextCursor);
                 }
@@ -361,10 +362,15 @@ class PreviewCatalogTranslations extends Command
      * @param  list<array<string,mixed>>  $batch
      * @param  list<array<string,mixed>>  $inputs
      */
-    private function finishBatch(string $feed, string $pending, array $batch, array $inputs, CatalogTitleTranslator $translator, int $requests): int
+    private function finishBatch(string $feed, string $pending, array $batch, array $inputs, int $requests): int
     {
         $pairs = $targets = [];
+        $rules = app(CatalogTitleRules::class);
         foreach ($batch as $i => $item) {
+            if ($collection = CatalogTitleRules::collection($inputs[$i])) {
+                $inputs[$i]['protected_name'] ??= $collection;
+            }
+            $batch[$i]['result'] = $item['result'] = $rules->check($inputs[$i], $item['sku'], $item['result']);
             foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                 $result = $item['result'][$locale];
                 if (! $result['flags']) {
@@ -398,13 +404,17 @@ class PreviewCatalogTranslations extends Command
                 $original = $batch[$i]['result'][$locale];
                 $title = $verdict['title'];
                 $model = CatalogTitleReviewer::isNameCheck($original['flags']);
+                $candidate = $batch[$i]['result'];
+                $candidate[$locale] = ['title' => $title, 'flags' => []];
+                $checkedPair = $rules->check($inputs[$i], $batch[$i]['sku'], $candidate);
+                $checked = $checkedPair[$locale];
                 $reason = match (true) {
                     $verdict['decision'] === 'uncertain' => 'uncertain',
                     $verdict['decision'] !== ($model ? 'model' : 'correct') => 'wrong_action',
                     $title === '' => 'empty',
                     $model && $title !== $original['title'] => 'changed_name_title',
                     ! $model && $title === $original['title'] => 'unchanged',
-                    ! $model && $translator->previewFlags($inputs[$i], $title, $locale, false) => 'failed_checks',
+                    ! $model && ($checked['flags'] || $checked['title'] === $original['title']) => 'failed_checks',
                     default => null,
                 };
                 if ($reason !== null) {
@@ -412,7 +422,11 @@ class PreviewCatalogTranslations extends Command
 
                     continue;
                 }
-                $batch[$i]['result'][$locale] = ['title' => $title, 'flags' => []];
+                $batch[$i]['result'][$locale] = ['title' => $checked['title'], 'flags' => []];
+                if ($locale === 'ru' && in_array('missing:sneakers', $checkedPair['ka']['flags'], true)
+                    && ! $batch[$i]['result']['ka']['flags']) {
+                    $batch[$i]['result']['ka']['flags'][] = 'missing:sneakers';
+                }
                 $accepted++;
             }
             $this->info('Reviewed='.count($pairs).' Accepted='.$accepted.' Remaining='.(count($pairs) - $accepted));

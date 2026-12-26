@@ -19,6 +19,65 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_queue_removes_verified_sku_prefixes_but_keeps_wrong_quantities_and_unverified_codes_in_review(): void
+    {
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['6458', '6459', '6460'] as $i => $model) {
+            $sku = '11388-'.($i === 2 ? '9999' : $model);
+            DB::table('feed_products')->where('sku', 'S'.$i)->update([
+                'sku' => $sku, 'brand' => 'Novalac', 'model_code' => $model, 'name' => 'Novalac Γάλα 400g',
+            ]);
+            $product = FeedProduct::where('sku', $sku)->firstOrFail();
+            $weight = $i === 1 ? '500' : '400';
+            $memory->propose($product, 'ka', "Novalac $model ნარევი {$weight}გ", ['added_model', 'numbers']);
+            $memory->propose($product, 'ru', "Novalac $model смесь {$weight}г", ['added_model', 'numbers']);
+        }
+        $this->artisan('translations:recheck-queue --apply --feed=demo')
+            ->expectsOutputToContain('Published=2 Requests=0 ClearedProducts=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => '11388-6458', 'title' => 'Novalac смесь 400г', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => '11388-6458', 'title' => 'Novalac ნარევი 400გ', 'status' => 'automatic']);
+        Http::assertNothingSent();
+    }
+
+    public function test_live_pipeline_accepts_exact_catalog_names_and_fixes_a_known_georgian_term_before_second_pass(): void
+    {
+        DB::table('feed_products')->whereIn('sku', ['S1', 'S2'])->update([
+            'brand' => 'Adidas', 'name' => 'ASTRASTAR Sneakers', 'category_path' => 'Sneakers',
+        ]);
+        DB::table('feed_products')->where('sku', 'S3')->update(['in_stock' => false]);
+        $rows = [['id' => 1, 'ka' => 'Adidas ASTRASTAR კროსოვერები', 'ru' => 'Adidas ASTRASTAR кроссовки', 'review' => false]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+        $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
+            ->expectsOutputToContain('Published=2 Requests=1 Queued=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['status' => 'automatic', 'title' => 'Adidas ASTRASTAR სპორტული ფეხსაცმელი']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_queue_recheck_is_offline_idempotent_and_preserves_manual_review_and_missing_product_types(): void
+    {
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([
+            ['Salomon', 'Salomon Ανδρικό ACS PRO Sportstyle', 'Salomon მამაკაცის ACS PRO Sportstyle', 'Salomon мужские кроссовки ACS PRO Sportstyle', ['mixed']],
+            ['Adidas', 'ASTRASTAR', 'Adidas ASTRASTAR ბოტასები', 'Adidas ASTRASTAR кроссовки', ['manual']],
+            ['Organic Shop', 'Organic Shop Festive Confection σετ', 'Organic Shop Festive Confection ნაკრები', 'Organic Shop Festive Confection набор', ['mixed']],
+            ['Adidas', '3-Stripes Socks', 'Adidas 3-Stripes Socks თეთრი', 'Adidas 3-Stripes Socks белые', ['mixed', 'added_brand']],
+        ] as $i => [$brand,$source,$ka,$ru,$flags]) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['brand' => $brand, 'name' => $source]);
+            $product = FeedProduct::where('sku', 'S'.$i)->firstOrFail();
+            $memory->propose($product, 'ka', $ka, $flags);
+            $memory->propose($product, 'ru', $ru, ['mixed']);
+        }
+        $this->artisan('translations:recheck-queue')->expectsOutputToContain('Preview Eligible=3 Published=0 Requests=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 8);
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Applied Eligible=3 Published=3 Requests=0 ClearedProducts=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'locale' => 'ka', 'status' => 'review', 'current_key' => CatalogTitleMemory::identity('demo', 'S0', 'ka')]);
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=0 Requests=0')->assertSuccessful();
+        $this->assertDatabaseCount('catalog_title_memories', 11);
+        Http::assertNothingSent();
+    }
+
     public function test_prompt_comparison_sends_only_one_description_twice_and_reuses_raw_answers(): void
     {
         Sleep::fake();

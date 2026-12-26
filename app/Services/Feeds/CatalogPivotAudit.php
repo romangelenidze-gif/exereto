@@ -7,15 +7,6 @@ use Illuminate\Support\Facades\DB;
 
 final class CatalogPivotAudit
 {
-    /** Only complete, brand-specific names. Unmatched Latin text still needs review. */
-    private const COLLECTIONS = [
-        'salomon' => ['ACS PRO Sportstyle'],
-        'adidas' => ['CAMPUS 00s', 'Real Madrid Tiro 24', 'TENNIS CLASSICS CLIMACOOL', 'Designed 2 Move', 'Celtic FC 25/26', 'Tennis Classics CLIMACOOL 3-Stripes', 'Classics Climacool', 'Squadra 25', 'Tiro 25 Competition Match', 'Predator Elite', 'ASTRASTAR', 'ADISTAR HRMY', '3-Stripes'],
-        'organic shop' => ['Festive Confection'],
-        'therabody' => ['TheraFace SkinSpa Pro'],
-        'thd' => ['Le Maioliche Pesca Sublime', 'Le Maioliche Vino Rosso', 'Le Maioliche Lavanda Francese', 'Le Maioliche Vaniglia Nera', 'Le Maioliche Peonia e Fico'],
-    ];
-
     public function __construct(private readonly CatalogTitleTranslator $translator, private readonly CatalogTermDictionary $dictionary) {}
 
     /**
@@ -76,16 +67,10 @@ final class CatalogPivotAudit
             $input['source'] = $brand.' '.$input['source'];
             $changes[] = 'brand';
         }
-        if (! isset($input['protected_name'])) {
-            foreach (self::COLLECTIONS[mb_strtolower($brand)] ?? [] as $name) {
-                $pattern = '~(?<![\pL\pN-])'.preg_quote($name, '~').'(?![\pL\pN-])~iu';
-                if (preg_match_all($pattern, $input['source'], $matches) === 1
-                    && str_contains($ru, $matches[0][0]) && str_contains($ka, $matches[0][0])) {
-                    $input['protected_name'] = $matches[0][0];
-                    $changes[] = 'collection';
-                    break;
-                }
-            }
+        $name = CatalogTitleRules::collection($input);
+        if (! isset($input['protected_name']) && $name !== null && str_contains($ru, $name) && str_contains($ka, $name)) {
+            $input['protected_name'] = $name;
+            $changes[] = 'collection';
         }
         $ruFlags = $this->translator->previewFlags($input, $ru, 'ru', false);
         $kaFlags = $this->translator->previewFlags($input, $ka, 'ka', in_array('ambiguous', $row['strict'], true));
