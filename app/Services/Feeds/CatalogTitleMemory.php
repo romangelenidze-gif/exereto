@@ -143,6 +143,7 @@ final class CatalogTitleMemory
             $key = $this->key($fresh, $locale);
             if ($onlyMissing && ($fresh->name !== $product->name || $key !== $this->key($product, $locale)
                 || $fresh->brand !== $product->brand || $fresh->model_code !== $product->model_code
+                || (array_key_exists('category_path', $product->getAttributes()) && $fresh->category_path !== $product->category_path)
                 || ! $fresh->in_stock || ! $fresh->is_active || $fresh->cascade_hidden)) {
                 return 0;
             }

@@ -5,10 +5,13 @@ namespace Tests\Feature\Filament;
 use App\Filament\Pages\TranslationReview;
 use App\Models\FeedProduct;
 use App\Models\User;
+use App\Services\Feeds\CatalogTitleApprovals;
+use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleReviewQueue;
 use App\Services\Feeds\FeedEntityLocalizer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -49,6 +52,94 @@ class TranslationReviewTest extends TestCase
         ]);
 
         return FeedProduct::findOrFail($id);
+    }
+
+    public function test_unchanged_approval_releases_only_matching_current_drafts_in_the_same_language(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $memory = app(CatalogTitleMemory::class);
+        $anchor = $this->product('A1');
+        $memory->propose($anchor, 'ru', 'Alpha кожаное портмоне', ['term:leather wallet']);
+        $other = $this->product('A2');
+        DB::table('feed_products')->where('sku', 'A2')->update(['brand' => 'Bravo', 'name' => 'Bravo Leather Wallet', 'feed' => 'second']);
+        $other->refresh();
+        $memory->propose($other, 'ru', 'Bravo кожаное портмоне', ['term:leather wallet']);
+        $memory->propose($other, 'en', 'Bravo Leather Wallet', ['ambiguous']);
+        foreach (['manual', 'ambiguous', 'codes', 'stale', 'different', 'other_category', 'inactive'] as $case) {
+            $product = $this->product($case);
+            $memory->propose($product, 'ru', $case === 'different' ? 'Alpha красное портмоне' : 'Alpha кожаное портмоне',
+                [in_array($case, ['manual', 'codes'], true) ? $case : 'ambiguous']);
+        }
+        DB::table('feed_products')->where('sku', 'stale')->update(['name' => 'Alpha Bag']);
+        DB::table('feed_products')->where('sku', 'other_category')->update(['category_path' => 'Books']);
+        DB::table('feed_products')->where('sku', 'inactive')->update(['in_stock' => false]);
+        Livewire::test(TranslationReview::class)->call('confirm', 'ru')->assertHasNoErrors();
+        $this->assertSame('Bravo кожаное портмоне', $memory->published($other, 'ru'));
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'ambiguous', 'status' => 'automatic']);
+        $this->assertSame(2, DB::table('catalog_title_memories')->where('status', 'automatic')->count());
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'A2', 'locale' => 'en', 'status' => 'review', 'current_key' => CatalogTitleMemory::identity('second', 'A2', 'en')]);
+        $this->assertSame(1, DB::table('catalog_title_memories')->whereNotNull('approval_key')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_english_approval_preserves_each_quantity_and_stops_working_when_editor_changes_it(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([1 => '20 ml', 2 => '40 ml', 3 => '15 ml', 4 => '40 mg'] as $i => $measure) {
+            $product = $this->product('Q'.$i);
+            DB::table('feed_products')->where('id', $product->id)->update(['name' => 'Alpha Κρέμα '.($i === 1 ? '20' : '40').' ml']);
+            $memory->propose($product->refresh(), 'en', 'Alpha Cream '.$measure, ['ambiguous']);
+        }
+        Livewire::test(TranslationReview::class)->call('confirm', 'en')->assertHasNoErrors();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'Q2', 'status' => 'automatic', 'title' => 'Alpha Cream 40 ml']);
+        $this->assertSame(1, DB::table('catalog_title_memories')->where('status', 'automatic')->count());
+        $approvals = app(CatalogTitleApprovals::class);
+        $input = CatalogTitleInputs::fromProduct($product);
+        $result = ['title' => 'Alpha Cream 40 ml', 'flags' => ['ambiguous']];
+        $this->assertTrue($approvals->matches($input, 'en', $result));
+        $revision = DB::table('catalog_title_memories')->where('status', 'confirmed')->first();
+        $memory->confirm(FeedProduct::where('sku', 'Q1')->firstOrFail(), 'en', 'Alpha Lotion 20 ml', 1, $revision->id);
+        $this->assertFalse($approvals->matches($input, 'en', $result));
+        Http::assertNothingSent();
+    }
+
+    public function test_next_rotation_uses_approved_pattern_without_a_second_gemini_request(): void
+    {
+        config(['services.gemini.georgian_titles' => false, 'services.gemini.api_key' => 'fake', 'services.gemini.pilot_daily_limit' => 10]);
+        Storage::fake('local');
+        $this->artisan('translations:import-terms --apply')->assertSuccessful();
+        $memory = app(CatalogTitleMemory::class);
+        $first = $this->product('A1');
+        DB::table('feed_products')->where('sku', 'A1')->update(['name' => 'Alpha Σακίδιο Vaduz']);
+        $memory->propose($first->refresh(), 'ru', 'Alpha рюкзак Vaduz', ['ambiguous']);
+        $memory->confirm($first, 'en', 'Alpha Vaduz backpack', 1, null);
+        Livewire::test(TranslationReview::class)->assertSee('по всем фидам')->call('confirm', 'ru')->assertHasNoErrors();
+        $next = $this->product('A2');
+        DB::table('feed_products')->where('sku', 'A2')->update(['name' => 'Alpha Σακίδιο Canberra']);
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            $this->assertSame(['ru', 'en'], $payload[0]['locales']);
+            $rows = [['id' => 1, 'ru' => 'Alpha рюкзак Canberra', 'review_ru' => true, 'en' => 'Alpha Canberra backpack', 'review_en' => false]];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini hionidis --window --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertSame('Alpha рюкзак Canberra', $memory->published($next->refresh(), 'ru'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_an_edit_only_confirms_the_selected_product(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['A1', 'A2'] as $sku) {
+            $memory->propose($this->product($sku), 'ru', 'Alpha портмоне', ['ambiguous']);
+        }
+        Livewire::test(TranslationReview::class)->set('drafts.ru', 'Alpha кожаное портмоне')->call('confirm', 'ru')->assertHasNoErrors();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'A1', 'status' => 'confirmed', 'approval_key' => null]);
+        $this->assertNull($memory->published(FeedProduct::where('sku', 'A2')->firstOrFail(), 'ru'));
+        Http::assertNothingSent();
     }
 
     public function test_manager_can_add_a_product_and_confirm_without_external_requests(): void

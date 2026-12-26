@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleApprovals;
 use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
@@ -426,6 +427,7 @@ class PreviewCatalogTranslations extends Command
     {
         $pairs = $targets = [];
         $rules = app(CatalogTitleRules::class);
+        $approvals = app(CatalogTitleApprovals::class);
         foreach ($batch as $i => $item) {
             if ($collection = CatalogTitleRules::collection($inputs[$i])) {
                 $inputs[$i]['protected_name'] ??= $collection;
@@ -436,6 +438,11 @@ class PreviewCatalogTranslations extends Command
             foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                 $result = $item['result'][$locale];
                 if (! $result['flags']) {
+                    continue;
+                }
+                if (! isset($item['result']['ka']) && $approvals->matches($inputs[$i], $locale, $result)) {
+                    $batch[$i]['result'][$locale]['flags'] = [];
+
                     continue;
                 }
                 $id = count($pairs) + 1;

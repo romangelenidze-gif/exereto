@@ -74,6 +74,9 @@
                                         <textarea class="tr-input" lang="{{ $lang }}" wire:model="drafts.{{ $lang }}" maxlength="1000" required wire:loading.attr="readonly"></textarea>
                                     </label>
                                     @error('drafts.'.$lang) <p role="alert" class="tr-error">{{ $message }}</p> @enderror
+                                    @if ($canApproveSimilar[$lang] ?? false)
+                                        <span class="tr-label">Без правок также одобрятся похожие переводы {{ strtoupper($lang) }} в этой категории по всем фидам.</span>
+                                    @endif
                                     <div class="tr-actions">
                                         <x-filament::button type="submit" wire:loading.attr="disabled">Подтвердить {{ strtoupper($lang) }}</x-filament::button>
                                         @if (! $entry || $entry->status === 'review')

@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
+use App\Services\Feeds\CatalogTitleApprovals;
 use App\Services\Feeds\CatalogTitleHints;
 use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
@@ -175,7 +176,9 @@ class TranslationReview extends Page
                 ? $entry->title
                 : app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
             if ($locale !== 'en' && (! $entry || $entry->status === 'review')) {
-                $title = app(CatalogTermDictionary::class)->draft($product, $title, $locale);
+                if (! $entry || config('services.gemini.georgian_titles')) {
+                    $title = app(CatalogTermDictionary::class)->draft($product, $title, $locale);
+                }
                 if (isset($hints[$locale])) {
                     $this->suggestions[$locale] = trim($product->brand).' '.$hints[$locale];
                 }
@@ -218,7 +221,8 @@ class TranslationReview extends Page
         ]);
 
         try {
-            $id = app(CatalogTitleMemory::class)->confirm($product, $locale, trim($this->drafts[$locale]), (int) Filament::auth()->id(), $entry?->id);
+            $title = trim($this->drafts[$locale]);
+            $id = app(CatalogTitleMemory::class)->confirm($product, $locale, $title, (int) Filament::auth()->id(), $entry?->id);
         } catch (RuntimeException $error) {
             if ($error::class !== RuntimeException::class) {
                 throw $error;
@@ -228,9 +232,19 @@ class TranslationReview extends Page
             return;
         }
 
+        $similar = 0;
+        if ($entry?->status === 'review' && $entry->editor_id === null && $entry->title === $title
+            && $title === ($this->initial[$locale] ?? null) && in_array($locale, ['ru', 'en'], true)) {
+            $similar = rescue(fn (): int => app(CatalogTitleApprovals::class)->publishSimilar($product, $entry, $id));
+        }
         $this->versions[$locale] = $id;
         $this->initial[$locale] = $this->drafts[$locale];
-        Notification::make()->title('Перевод сохранён · '.strtoupper($locale))->success()->send();
+        $notice = Notification::make()->title('Перевод сохранён · '.strtoupper($locale));
+        if ($similar === null) {
+            $notice->body('Не удалось завершить проверку похожих переводов.')->warning()->send();
+        } else {
+            $notice->body($similar ? "Также опубликовано похожих переводов — {$similar}" : null)->success()->send();
+        }
         foreach ($this->locales() as $other) {
             if ($other !== $locale && (($translations[$other]->status ?? null) === 'review'
                 || ($this->drafts[$other] ?? '') !== $this->initial[$other])) {
@@ -320,8 +334,10 @@ class TranslationReview extends Page
     protected function getViewData(): array
     {
         [$row, $product, $translations] = $this->current();
-        $reasons = [];
+        $reasons = $canApproveSimilar = [];
         foreach ($translations as $locale => $entry) {
+            $canApproveSimilar[$locale] = $product && $entry->title === ($this->initial[$locale] ?? null)
+                && app(CatalogTitleApprovals::class)->draftKey($product, $entry) !== null;
             $reasons[$locale] = array_map(static fn (string $code): string => match (true) {
                 str_starts_with($code, 'possible_model:') => 'Возможное название модели · '.substr($code, 15),
                 str_starts_with($code, 'term:') => 'Проверьте термин · '.substr($code, 5),
@@ -335,6 +351,7 @@ class TranslationReview extends Page
             'row' => $row, 'product' => $product,
             'remaining' => DB::query()->fromSub($this->queue()->select('feed', 'sku')->distinct(), 'products')->count(),
             'reasons' => $reasons, 'translations' => $translations, 'locales' => $this->locales(),
+            'canApproveSimilar' => $canApproveSimilar,
         ];
     }
 }
