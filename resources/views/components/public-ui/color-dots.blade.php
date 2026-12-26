@@ -4,7 +4,7 @@
     $swatches = \App\Services\Feeds\ColorNormalizer::colorwaySwatches(array_column($options, 'colour'));
 @endphp
 
-<div {{ $attributes->class(['inline-flex flex-wrap items-center justify-center gap-2', 'w-max max-w-[90%]' => !$detail]) }}>
+<div {{ $attributes->class(['inline-flex flex-wrap items-center gap-2', $detail ? 'justify-center lg:justify-start' : 'justify-center w-max max-w-[90%]']) }}>
     @foreach($options as $option)
         <a href="{{ route('feed-product.show', ['feed' => $option['feed'], 'sku' => $option['sku']]) }}"
            @if($option['active'] ?? false) aria-current="true" @endif
