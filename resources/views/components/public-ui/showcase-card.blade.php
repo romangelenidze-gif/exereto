@@ -1,8 +1,5 @@
 @props(['product', 'isFirst' => false])
 
-@php
-    $colour = $product['colour'] ?? $product['color'] ?? null;
-@endphp
 
 <div class="relative h-[490px] w-full rounded-[36px] overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1.5 transition-all duration-500 group flex flex-col justify-between bg-[#f2f1ed] border border-black/[0.04]">
     
@@ -54,10 +51,8 @@
             </div>
 
             <!-- Цветные кружочки (Color Dots) -->
-            @if(!empty($colour))
-                <div class="pt-0.5">
-                    <x-public-ui.color-dots :colour="$colour" :only-dots="true" />
-                </div>
+            @if(!empty($product['colorways']))
+                <x-public-ui.color-dots :options="$product['colorways']" />
             @endif
 
             <!-- Short Description / Details -->

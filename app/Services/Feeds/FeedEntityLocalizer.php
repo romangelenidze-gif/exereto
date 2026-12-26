@@ -757,6 +757,11 @@ class FeedEntityLocalizer
         );
     }
 
+    public function storefrontCards(array $cards, string $locale): array
+    {
+        return app(ProductVariants::class)->withColorways($this->localizeCardTitles($cards, $locale));
+    }
+
     public function localizeCardTitles(array $cards, string $locale): array
     {
         if ($cards === [] || $locale === 'el') {

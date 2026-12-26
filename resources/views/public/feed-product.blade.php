@@ -280,25 +280,13 @@
                     <div class="apple-pdp-colour space-y-1">
                         <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
                         <div>
-                            <x-public-ui.color-dots :colour="$product->colour" :label="$colour ?? $product->colour" :only-dots="false" />
+                            <span class="text-xs text-zinc-600 font-medium">{{ $colour ?: $product->colour }}</span>
                         </div>
                     </div>
                 @endif
 
-                <!-- Другие расцветки (уникальные цвета, сохраняют текущую конфигурацию) -->
-                @if($colorways->count() > 1)
-                    <div class="apple-pdp-colors" role="list">
-                        @foreach($colorways as $cw)
-                            <a href="{{ route('feed-product.show', ['feed' => $cw->feed, 'sku' => $cw->sku]) }}"
-                               role="listitem"
-                               title="{{ $cw->colour }}"
-                               class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
-                                @if($cw->image_url)
-                                    <img src="{{ \App\Services\ImageProxyService::url($cw->image_url, 'card') }}" alt="{{ $cw->colour }}" loading="lazy" class="">
-                                @endif
-                            </a>
-                        @endforeach
-                    </div>
+                @if(!empty($alternativeColors))
+                    <x-public-ui.color-dots :options="$alternativeColors" :detail="true" />
                 @endif
 
                 <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
@@ -345,25 +333,13 @@
                     <div class="apple-pdp-colour space-y-1">
                         <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
                         <div>
-                            <x-public-ui.color-dots :colour="$product->colour" :label="$colour ?? $product->colour" :only-dots="false" />
+                            <span class="text-xs text-zinc-600 font-medium">{{ $colour ?: $product->colour }}</span>
                         </div>
                     </div>
                 @endif
 
-                <!-- Другие расцветки (уникальные цвета, сохраняют текущую конфигурацию) -->
-                @if($colorways->count() > 1)
-                    <div class="apple-pdp-colors" role="list">
-                        @foreach($colorways as $cw)
-                            <a href="{{ route('feed-product.show', ['feed' => $cw->feed, 'sku' => $cw->sku]) }}"
-                               role="listitem"
-                               title="{{ $cw->colour }}"
-                               class="apple-pdp-color @if($cw->sku === $product->sku) is-active @endif">
-                                @if($cw->image_url)
-                                    <img src="{{ \App\Services\ImageProxyService::url($cw->image_url, 'card') }}" alt="{{ $cw->colour }}" loading="lazy" class="">
-                                @endif
-                            </a>
-                        @endforeach
-                    </div>
+                @if(!empty($alternativeColors))
+                    <x-public-ui.color-dots :options="$alternativeColors" :detail="true" />
                 @endif
 
                 <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->

@@ -162,24 +162,21 @@ class HomeShowcaseBlocks
             ],
         ];
 
+        $cardsById = $this->localizer->storefrontCards(
+            $modelsById->map(fn (FeedProduct $product): array => $product->toCard())->all(), $locale
+        );
         $blocks = [];
         foreach ($meta as $key => $cfg) {
-            $rawCards = [];
+            $localizedCards = [];
             foreach ((array) ($sections[$key] ?? []) as $id) {
-                $model = $modelsById->get((int) $id);
-                if ($model) {
-                    $rawCards[] = $model->toCard();
+                if (isset($cardsById[(int) $id])) {
+                    $localizedCards[] = $this->localizeCardUrl($cardsById[(int) $id]);
                 }
             }
 
-            if ($rawCards === []) {
+            if ($localizedCards === []) {
                 continue;
             }
-
-            $localizedCards = array_values(array_map(
-                $this->localizeCardUrl(...),
-                $this->localizer->localizeCardTitles($rawCards, $locale)
-            ));
 
             $blocks[] = array_merge($cfg, [
                 'products' => $localizedCards,

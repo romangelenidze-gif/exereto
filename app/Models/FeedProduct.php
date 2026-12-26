@@ -525,6 +525,8 @@ class FeedProduct extends Model
             'original_title' => (string) $this->name,
             'brand' => $this->brand,
             'colour' => $colour,
+            'raw_colour' => $this->colour,
+            'model_code' => $this->model_code,
             'variant_label' => $this->variant_label,
             'variants_count' => $variantsCount,
             'offers_count' => max(1, (int) ($this->offers_count ?? 1)),

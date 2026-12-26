@@ -155,6 +155,40 @@ class ProductPageTest extends TestCase
         $this->assertArrayNotHasKey('image', $page->viewData('productJsonLd'));
     }
 
+    public function test_dots_link_only_to_distinct_available_other_colorways_on_cards_and_product_pages(): void
+    {
+        $group = ['model_code' => 'shoes'];
+        $main = $this->product('MAIN', $group + ['colour' => 'Black / White / Red', 'variant_label' => 'M']);
+        $this->product('SAME', $group + ['colour' => 'black,white,red', 'variant_label' => 'L']);
+        $this->product('BLUE', $group + ['colour' => 'Blue / White', 'variant_label' => 'M']);
+        $this->product('SMALL', $group + ['colour' => 'Blue / White', 'variant_label' => 'S', 'price' => 10]);
+        $this->product('GREEN', $group + ['colour' => 'Green']);
+        $this->product('SOLD', $group + ['colour' => 'Purple', 'in_stock' => false]);
+        $this->product('HIDDEN', $group + ['colour' => 'Pink', 'cascade_hidden' => true]);
+        $this->product('OTHER', $group + ['colour' => 'Orange', 'brand' => 'Other']);
+        $solo = $this->product('SOLO', ['model_code' => 'solo', 'colour' => 'Red/White/Black']);
+        $raw = [$main->toCard(), $solo->toCard()];
+
+        DB::enableQueryLog();
+        $cards = app(ProductVariants::class)->withColorways($raw);
+        $this->assertCount(1, DB::getQueryLog());
+        DB::disableQueryLog();
+        $this->assertEqualsCanonicalizing(['BLUE', 'GREEN'], array_column($cards[0]['colorways'], 'sku'));
+        $this->assertSame(3, $cards[0]['colorways_count']);
+        $this->assertSame([], $cards[1]['colorways']);
+
+        $template = '<x-public-ui.product-card :product="$product" />';
+        $card = $this->blade($template, ['product' => $cards[0]]);
+        $this->assertSame(2, substr_count((string) $card, 'data-colorway='));
+        $card->assertSee('linear-gradient')->assertSee('/product/notos/BLUE')->assertSee('/product/notos/GREEN');
+        $this->blade($template, ['product' => $cards[1]])->assertDontSee('data-colorway=');
+        $this->get($solo->detailUrl())->assertOk()->assertViewHas('alternativeColors', []);
+        $this->get('/ru/product/notos/MAIN')->assertOk()
+            ->assertSee('data-colorway="BLUE"', false)->assertSee('data-colorway="GREEN"', false)
+            ->assertSee('/ru/product/notos/BLUE')
+            ->assertViewHas('alternativeColors', fn (array $rows): bool => count($rows) === 2);
+    }
+
     public function test_variant_matrix_keeps_current_sku_color_and_configuration_across_locales(): void
     {
         $group = ['model_code' => 'phones'];
@@ -167,6 +201,7 @@ class ProductPageTest extends TestCase
 
         foreach (['' => '€60.00', '/ru' => '€60.00', '/ka' => '180.00 ₾'] as $prefix => $price) {
             $page = $this->get($prefix.'/product/notos/CURRENT')->assertOk();
+            $this->assertSame(['BLUE'], array_column($page->viewData('alternativeColors'), 'sku'));
             $this->assertEqualsCanonicalizing(['CURRENT', 'BLUE'], $page->viewData('colorways')->pluck('sku')->all());
             $options = $page->viewData('variantOptions');
             $this->assertSame(['128 GB', '256 GB'], array_column($options, 'label'));

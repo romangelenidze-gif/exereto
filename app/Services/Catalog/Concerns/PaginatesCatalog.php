@@ -44,7 +44,7 @@ trait PaginatesCatalog
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
-        $pageCacheKey = "catalog_page:v3:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
+        $pageCacheKey = "catalog_page:v4:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
         $cached = Cache::get($pageCacheKey);
         if ($cached !== null) {
             return $cached;
@@ -105,11 +105,10 @@ trait PaginatesCatalog
                 'price_formatted' => $formatted,
                 'price_note' => $formatted,
                 'formatted_price' => $formatted,
-                'colorways_count' => 1,
             ];
         }
         if ($cards !== []) {
-            $cards = app(FeedEntityLocalizer::class)->localizeCardTitles($cards, $locale);
+            $cards = app(FeedEntityLocalizer::class)->storefrontCards($cards, $locale);
         }
 
         // A later locale must not extend the lifetime of the underlying prices and stock.

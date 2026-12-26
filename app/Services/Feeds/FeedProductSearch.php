@@ -12,9 +12,7 @@ class FeedProductSearch
 {
     public const DEFAULT_PER_PAGE = 24;
 
-    public function __construct(protected FeedEntityLocalizer $localizer)
-    {
-    }
+    public function __construct(protected FeedEntityLocalizer $localizer) {}
 
     public function matchFeed(array $analysis, string $userQuery): ?string
     {
@@ -38,7 +36,7 @@ class FeedProductSearch
 
             foreach ((array) ($cfg['model_keywords'] ?? []) as $keyword) {
                 $normKw = FeedText::normalize((string) $keyword);
-                if ($normKw !== '' && preg_match('/(?<![\p{L}\p{N}])' . preg_quote($normKw, '/') . '(?![\p{L}\p{N}])/u', $haystack)) {
+                if ($normKw !== '' && preg_match('/(?<![\p{L}\p{N}])'.preg_quote($normKw, '/').'(?![\p{L}\p{N}])/u', $haystack)) {
                     return (string) $key;
                 }
             }
@@ -49,7 +47,7 @@ class FeedProductSearch
 
     public function resolveBrand(string $userQuery, array $analysis = []): ?string
     {
-        if (!empty($analysis['brand'])) {
+        if (! empty($analysis['brand'])) {
             return (string) $analysis['brand'];
         }
 
@@ -57,8 +55,8 @@ class FeedProductSearch
         foreach ((array) config('search_glossary.brands', []) as $alias => $canonical) {
             $normAlias = FeedText::normalize((string) $alias);
             $normCanon = FeedText::normalize((string) $canonical);
-            if (($normAlias !== '' && preg_match('/(?<![\p{L}\p{N}])' . preg_quote($normAlias, '/') . '(?![\p{L}\p{N}])/u', $normQuery))
-                || ($normCanon !== '' && preg_match('/(?<![\p{L}\p{N}])' . preg_quote($normCanon, '/') . '(?![\p{L}\p{N}])/u', $normQuery))) {
+            if (($normAlias !== '' && preg_match('/(?<![\p{L}\p{N}])'.preg_quote($normAlias, '/').'(?![\p{L}\p{N}])/u', $normQuery))
+                || ($normCanon !== '' && preg_match('/(?<![\p{L}\p{N}])'.preg_quote($normCanon, '/').'(?![\p{L}\p{N}])/u', $normQuery))) {
                 return (string) $canonical;
             }
         }
@@ -95,7 +93,7 @@ class FeedProductSearch
     protected function isMeilisearchEnabled(): bool
     {
         return config('scout.driver') === 'meilisearch'
-            && !empty(config('scout.meilisearch.host'));
+            && ! empty(config('scout.meilisearch.host'));
     }
 
     /**
@@ -111,9 +109,9 @@ class FeedProductSearch
             $filterClauses = ['is_active = true', 'in_stock = true'];
 
             if ($feedKey !== null) {
-                $filterClauses[] = 'feed = "' . addslashes($feedKey) . '"';
+                $filterClauses[] = 'feed = "'.addslashes($feedKey).'"';
             } elseif ($brand !== null) {
-                $filterClauses[] = 'brand = "' . addslashes($brand) . '"';
+                $filterClauses[] = 'brand = "'.addslashes($brand).'"';
             }
 
             if ($parsed['gender'] === 'men') {
@@ -124,11 +122,11 @@ class FeedProductSearch
                 $filterClauses[] = 'gender = "kids"';
             }
 
-            if (!empty($filters['price_min'])) {
-                $filterClauses[] = 'price >= ' . (float) $filters['price_min'];
+            if (! empty($filters['price_min'])) {
+                $filterClauses[] = 'price >= '.(float) $filters['price_min'];
             }
-            if (!empty($filters['price_max'])) {
-                $filterClauses[] = 'price <= ' . (float) $filters['price_max'];
+            if (! empty($filters['price_max'])) {
+                $filterClauses[] = 'price <= '.(float) $filters['price_max'];
             }
 
             $sort = $filters['sort'] ?? 'relevance';
@@ -151,7 +149,7 @@ class FeedProductSearch
                 config('scout.meilisearch.key') ?: null
             );
 
-            $indexName = (new FeedProduct())->searchableAs();
+            $indexName = (new FeedProduct)->searchableAs();
             $rawResult = $client->index($indexName)->search($searchQuery, [
                 'filter' => implode(' AND ', $filterClauses),
                 'sort' => $meiliSort,
@@ -185,12 +183,12 @@ class FeedProductSearch
             foreach ($primaryIds as $id) {
                 /** @var FeedProduct|null $p */
                 $p = $products->get($id);
-                if (!$p) {
+                if (! $p) {
                     continue;
                 }
 
                 $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
-                $formatted = '€' . number_format($p->price, 2, '.', ' ');
+                $formatted = '€'.number_format($p->price, 2, '.', ' ');
 
                 $cards[] = $p->toCard() + [
                     'original_title' => $p->name,
@@ -201,11 +199,10 @@ class FeedProductSearch
                     'formatted_price' => $formatted,
                     'offers_count' => 1,
                     'rating_count' => null,
-                    'colorways_count' => 1,
                 ];
             }
 
-            $cards = $this->localizer->localizeCardTitles($cards, app()->getLocale());
+            $cards = $this->localizer->storefrontCards($cards, app()->getLocale());
 
             return [
                 'cards' => $cards,
@@ -215,7 +212,7 @@ class FeedProductSearch
                 'last_page' => max(1, (int) ceil($total / $perPage)),
             ];
         } catch (\Throwable $e) {
-            Log::warning('Meilisearch fallback to SQL: ' . $e->getMessage(), ['query' => $userQuery]);
+            Log::warning('Meilisearch fallback to SQL: '.$e->getMessage(), ['query' => $userQuery]);
 
             return null;
         }
@@ -322,15 +319,15 @@ class FeedProductSearch
             $base->where('gender', 'kids');
         }
 
-        if (!empty($attempt['category_top'])) {
+        if (! empty($attempt['category_top'])) {
             $base->where('category_top', $attempt['category_top']);
         }
 
-        if (!empty($attempt['category_paths'])) {
+        if (! empty($attempt['category_paths'])) {
             $paths = $attempt['category_paths'];
             $base->where(function (Builder $q) use ($paths) {
                 foreach ($paths as $path) {
-                    $q->orWhere('category_path', 'like', '%' . $path . '%');
+                    $q->orWhere('category_path', 'like', '%'.$path.'%');
                 }
             });
         }
@@ -343,16 +340,16 @@ class FeedProductSearch
             });
         }
 
-        if (!empty($filters['price_min'])) {
+        if (! empty($filters['price_min'])) {
             $base->where('price', '>=', (float) $filters['price_min']);
         }
 
-        if (!empty($filters['price_max'])) {
+        if (! empty($filters['price_max'])) {
             $base->where('price', '<=', (float) $filters['price_max']);
         }
 
         $grouped = (clone $base)
-            ->selectRaw("feed, COALESCE(NULLIF(model_code, ''), sku) as group_key, MIN(id) as primary_id, MIN(price) as min_price, MAX(priority_score) as max_priority, MAX(rating) as max_rating, MAX(discount_percent) as max_discount, COUNT(*) as colorways_count")
+            ->selectRaw("feed, COALESCE(NULLIF(model_code, ''), sku) as group_key, MIN(id) as primary_id, MIN(price) as min_price, MAX(priority_score) as max_priority, MAX(rating) as max_rating, MAX(discount_percent) as max_discount")
             ->groupBy('feed', 'group_key');
 
         $total = DB::query()->fromSub($grouped, 'g')->count();
@@ -382,7 +379,6 @@ class FeedProductSearch
             ->get();
 
         $primaryIds = $rows->pluck('primary_id')->all();
-        $colorwaysMap = $rows->pluck('colorways_count', 'primary_id')->all();
 
         $products = FeedProduct::query()
             ->whereIn('id', $primaryIds)
@@ -393,12 +389,12 @@ class FeedProductSearch
         foreach ($primaryIds as $id) {
             /** @var FeedProduct|null $p */
             $p = $products->get($id);
-            if (!$p) {
+            if (! $p) {
                 continue;
             }
 
             $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
-            $formatted = '€' . number_format($p->price, 2, '.', ' ');
+            $formatted = '€'.number_format($p->price, 2, '.', ' ');
 
             $cards[] = $p->toCard() + [
                 'original_title' => $p->name,
@@ -409,11 +405,10 @@ class FeedProductSearch
                 'formatted_price' => $formatted,
                 'offers_count' => 1,
                 'rating_count' => null,
-                'colorways_count' => (int) ($colorwaysMap[$id] ?? 1),
             ];
         }
 
-        $cards = $this->localizer->localizeCardTitles($cards, app()->getLocale());
+        $cards = $this->localizer->storefrontCards($cards, app()->getLocale());
 
         return [
             'cards' => $cards,
