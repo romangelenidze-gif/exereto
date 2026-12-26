@@ -161,6 +161,72 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_queue_cleans_only_database_model_codes_and_rechecks_other_identifiers(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([
+            ['AB-123', 'PLAY Alpha 50ml', 'Крем PLAY AB-123 Alpha 50 мл'],
+            ['AB-123', 'PLAY Alpha 50ml', 'Крем PLAY AB-123 Alpha 60 мл'],
+            ['AB-123', 'PLAY Alpha 50ml', 'Крем PLAY AB-124 Alpha 50 мл'],
+            ['1000', 'PLAY Alpha', 'Крем PLAY 1000 мг Alpha'],
+        ] as $i => [$model, $source, $title]) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => $source, 'model_code' => $model]);
+            $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, ['added_model', 'numbers', 'codes']);
+        }
+        $this->artisan('translations:recheck-queue')->expectsOutputToContain('ProjectedQueue=3')->assertSuccessful();
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'status' => 'automatic', 'title' => 'Крем PLAY Alpha 50 мл']);
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=0 Requests=0')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
+    public function test_old_name_and_term_warnings_require_current_evidence_and_respect_manual_review(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach ([
+            ['PLAY Urban кошелёк', ['possible_model:Urban', 'term:wallet']],
+            ['PLAY кошелёк', ['possible_model:Urban']],
+            ['PLAY Urban портмоне', ['term:wallet']],
+            ['PLAY Urban кошелёк', ['manual', 'possible_model:Urban']],
+        ] as $i => [$title, $flags]) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => 'PLAY Urban Wallet']);
+            $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, $flags);
+        }
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'status' => 'automatic']);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_verified_synonym_can_pass_but_a_number_mismatch_cannot(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        DB::table('feed_products')->where('sku', 'S1')->update(['name' => 'PLAY Urban Wallet 42']);
+        Http::fake(function (Request $request) {
+            $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
+            if (isset($payload[0]['requested_action'])) {
+                $this->assertSame(['term:wallet'], $payload[0]['checks']);
+                $this->assertSame(['verify_title', 'replace_title'], array_column($payload, 'requested_action'));
+                $rows = [
+                    ['id' => 1, 'decision' => 'validate_unchanged', 'title' => 'PLAY Urban портмоне 42'],
+                    ['id' => 2, 'decision' => 'validate_unchanged', 'title' => 'PLAY Urban Wallet 43'],
+                ];
+            } else {
+                $rows = [['id' => 1, 'ru' => 'PLAY Urban портмоне 42', 'review_ru' => false, 'en' => 'PLAY Urban Wallet 43', 'review_en' => false]];
+            }
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic', 'title' => 'PLAY Urban портмоне 42']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
+        Http::assertSentCount(2);
+    }
+
     public function test_english_piece_count_is_not_a_model_code(): void
     {
         $translator = app(CatalogTitleTranslator::class);

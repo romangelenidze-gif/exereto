@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Output\OutputInterface;
 
 #[Signature('translations:recheck-queue {--feed= : Only this feed} {--apply : Publish eligible pending drafts} {--examples=2 : Examples per feed} {--blocked=0 : Show blocked examples per feed}')]
-#[Description('Recheck paired KA/RU review drafts against the catalog offline, dry run by default')]
+#[Description('Recheck pending catalog titles offline, dry run by default')]
 class RecheckCatalogTitles extends Command
 {
     public function handle(CatalogTitleRules $rules, CatalogTermDictionary $dictionary, CatalogTitleMemory $memory): int
@@ -111,6 +111,21 @@ class RecheckCatalogTitles extends Command
                         if (! $blocked) {
                             $prior = array_diff($flags, ['mixed', 'added_brand', 'added_model', 'numbers', 'terminology'], $fixedTerms);
                             foreach ($prior as $reason) {
+                                if (! $paired && $reason === 'codes' && in_array('added_model', $flags, true)
+                                    && $input['model'] !== '' && mb_stripos($row->title, $input['model']) !== false
+                                    && mb_stripos($title, $input['model']) === false) {
+                                    continue;
+                                }
+                                if (! $paired && str_starts_with($reason, 'possible_model:')) {
+                                    $name = trim(substr($reason, strlen('possible_model:')));
+                                    $pattern = '~(?<![\pL\pN])'.preg_quote($name, '~').'(?![\pL\pN])~u';
+                                    if ($name !== '' && preg_match($pattern, $row->source) && preg_match($pattern, $title)) {
+                                        continue;
+                                    }
+                                }
+                                if (! $paired && str_starts_with($reason, 'term:') && isset($input['terms'][substr($reason, 5)][$locale])) {
+                                    continue;
+                                }
                                 $blocked[] = 'prior/'.$reason;
                             }
                             if (! $flags) {
@@ -125,7 +140,7 @@ class RecheckCatalogTitles extends Command
                             if (count($samples) < $limit && ! isset($samples[$group])) {
                                 $samples[$group] = true;
                                 $this->output->writeln(json_encode(['feed' => $feed, 'sku' => $item['sku'], 'source' => $row->source,
-                                    'locale' => $locale, 'blocked' => $blocked, 'prior' => $flags, 'pair' => $result], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), OutputInterface::OUTPUT_RAW);
+                                    'locale' => $locale, 'model' => $input['model'], 'blocked' => $blocked, 'prior' => $flags, 'pair' => $result], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), OutputInterface::OUTPUT_RAW);
                             }
 
                             continue;

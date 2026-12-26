@@ -4,7 +4,7 @@ namespace App\Services\Feeds;
 
 final class CatalogTitleRules
 {
-    /** Only complete, brand-specific names. Unmatched Latin text still needs review. */
+    /** Only complete, brand-specific names. */
     private const COLLECTIONS = [
         'salomon' => ['ACS PRO Sportstyle'],
         'adidas' => ['CAMPUS 00s', 'Real Madrid Tiro 24', 'TENNIS CLASSICS CLIMACOOL', 'Designed 2 Move', 'Celtic FC 25/26', 'Tennis Classics CLIMACOOL 3-Stripes', 'Classics Climacool', 'Squadra 25', 'Tiro 25 Competition Match', 'Predator Elite', 'ASTRASTAR', 'ADISTAR HRMY', '3-Stripes'],
@@ -28,6 +28,21 @@ final class CatalogTitleRules
         return null;
     }
 
+    private function withoutExtraModel(string $title, string $source, string $brand, string $model): string
+    {
+        if ($brand === '' || ! preg_match('~^(?=(?:\D*\d){2})[a-z0-9][a-z0-9._/-]{3,}$~iD', $model)
+            || preg_match('~^\d+(?:[./-]\d+|ml|mg|mcg|g|l|cm|mm|kg|iu)$~iD', $model)
+            || mb_stripos($source, $model) !== false || mb_substr_count(mb_strtolower($title), mb_strtolower($model)) !== 1) {
+            return $title;
+        }
+
+        $code = preg_quote($model, '~');
+        $label = preg_quote($brand, '~');
+        $pattern = '~(?<![\pL\pN])'.$label.'\K\s+'.$code.'(?=\s|$)(?!\s+(?:ml|mg|mcg|g|l|cm|mm|kg|iu|units?|мкг|мл|мг|г|кг|л|см|мм|грамм|ме)\b)~iu';
+
+        return preg_replace($pattern, '', $title);
+    }
+
     /**
      * @param  array<string,mixed>  $input
      * @param  array<string,array{title:string,flags:list<string>}>  $pair
@@ -42,11 +57,7 @@ final class CatalogTitleRules
             $model = $input['model'];
             foreach ($pair as $locale => $entry) {
                 $context = $input;
-                if ($brand !== '' && preg_match('/^\d{4,}$/D', $model) && ! str_contains($input['source'], $model)
-                    && (str_ends_with($sku, '-'.$model) || mb_stripos($input['source'], $brand) === false)) {
-                    $prefix = '~^('.preg_quote($brand, '~').')\s+'.$model.'\s+(?=\pL{3,})(?!(?:mcg|мкг|мл|мг|грамм|units?|iu|ме)\b)~iu';
-                    $entry['title'] = preg_replace($prefix, '$1 ', $entry['title']);
-                }
+                $entry['title'] = $this->withoutExtraModel($entry['title'], $input['source'], $brand, $model);
                 $pattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
                 if ($brand !== '' && ! preg_match($pattern, $context['source']) && preg_match_all($pattern, $entry['title']) === 1) {
                     $context['source'] = $brand.' '.$context['source'];

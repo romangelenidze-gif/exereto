@@ -477,7 +477,7 @@ class PreviewCatalogTranslations extends Command
                     $verdict['decision'] === 'uncertain' => 'uncertain',
                     $verdict['decision'] === 'verified' => CatalogTitleReviewer::canVerify($locale, $original['flags'])
                         && $title !== '' && $title === $original['title'] && $checked['title'] === $title
-                        && ! $checked['flags'] ? null : 'failed_checks',
+                        && ! array_diff($checked['flags'], $original['flags']) ? null : 'failed_checks',
                     $verdict['decision'] !== ($model ? 'model' : 'correct') => 'wrong_action',
                     $title === '' => 'empty',
                     $model && $title !== $original['title'] => 'changed_name_title',

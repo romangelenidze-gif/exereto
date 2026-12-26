@@ -35,6 +35,10 @@ PROMPT;
     /** @param list<string> $checks */
     public static function canVerify(string $locale, array $checks): bool
     {
+        if ($locale === 'ru' && ! config('services.gemini.georgian_titles')) {
+            return $checks !== [] && ! array_filter($checks, static fn (string $flag): bool => $flag !== 'ambiguous' && ! str_starts_with($flag, 'term:'));
+        }
+
         return $checks === ['ambiguous'] && in_array($locale, ['en', 'ru'], true);
     }
 
@@ -54,7 +58,9 @@ If protected_name is present, keep that exact source spelling once, including ca
 Each item permits ONLY its requested_action or send_to_editor, with one exception:
 verify_title permits validate_unchanged if every fact matches and the translation is natural, or
 replace_title for a reliable correction. For validate_unchanged copy the exact candidate. In Russian
-allow Latin brands, models, collection names, printed text and shade names supported by the source,
+allow an equivalent synonym or inflected form for a flagged glossary term only if the meaning is
+fully expressed. Never approve a missing product type, material or feature. Allow Latin brands,
+models, collection names, printed text and shade names supported by the source,
 never untranslated generic descriptions. If any doubt remains, send_to_editor.
 confirm_proper_name: Verify the exact possible_model phrase is a proper model, collection, fragrance,
 named motif or collaboration AND the entire translation is accurate. Copy the full candidate unchanged.
