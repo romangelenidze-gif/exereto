@@ -30,7 +30,7 @@ final class CatalogTitleMemory
     /** @return list<string> */
     public static function translationLocales(): array
     {
-        return config('services.gemini.georgian_titles') ? ['ka', 'ru'] : ['ru'];
+        return config('services.gemini.georgian_titles') ? ['ka', 'ru'] : ['ru', 'en'];
     }
 
     public static function identity(string $feed, string $sku, string $locale): string

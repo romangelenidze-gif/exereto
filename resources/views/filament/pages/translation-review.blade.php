@@ -20,7 +20,7 @@
     </style>
     <div class="tr-tools">
         <strong>Товаров на проверке · {{ $remaining }}</strong>
-        <x-filament::button color="gray" wire:click="$toggle('english')">{{ $english ? (config('services.gemini.georgian_titles') ? 'Грузинский и русский' : 'Русская очередь') : 'Английская очередь' }}</x-filament::button>
+        <x-filament::button color="gray" wire:click="$toggle('english')">{{ $english ? (config('services.gemini.georgian_titles') ? 'Грузинский и русский' : 'Русский и английский') : 'Только английский' }}</x-filament::button>
         <select class="tr-input" aria-label="Фид" wire:model.live="feedFilter">
             <option value="">Все фиды</option>
             @foreach ($feeds->push($feedFilter)->filter()->unique() as $feed)
@@ -76,7 +76,7 @@
                                     @error('drafts.'.$lang) <p role="alert" class="tr-error">{{ $message }}</p> @enderror
                                     <div class="tr-actions">
                                         <x-filament::button type="submit" wire:loading.attr="disabled">Подтвердить {{ strtoupper($lang) }}</x-filament::button>
-                                        @if ($lang !== 'en' && (! $entry || $entry->status === 'review'))
+                                        @if (! $entry || $entry->status === 'review')
                                             <x-filament::button type="button" color="gray" wire:click="retryTranslation('{{ $lang }}')" wire:confirm="Заменить черновик {{ strtoupper($lang) }}? Будет использован один запрос Gemini." wire:loading.attr="disabled">Перевести повторно</x-filament::button>
                                         @endif
                                     </div>
@@ -101,7 +101,7 @@
             <input class="tr-input" aria-label="Артикул" placeholder="Артикул (SKU)" wire:model="sku" required maxlength="64">
             <x-filament::button type="submit" color="gray">Добавить {{ strtoupper($locales[0]) }}</x-filament::button>
             @if (count($locales) > 1)
-                <x-filament::button type="button" wire:click="addProduct('ru')" color="gray">Добавить RU</x-filament::button>
+                <x-filament::button type="button" wire:click="addProduct('{{ $locales[1] }}')" color="gray">Добавить {{ strtoupper($locales[1]) }}</x-filament::button>
             @endif
             @error('sku') <p role="alert" class="tr-error">{{ $message }}</p> @enderror
         </form>

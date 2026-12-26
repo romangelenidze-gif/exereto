@@ -104,7 +104,7 @@ class TranslationReview extends Page
         $this->advance();
     }
 
-    public function addProduct(string $language = 'ka'): void
+    public function addProduct(?string $language = null): void
     {
         abort_unless(static::canAccess(), 403);
         $this->validate([
@@ -118,8 +118,8 @@ class TranslationReview extends Page
             return;
         }
 
-        abort_unless(in_array($language, ['ka', 'ru'], true), 403);
-        $locale = $this->english ? 'en' : (config('services.gemini.georgian_titles') ? $language : 'ru');
+        $locale = $language ?? $this->locales()[0];
+        abort_unless(in_array($locale, $this->locales(), true), 403);
         $title = app(FeedEntityLocalizer::class)->localizeProduct($product, $locale)['title'];
         $id = app(CatalogTitleMemory::class)->propose($product, $locale, $title, ['manual']);
         $this->feedFilter = '';
@@ -259,7 +259,7 @@ class TranslationReview extends Page
 
     public function retryTranslation(string $locale = 'ka'): void
     {
-        abort_unless(! $this->english && in_array($locale, $this->locales(), true), 403);
+        abort_unless(in_array($locale, $this->locales(), true), 403);
         [, $product, $translations] = $this->current();
         $row = $translations[$locale] ?? null;
         $field = 'drafts.'.$locale;
@@ -281,7 +281,10 @@ class TranslationReview extends Page
         try {
             $hint = app(CatalogTitleMemory::class)->hintFor($product, $locale);
             $translator = app(CatalogTitleTranslator::class);
-            if ($locale === 'ka') {
+            if ($locale === 'en') {
+                $input = ['id' => 1, 'locales' => ['en']] + CatalogTitleInputs::fromProduct($product);
+                $result = [1 => $translator->translateCatalog([$input], $key)[1]['en']];
+            } elseif ($locale === 'ka') {
                 $input = ['id' => 1] + CatalogTitleInputs::fromProduct($product);
                 $russian = trim($this->drafts['ru'] ?? '');
                 $edited = $russian !== ($this->initial['ru'] ?? '');

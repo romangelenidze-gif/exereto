@@ -38,6 +38,18 @@ final class CatalogTitleRules
         $repairs = [];
         $input['protected_name'] ??= self::collection($input);
         $brand = $input['brand'];
+        if (! isset($pair['ka'])) {
+            foreach ($pair as $locale => $entry) {
+                $context = $input;
+                $pattern = '~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~iu';
+                if ($brand !== '' && ! preg_match($pattern, $context['source']) && preg_match_all($pattern, $entry['title']) === 1) {
+                    $context['source'] = $brand.' '.$context['source'];
+                }
+                $pair[$locale] = $this->translator->recheckPair($context, [$locale => $entry])[$locale];
+            }
+
+            return $pair;
+        }
         $model = $input['model'];
         $ru = $pair['ru']['title'];
         $ka = $pair['ka']['title'] ?? null;
@@ -45,9 +57,6 @@ final class CatalogTitleRules
         if ($brand !== '' && ! preg_match($brandPattern, $input['source'])
             && preg_match_all($brandPattern, $ru) === 1 && ($ka === null || preg_match_all($brandPattern, $ka) === 1)) {
             $input['source'] = $brand.' '.$input['source'];
-        }
-        if ($ka === null) {
-            return $this->translator->recheckPair($input, $pair);
         }
         $prefix = '~^('.preg_quote($brand, '~').')\s+'.preg_quote($model, '~').'\s+(?=\S)~iu';
         if ($brand !== '' && preg_match('/^\d{4,}$/D', $model) && str_ends_with($sku, '-'.$model)

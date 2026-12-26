@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Cache;
 
 #[Signature('translations:rotate {--run-free : Process one configured feed after a successful nightly sync}
     {--report : Show the last seven days of recorded rotation results without running a batch}')]
-#[Description('Preview bounded KA/RU translation batches for active feeds or process one feed in rotation')]
+#[Description('Preview bounded translation batches for active feeds or process one feed in rotation')]
 class RotateCatalogTranslations extends Command
 {
     private const LAST = 'translations:rotation:last';
@@ -32,6 +32,9 @@ class RotateCatalogTranslations extends Command
                 $share = $titles ? round(100 * $row['queued'] / $titles, 1).'%' : '-';
                 $this->line("Feed={$feed} Runs={$row['runs']} Errors={$row['errors']} Requests={$row['attempts']}"
                     ." Dictionary={$row['dictionary']} Gemini={$row['gemini']} Queued={$row['queued']} Review={$share}");
+                foreach ($row['languages'] ?? [] as $locale => $counts) {
+                    $this->line("  {$locale} Published={$counts['published']} Queued={$counts['queued']}");
+                }
             }
 
             return self::SUCCESS;

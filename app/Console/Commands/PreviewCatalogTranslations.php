@@ -40,7 +40,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--apply-registry : Publish up to 20 eligible pairs offline with --registry-review}
     {--recover-last-review : Publish only clean missing sibling titles from the last processed review batch offline}
     {--second-pass : Recheck flagged languages with one extra request during --process-next}')]
-#[Description('Preview KA/RU titles or explicitly publish and route them for review')]
+#[Description('Preview catalog titles or explicitly publish and route them for review')]
 class PreviewCatalogTranslations extends Command
 {
     private const SIZE = 20;
@@ -58,6 +58,9 @@ class PreviewCatalogTranslations extends Command
     private int $automaticTitles = 0;
 
     private int $queuedTitles = 0;
+
+    /** @var array<string,array{published:int,queued:int}> */
+    private array $languages = [];
 
     private bool $completed = false;
 
@@ -88,6 +91,7 @@ class PreviewCatalogTranslations extends Command
         $this->nextCursor = 0;
         $this->attempts = $this->dictionaryTitles = $this->automaticTitles = $this->queuedTitles = 0;
         $this->completed = false;
+        $this->languages = array_fill_keys(CatalogTitleMemory::translationLocales(), ['published' => 0, 'queued' => 0]);
         $recover = $this->option('recover-last-review');
         $publish = $this->option('publish-last');
         $queue = $this->option('queue-last');
@@ -161,7 +165,7 @@ class PreviewCatalogTranslations extends Command
                 return self::SUCCESS;
             }
             $disk = Storage::disk('local');
-            $directory = ($georgian ? 'translations/bilingual-v1/' : 'translations/russian-v1/').$feed;
+            $directory = ($georgian ? 'translations/bilingual-v1/' : 'translations/ru-en-v1/').$feed;
             $pending = $directory.match (true) {
                 $namesOnly => '/names.batch',
                 $retryReview => '/retry.batch',
@@ -257,48 +261,53 @@ class PreviewCatalogTranslations extends Command
                     $translationInputs[$index]['editor_terms'] = $hints;
                 }
             }
-            $ru = $ka = $ruInputs = $kaInputs = [];
-            foreach ($translationInputs as $i => $input) {
-                $id = $input['id'];
-                if (isset($batch[$i]['saved']['ru'])) {
-                    $ru[$id] = ['title' => $batch[$i]['saved']['ru'], 'flags' => []];
-                } else {
-                    $ruInputs[] = $input;
+            if (! $georgian) {
+                foreach ($batch as $i => $item) {
+                    $translationInputs[$i]['locales'] = $item['locales'];
                 }
-            }
-            $stageKey = 'translations:ru-stage:'.hash('sha256', serialize([$feed, $ruInputs, array_column($batch, 'revisions')]));
-            if ($ruInputs) {
-                $generated = $process ? Cache::get($stageKey) : null;
-                if ($generated === null) {
-                    $generated = $this->request(fn (): array => $translator->translateStage($ruInputs, 'ru', $key), $requests);
-                    if ($process) {
-                        Cache::put($stageKey, $generated, now()->addDay());
+                $translated = $this->request(fn (): array => $translator->translateCatalog($translationInputs, $key), $requests);
+                foreach ($batch as $i => $item) {
+                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $translated[$item['input']['id']]);
+                }
+            } else {
+                $ru = $ka = $ruInputs = $kaInputs = [];
+                foreach ($translationInputs as $i => $input) {
+                    $id = $input['id'];
+                    if (isset($batch[$i]['saved']['ru'])) {
+                        $ru[$id] = ['title' => $batch[$i]['saved']['ru'], 'flags' => []];
+                    } else {
+                        $ruInputs[] = $input;
                     }
                 }
-                $ru += $generated;
-            }
-            foreach ($translationInputs as $i => $input) {
-                $id = $input['id'];
-                if (! $georgian) {
-                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ru' => $ru[$id]]);
-
-                    continue;
+                $stageKey = 'translations:ru-stage:'.hash('sha256', serialize([$feed, $ruInputs, array_column($batch, 'revisions')]));
+                if ($ruInputs) {
+                    $generated = $process ? Cache::get($stageKey) : null;
+                    if ($generated === null) {
+                        $generated = $this->request(fn (): array => $translator->translateStage($ruInputs, 'ru', $key), $requests);
+                        if ($process) {
+                            Cache::put($stageKey, $generated, now()->addDay());
+                        }
+                    }
+                    $ru += $generated;
                 }
-                if (isset($batch[$i]['saved']['ka'])) {
-                    $ka[$id] = ['title' => $batch[$i]['saved']['ka'], 'flags' => []];
-                } else {
-                    $kaInputs[] = $translator->georgianInput($input, $ru[$id]['title']);
+                foreach ($translationInputs as $i => $input) {
+                    $id = $input['id'];
+                    if (isset($batch[$i]['saved']['ka'])) {
+                        $ka[$id] = ['title' => $batch[$i]['saved']['ka'], 'flags' => []];
+                    } else {
+                        $kaInputs[] = $translator->georgianInput($input, $ru[$id]['title']);
+                    }
                 }
-            }
-            if ($kaInputs) {
-                $ka += $this->request(fn (): array => $translator->translateStage($kaInputs, 'ka', $key), $requests);
-            }
-            foreach ($georgian ? $batch : [] as $i => $item) {
-                $id = $item['input']['id'];
-                if (in_array('ambiguous', $ru[$id]['flags'], true) && ! isset($item['saved']['ka'])) {
-                    $ka[$id]['flags'] = ['ambiguous'];
+                if ($kaInputs) {
+                    $ka += $this->request(fn (): array => $translator->translateStage($kaInputs, 'ka', $key), $requests);
                 }
-                $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ka' => $ka[$id], 'ru' => $ru[$id]]);
+                foreach ($batch as $i => $item) {
+                    $id = $item['input']['id'];
+                    if (in_array('ambiguous', $ru[$id]['flags'], true) && ! isset($item['saved']['ka'])) {
+                        $ka[$id]['flags'] = ['ambiguous'];
+                    }
+                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ka' => $ka[$id], 'ru' => $ru[$id]]);
+                }
             }
             $path = $process ? $pending : $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
             if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
@@ -306,7 +315,9 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
-                Cache::forget($stageKey);
+                if (isset($stageKey)) {
+                    Cache::forget($stageKey);
+                }
                 $status = $this->finishBatch($feed, $pending, $batch, $inputs, $requests);
                 if ($window && $status === self::SUCCESS) {
                     Cache::forever('translations:rotation:cursor:'.$feed, $this->nextCursor);
@@ -323,7 +334,7 @@ class PreviewCatalogTranslations extends Command
         } finally {
             if ($window && $process) {
                 rescue(fn () => LlmStatistics::recordTitleBatch(
-                    $feed, $this->attempts, $this->dictionaryTitles, $this->automaticTitles, $this->queuedTitles, $this->completed
+                    $feed, $this->attempts, $this->dictionaryTitles, $this->automaticTitles, $this->queuedTitles, $this->completed, $this->languages
                 ));
             }
             $lock->release();
@@ -333,13 +344,13 @@ class PreviewCatalogTranslations extends Command
     private function showReview(string $feed, int $limit, CatalogTitleTranslator $translator, CatalogTermDictionary $dictionary): int
     {
         $disk = Storage::disk('local');
-        $directory = config('services.gemini.georgian_titles') ? 'bilingual-v1' : 'russian-v1';
+        $directory = config('services.gemini.georgian_titles') ? 'bilingual-v1' : 'ru-en-v1';
         $files = array_filter($disk->files("translations/{$directory}/{$feed}/processed"), static fn (string $file): bool => str_ends_with($file, '.json'));
         sort($files);
         $files = array_reverse(array_slice($files, -$limit));
         $shown = [];
         $nameChecks = $newNameChecks = 0;
-        $termReviews = $cleanNow = ['ka' => 0, 'ru' => 0];
+        $termReviews = $cleanNow = array_fill_keys(CatalogTitleMemory::translationLocales(), 0);
         foreach ($files as $file) {
             $batch = json_decode($disk->get($file) ?? '', true, flags: JSON_THROW_ON_ERROR);
             $inputs = CatalogTitleInputs::withTerms($batch, $dictionary, false);
@@ -571,6 +582,11 @@ class PreviewCatalogTranslations extends Command
     {
         $terms = [];
         foreach (CatalogTitleMemory::translationLocales() as $locale) {
+            if ($locale === 'en') {
+                $terms['en'] = [];
+
+                continue;
+            }
             $terms[$locale] = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
                 ->pluck('text_'.$locale, 'source_text')->filter()->all();
             if (! $terms[$locale]) {
@@ -592,7 +608,7 @@ class PreviewCatalogTranslations extends Command
         $counts = ['checked' => 0, 'matched' => 0, 'eligible' => 0, 'blocked' => []];
         $scan = function (Collection $products) use ($feed, $dictionary, $localizer, $terms, $retryReview, $window, $write, $namesOnly, $registryReview, $audit, &$counts, &$seen, &$batch): bool {
             $known = DB::table('catalog_title_memories')->where('feed', $feed)->whereNotNull('current_key')
-                ->whereIn('locale', ['ka', 'ru'])->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
+                ->whereIn('locale', CatalogTitleMemory::translationLocales())->whereIn('sku', $products->pluck('sku'))->get()->keyBy('current_key');
             $productsById = $products->keyBy('id');
             $eligible = $revisions = $matches = $outdated = [];
             $memory = app(CatalogTitleMemory::class);
@@ -619,6 +635,11 @@ class PreviewCatalogTranslations extends Command
                     }
                 }
                 foreach ($localizer->localizeCardTitles($inputs, $locale) as $id => $card) {
+                    if ($locale === 'en') {
+                        $eligible[$id]['en'] = $card['title'];
+
+                        continue;
+                    }
                     $assessment = $dictionary->assessTitle($productsById[$id], $card['title'], $locale, $map);
                     if ($window && $assessment['reason'] === 'candidate') {
                         $matches[$id][$locale] = $assessment['title'];
@@ -656,6 +677,7 @@ class PreviewCatalogTranslations extends Command
                         if ($write && $memory->publishIfMissing($product, $locale, $translation)) {
                             $published++;
                             $this->dictionaryTitles++;
+                            $this->languages[$locale]['published']++;
                         }
                     }
                 }
@@ -743,7 +765,7 @@ class PreviewCatalogTranslations extends Command
     {
         $memory = app(CatalogTitleMemory::class);
         $counts = DB::transaction(function () use ($feed, $rows, $memory, $publish, $queue): array {
-            $counts = ['ka' => 0, 'ru' => 0, 'flagged' => 0, 'queued_ka' => 0, 'queued_ru' => 0, 'stale' => 0, 'existing' => 0];
+            $counts = ['ka' => 0, 'ru' => 0, 'en' => 0, 'queued_en' => 0, 'flagged' => 0, 'queued_ka' => 0, 'queued_ru' => 0, 'stale' => 0, 'existing' => 0];
             $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
                 ->whereIn('id', array_column(array_column($rows, 'input'), 'id'))
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -792,8 +814,14 @@ class PreviewCatalogTranslations extends Command
 
             return $counts;
         });
-        $this->automaticTitles = $counts['ka'] + $counts['ru'];
-        $this->queuedTitles = $counts['queued_ka'] + $counts['queued_ru'];
+        $this->automaticTitles = $counts['ka'] + $counts['ru'] + $counts['en'];
+        $this->queuedTitles = $counts['queued_ka'] + $counts['queued_ru'] + $counts['queued_en'];
+        foreach (CatalogTitleMemory::translationLocales() as $locale) {
+            $this->languages[$locale]['published'] += $counts[$locale];
+            $this->languages[$locale]['queued'] += $counts['queued_'.$locale];
+        }
+        $inactive = config('services.gemini.georgian_titles') ? 'en' : 'ka';
+        unset($counts[$inactive], $counts['queued_'.$inactive]);
         $this->info('Published='.$this->automaticTitles.' Requests='.$requests.' Queued='.$this->queuedTitles.' '.json_encode($counts, JSON_THROW_ON_ERROR));
     }
 

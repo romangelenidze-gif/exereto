@@ -19,23 +19,61 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_paused_georgian_rotation_requests_only_russian_and_preserves_old_drafts(): void
+    public function test_rotation_translates_russian_and_english_together_and_preserves_georgian_drafts(): void
     {
         config(['services.gemini.georgian_titles' => false]);
-        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
         $product = FeedProduct::where('sku', 'S1')->firstOrFail();
         $memory = app(CatalogTitleMemory::class);
         $memory->propose($product, 'ka', 'Old', ['mixed']);
         Http::fake(function (Request $request) {
-            $this->assertSame(['id', 'ru', 'review'], $request['generationConfig']['responseJsonSchema']['items']['required']);
+            $this->assertSame(['id', 'ru', 'review_ru', 'en', 'review_en'], $request['generationConfig']['responseJsonSchema']['items']['required']);
+            $this->assertSame(['ru', 'en'], json_decode($request['contents'][0]['parts'][0]['text'], true)[0]['locales']);
 
-            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ru":"PLAY футболка 42","review":false}]']]]]]]);
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ru":"PLAY футболка 42","review_ru":false,"en":"PLAY T-shirt 42","review_en":false}]']]]]]]);
         });
         $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')
             ->assertSuccessful();
         $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
+        $this->assertSame('PLAY T-shirt 42', $memory->published($product, 'en'));
+        $this->assertSame(1, LlmStatistics::titleBatches()['demo']['languages']['en']['published']);
+        $this->assertSame(1, LlmStatistics::titleBatches()['demo']['languages']['ru']['published']);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'title' => 'Old', 'status' => 'review']);
         $this->artisan('translations:recheck-queue')->expectsOutputToContain('QueueBefore=0')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
+    public function test_rotation_requests_only_missing_english_and_preserves_confirmed_russian(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        $product = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($product, 'ru', 'PLAY футболка 42', 1, null);
+        Http::fake(function (Request $request) {
+            if (isset($request['generationConfig']['responseJsonSchema']['items']['properties']['decision'])) {
+                return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"decision":"send_to_editor","title":""}]']]]]]]);
+            }
+            $this->assertSame(['en'], json_decode($request['contents'][0]['parts'][0]['text'], true)[0]['locales']);
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ru":"","review_ru":false,"en":"PLAY T-shirt 43","review_en":false}]']]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
+        $this->assertSame(1, LlmStatistics::titleBatches()['demo']['languages']['en']['queued']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
+        $this->artisan('translations:recheck-queue')->expectsOutputToContain('QueueBefore=1')->expectsOutputToContain('Eligible=0')->assertSuccessful();
+        Http::assertSentCount(2);
+    }
+
+    public function test_bad_russian_size_does_not_hold_back_english(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ru":"PLAY футболка 43","review_ru":false,"en":"PLAY T-shirt 42","review_en":false}]']]]]]])]);
+        $this->artisan('translations:preview-gemini demo --run-free --process-next')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review']);
+        $this->assertSame('PLAY T-shirt 42', app(CatalogTitleMemory::class)->published(FeedProduct::where('sku', 'S1')->firstOrFail(), 'en'));
         Http::assertSentCount(1);
     }
 

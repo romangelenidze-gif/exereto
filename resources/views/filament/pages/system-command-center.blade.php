@@ -285,7 +285,7 @@
                         @if (!empty($data['pilot_quota']['blocked_until']))
                             <tr><td>Пауза Gemini до</td><td>{{ $data['pilot_quota']['blocked_until'] }}</td></tr>
                         @endif
-                        @foreach (['ka' => 'KA', 'ru' => 'RU'] as $lang => $label)
+                        @foreach (['ru' => 'RU', 'en' => 'EN', 'ka' => config('services.gemini.georgian_titles') ? 'KA' : 'KA (пауза)'] as $lang => $label)
                             <tr><td>Названия · {{ $label }}</td><td>
                                 <b>{{ $data['title_counts'][$lang]['review'] ?? 0 }}</b> на проверке ·
                                 {{ $data['title_counts'][$lang]['automatic'] ?? 0 }} авто ·
@@ -304,7 +304,10 @@
         </div>
 
         <div class="ex-cc-card">
-            <strong>Перевод названий · {{ config('services.gemini.georgian_titles') ? 'KA и RU' : 'RU' }} за 24 часа</strong>
+            <strong>Перевод названий · {{ config('services.gemini.georgian_titles') ? 'KA и RU' : 'RU и EN' }} за 24 часа</strong>
+            @unless (config('services.gemini.georgian_titles'))
+                <div class="ex-cc-sub">Оригинал → RU и EN. Грузинская витрина использует английское название. В колонках RU и EN указано, сколько переводов опубликовано и сколько передано редактору с момента включения разбивки.</div>
+            @endunless
             <div class="ex-cc-sub">
                 Ротация каждые 10 минут · {{ match (config('services.gemini.title_feeds', '')) {
                     '' => 'выключена', '*' => 'все активные фиды', default => str_replace(',', ', ', config('services.gemini.title_feeds')),
@@ -316,6 +319,9 @@
                         <thead><tr>
                             <th>Фид</th><th>Последний запуск · UTC</th><th>Запуски</th><th>Ошибки</th>
                             <th>Попытки API</th><th>Словарь</th><th>Gemini</th><th>Редактору</th><th>Автопубликация</th>
+                            @foreach (\App\Services\Feeds\CatalogTitleMemory::translationLocales() as $language)
+                                <th>{{ strtoupper($language) }} · авто / редактору</th>
+                            @endforeach
                         </tr></thead>
                         <tbody>
                             @foreach ($data['title_batches'] as $feed => $batch)
@@ -326,6 +332,9 @@
                                     <td>{{ $batch['attempts'] }}</td><td>{{ $batch['dictionary'] }}</td>
                                     <td>{{ $batch['gemini'] }}</td><td>{{ $batch['queued'] }}</td>
                                     <td><b>{{ $batch['percent'] === null ? '—' : $batch['percent'].'%' }}</b></td>
+                                    @foreach (\App\Services\Feeds\CatalogTitleMemory::translationLocales() as $language)
+                                        <td>{{ $batch['languages'][$language]['published'] ?? '—' }} / {{ $batch['languages'][$language]['queued'] ?? '—' }}</td>
+                                    @endforeach
                                 </tr>
                             @endforeach
                         </tbody>

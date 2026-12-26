@@ -38,7 +38,8 @@ class RecheckCatalogTitles extends Command
                 ->whereColumn('m.feed', 'feed_products.feed')->whereColumn('m.sku', 'feed_products.sku')
                 ->whereColumn('m.source', 'feed_products.name');
         })->count();
-        $this->line("Catalog={$catalog->count()} ".(config('services.gemini.georgian_titles') ? 'WithCurrentKAorRU' : 'WithCurrentRU')."={$covered} QueueBefore={$before}");
+        $paired = config('services.gemini.georgian_titles');
+        $this->line("Catalog={$catalog->count()} ".($paired ? 'WithCurrentKAorRU' : 'WithCurrentRUorEN')."={$covered} QueueBefore={$before}");
         $examples = max(0, min(100, (int) $this->option('examples')));
         $total = 0;
         $published = 0;
@@ -65,21 +66,26 @@ class RecheckCatalogTitles extends Command
                         continue;
                     }
                     $pair = $rows = [];
+                    $skip = null;
                     foreach (CatalogTitleMemory::translationLocales() as $locale) {
                         $row = $known->get(CatalogTitleMemory::identity($feed, $sku, $locale));
+                        if (! $paired && $row?->status !== 'review') {
+                            continue;
+                        }
                         if (! $row || $row->source !== $product->name || trim((string) $row->title) === '') {
-                            $skips[] = ! $row ? 'missing_'.$locale : ($row->source !== $product->name ? 'stale_'.$locale : 'empty_'.$locale);
+                            $skip = ! $row ? 'missing_'.$locale : ($row->source !== $product->name ? 'stale_'.$locale : 'empty_'.$locale);
                             break;
                         }
                         $flags = json_decode($row->reasons, true, flags: JSON_THROW_ON_ERROR);
                         if (in_array('manual', $flags, true) || ($row->status === 'review' && $row->editor_id !== null)) {
-                            $skips[] = 'manual_'.$locale;
+                            $skip = 'manual_'.$locale;
                             break;
                         }
                         $rows[$locale] = $row;
                         $pair[$locale] = ['title' => $row->title, 'flags' => $flags];
                     }
-                    if (count($pair) !== count(CatalogTitleMemory::translationLocales())) {
+                    if ($skip || ! $pair) {
+                        $skips[] = $skip ?? 'changed';
                         $skipped++;
 
                         continue;
