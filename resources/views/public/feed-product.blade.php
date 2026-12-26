@@ -285,8 +285,8 @@
                     </div>
                 @endif
 
-                @if(!empty($alternativeColors))
-                    <x-public-ui.color-dots :options="$alternativeColors" :detail="true" />
+                @if(!empty($colorOptions))
+                    <x-public-ui.color-dots :options="$colorOptions" :detail="true" />
                 @endif
 
                 <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
@@ -338,8 +338,8 @@
                     </div>
                 @endif
 
-                @if(!empty($alternativeColors))
-                    <x-public-ui.color-dots :options="$alternativeColors" :detail="true" />
+                @if(!empty($colorOptions))
+                    <x-public-ui.color-dots :options="$colorOptions" :detail="true" />
                 @endif
 
                 <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->

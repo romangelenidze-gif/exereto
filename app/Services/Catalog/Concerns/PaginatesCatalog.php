@@ -44,7 +44,7 @@ trait PaginatesCatalog
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
-        $pageCacheKey = "catalog_page:v4:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
+        $pageCacheKey = "catalog_page:v5:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
         $cached = Cache::get($pageCacheKey);
         if ($cached !== null) {
             return $cached;

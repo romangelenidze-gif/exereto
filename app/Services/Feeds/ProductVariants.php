@@ -44,8 +44,8 @@ final class ProductVariants
             $siblings = $groups[$card['feed'] ?? ''][$card['model_code'] ?? ''] ?? [];
             if ($siblings && ! empty($card['raw_colour'])) {
                 $colours = $this->colourRows($siblings, $card['sku'], $card['brand'] ?? '', $card['variant_label'] ?? '');
-                $cards[$index]['colorways'] = $this->alternatives($colours, $card['sku'], $card['raw_colour']);
-                $cards[$index]['colorways_count'] += count($cards[$index]['colorways']);
+                $cards[$index]['colorways'] = $this->colorOptions($colours, $card['sku']);
+                $cards[$index]['colorways_count'] = max(1, count($cards[$index]['colorways']));
             }
         }
 
@@ -72,21 +72,20 @@ final class ProductVariants
         return array_column($byColour, 'row');
     }
 
-    /** @return list<array{feed:string,sku:string,colour:string,image_url:?string}> */
-    private function alternatives(array $rows, string $sku, ?string $current): array
+    /** @return list<array{feed:string,sku:string,colour:string,active:bool}> */
+    private function colorOptions(array $rows, string $sku): array
     {
-        $key = $this->normalizeColourKey($current);
-        $alternatives = [];
-        foreach ($rows as $row) {
-            if ($key !== '' && $row['sku'] !== $sku && $this->normalizeColourKey($row['colour']) !== $key) {
-                $alternatives[] = array_intersect_key($row, array_flip(['feed', 'sku', 'colour', 'image_url']));
-            }
+        if (count($rows) < 2 || ! in_array($sku, array_column($rows, 'sku'), true)) {
+            return [];
         }
 
-        return $alternatives;
+        return array_map(static fn (array $row): array => [
+            'feed' => $row['feed'], 'sku' => $row['sku'], 'colour' => $row['colour'],
+            'active' => $row['sku'] === $sku,
+        ], $rows);
     }
 
-    /** @return array{alternativeColors: list<array<string,mixed>>, colorways: Collection<int, FeedProduct>, variantOptions: list<array<string, mixed>>, variantAxisLabel: string} */
+    /** @return array{colorOptions: list<array<string,mixed>>, colorways: Collection<int, FeedProduct>, variantOptions: list<array<string, mixed>>, variantAxisLabel: string} */
     public function forProduct(FeedProduct $current, ?int $version = null): array
     {
         $siblings = $this->siblings($current, $version ?? app(FeedCategoryTiles::class)->catalogVersion());
@@ -133,7 +132,7 @@ final class ProductVariants
         usort($options, static fn (array $a, array $b): int => FeedVariantGrouper::compareVariantLabels($a['label'], $b['label']));
 
         return [
-            'alternativeColors' => $this->alternatives($colours, $current->sku, $current->colour),
+            'colorOptions' => $this->colorOptions($colours, $current->sku),
             'colorways' => FeedProduct::hydrate($colours),
             'variantOptions' => $options,
             'variantAxisLabel' => FeedVariantGrouper::detectAxisLabel(array_column($byVariant, 'label')),

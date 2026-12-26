@@ -10,30 +10,30 @@ class ColorNormalizer
      * @var array<string, array{css: string, ru: string, en: string, ka: string, el: string}>
      */
     public const PALETTE = [
-        'black'      => ['css' => '#1d1d1f', 'ru' => 'Чёрный',           'en' => 'Black',        'ka' => 'შავი',          'el' => 'Μαύρο'],
-        'white'      => ['css' => '#ffffff', 'ru' => 'Белый',            'en' => 'White',        'ka' => 'თეთრი',         'el' => 'Λευκό'],
-        'grey'       => ['css' => '#9ca3af', 'ru' => 'Серый',            'en' => 'Grey',         'ka' => 'ნაცრისფერი',    'el' => 'Γκρι'],
-        'beige'      => ['css' => '#e5d3b3', 'ru' => 'Бежевый',          'en' => 'Beige',        'ka' => 'ბეჟი',          'el' => 'Μπεζ'],
-        'brown'      => ['css' => '#78350f', 'ru' => 'Коричневый',       'en' => 'Brown',        'ka' => 'ყავისფერი',     'el' => 'Καφέ'],
-        'navy'       => ['css' => '#1e3a8a', 'ru' => 'Тёмно-синий',      'en' => 'Navy',         'ka' => 'მუქი ლურჯი',    'el' => 'Σκούρο μπλε'],
-        'blue'       => ['css' => '#2563eb', 'ru' => 'Синий',            'en' => 'Blue',         'ka' => 'ლურჯი',         'el' => 'Μπλε'],
+        'black' => ['css' => '#1d1d1f', 'ru' => 'Чёрный',           'en' => 'Black',        'ka' => 'შავი',          'el' => 'Μαύρο'],
+        'white' => ['css' => '#ffffff', 'ru' => 'Белый',            'en' => 'White',        'ka' => 'თეთრი',         'el' => 'Λευκό'],
+        'grey' => ['css' => '#9ca3af', 'ru' => 'Серый',            'en' => 'Grey',         'ka' => 'ნაცრისფერი',    'el' => 'Γκρι'],
+        'beige' => ['css' => '#e5d3b3', 'ru' => 'Бежевый',          'en' => 'Beige',        'ka' => 'ბეჟი',          'el' => 'Μπεζ'],
+        'brown' => ['css' => '#78350f', 'ru' => 'Коричневый',       'en' => 'Brown',        'ka' => 'ყავისფერი',     'el' => 'Καφέ'],
+        'navy' => ['css' => '#1e3a8a', 'ru' => 'Тёмно-синий',      'en' => 'Navy',         'ka' => 'მუქი ლურჯი',    'el' => 'Σκούρο μπλε'],
+        'blue' => ['css' => '#2563eb', 'ru' => 'Синий',            'en' => 'Blue',         'ka' => 'ლურჯი',         'el' => 'Μπλε'],
         'light_blue' => ['css' => '#7dd3fc', 'ru' => 'Голубой',          'en' => 'Light Blue',   'ka' => 'ცისფერი',       'el' => 'Γαλάζιο'],
-        'green'      => ['css' => '#16a34a', 'ru' => 'Зелёный',          'en' => 'Green',        'ka' => 'მწვანე',        'el' => 'Πράσινο'],
-        'khaki'      => ['css' => '#556b2f', 'ru' => 'Хаки / Оливковый', 'en' => 'Khaki',        'ka' => 'ხაკი',          'el' => 'Χακί'],
-        'red'        => ['css' => '#dc2626', 'ru' => 'Красный',          'en' => 'Red',          'ka' => 'წითელი',        'el' => 'Κόκκινο'],
-        'burgundy'   => ['css' => '#7f1d1d', 'ru' => 'Бордовый',         'en' => 'Burgundy',     'ka' => 'ბორდოსფერი',    'el' => 'Μπορντό'],
-        'pink'       => ['css' => '#f472b6', 'ru' => 'Розовый',          'en' => 'Pink',         'ka' => 'ვარდისფერი',    'el' => 'Ροζ'],
-        'purple'     => ['css' => '#7c3aed', 'ru' => 'Фиолетовый',       'en' => 'Purple',       'ka' => 'იისფერი',       'el' => 'Μωβ'],
-        'yellow'     => ['css' => '#facc15', 'ru' => 'Жёлтый',           'en' => 'Yellow',       'ka' => 'ყვითელი',       'el' => 'Κίτρινο'],
-        'orange'     => ['css' => '#f97316', 'ru' => 'Оранжевый',        'en' => 'Orange',       'ka' => 'ნარინჯისფერი',  'el' => 'Πορτοκαλί'],
-        'gold'       => ['css' => '#d4af37', 'ru' => 'Золотой',          'en' => 'Gold',         'ka' => 'ოქროსფერი',     'el' => 'Χρυσό'],
-        'silver'     => ['css' => '#cbd5e1', 'ru' => 'Серебристый',      'en' => 'Silver',       'ka' => 'ვერცხლისფერი',  'el' => 'Ασημί'],
+        'green' => ['css' => '#16a34a', 'ru' => 'Зелёный',          'en' => 'Green',        'ka' => 'მწვანე',        'el' => 'Πράσινο'],
+        'khaki' => ['css' => '#556b2f', 'ru' => 'Хаки / Оливковый', 'en' => 'Khaki',        'ka' => 'ხაკი',          'el' => 'Χακί'],
+        'red' => ['css' => '#dc2626', 'ru' => 'Красный',          'en' => 'Red',          'ka' => 'წითელი',        'el' => 'Κόκκινο'],
+        'burgundy' => ['css' => '#7f1d1d', 'ru' => 'Бордовый',         'en' => 'Burgundy',     'ka' => 'ბორდოსფერი',    'el' => 'Μπορντό'],
+        'pink' => ['css' => '#f472b6', 'ru' => 'Розовый',          'en' => 'Pink',         'ka' => 'ვარდისფერი',    'el' => 'Ροζ'],
+        'purple' => ['css' => '#7c3aed', 'ru' => 'Фиолетовый',       'en' => 'Purple',       'ka' => 'იისფერი',       'el' => 'Μωβ'],
+        'yellow' => ['css' => '#facc15', 'ru' => 'Жёлтый',           'en' => 'Yellow',       'ka' => 'ყვითელი',       'el' => 'Κίτρινο'],
+        'orange' => ['css' => '#f97316', 'ru' => 'Оранжевый',        'en' => 'Orange',       'ka' => 'ნარინჯისფერი',  'el' => 'Πορτοκαλί'],
+        'gold' => ['css' => '#d4af37', 'ru' => 'Золотой',          'en' => 'Gold',         'ka' => 'ოქროსფერი',     'el' => 'Χρυσό'],
+        'silver' => ['css' => '#cbd5e1', 'ru' => 'Серебристый',      'en' => 'Silver',       'ka' => 'ვერცხლისფერი',  'el' => 'Ασημί'],
         'multicolor' => [
             'css' => 'linear-gradient(135deg, #ef4444 0%, #eab308 50%, #3b82f6 100%)',
-            'ru'  => 'Мультиколор',
-            'en'  => 'Multicolor',
-            'ka'  => 'მრავალფერი',
-            'el'  => 'Πολύχρωμο',
+            'ru' => 'Мультиколор',
+            'en' => 'Multicolor',
+            'ka' => 'მრავალფერი',
+            'el' => 'Πολύχρωμο',
         ],
     ];
 
@@ -82,12 +82,30 @@ class ColorNormalizer
      */
     public static function dotSwatch(string $segment): ?string
     {
+        $segment = trim($segment);
+        if (preg_match('/^#[a-f0-9]{6}$/iD', $segment)) {
+            return strtolower($segment);
+        }
+        foreach (self::PALETTE as $color) {
+            if ($color['ka'] === $segment) {
+                return $color['css'];
+            }
+        }
+
         $s = self::cleanSegment($segment);
         if ($s === null) {
             return null;
         }
 
         $fine = match (true) {
+            preg_match('/\b(ultramarine|ultramarin)\b|ουλτραμαριν/u', $s) === 1 => '#5266db',
+            preg_match('/\b(sage|sage green)\b|φασκομηλ/u', $s) === 1 => '#9eae8d',
+            preg_match('/\b(light pink|pale pink|blush|powder pink)\b|ανοιχτο ροζ/u', $s) === 1 => '#efb9c9',
+            preg_match('/\b(fuchsia|magenta|hot pink)\b|φουξ/u', $s) === 1 => '#d72b87',
+            preg_match('/\b(peach|apricot)\b|ροδακιν/u', $s) === 1 => '#f3a77f',
+            preg_match('/\b(bordeaux|burgundy|wine)\b|μπορντο/u', $s) === 1 => '#78273e',
+            preg_match('/\b(chocolate|dark brown)\b|σκουρο καφε/u', $s) === 1 => '#4b3027',
+            preg_match('/\b(dark green|forest green)\b|σκουρο πρασιν/u', $s) === 1 => '#20513c',
             preg_match('/\b(gum)\b/u', $s) === 1 => '#c68b59',
             preg_match('/\b(off\s*white|chalk|cream|creme|ivory|ecru|alumina|bone|oat|vanilla)\b|εκρου|κρεμ|ιβουαρ/u', $s) === 1 => '#f3efe6',
             preg_match('/\b(clay|terracotta|rust|brick)\b|κεραμιδ/u', $s) === 1 => '#c46243',
@@ -116,6 +134,40 @@ class ColorNormalizer
         $key = self::matchSingleSegment($segment);
 
         return $key !== null ? self::PALETTE[$key]['css'] : null;
+    }
+
+    /**
+     * @param  array<int,string>  $colours
+     * @return array<int,string>
+     */
+    public static function colorwaySwatches(array $colours): array
+    {
+        $shades = [];
+        $counts = [];
+        foreach ($colours as $index => $colour) {
+            $parts = preg_split('~[/,|]+~u', $colour);
+            $values = array_values(array_unique(array_filter(array_map(self::dotSwatch(...), $parts))));
+            $shades[$index] = $values;
+            foreach ($values as $shade) {
+                $counts[$values[0]][$shade] = ($counts[$values[0]][$shade] ?? 0) + 1;
+            }
+        }
+
+        $swatches = [];
+        foreach ($shades as $index => $values) {
+            $primary = $values[0] ?? 'transparent';
+            $swatches[$index] = $primary;
+            if ($primary === self::PALETTE['multicolor']['css']) {
+                continue;
+            }
+            foreach ($values as $shade) {
+                if ($counts[$primary][$shade] < $counts[$primary][$swatches[$index]]) {
+                    $swatches[$index] = $shade;
+                }
+            }
+        }
+
+        return $swatches;
     }
 
     public static function label(string $codeOrRaw, ?string $locale = null): string
