@@ -68,8 +68,12 @@ final class FeedSearchCheckpoint
     /** @param array<string,mixed> $context */
     public function remember(FeedProduct $product, array $context): void
     {
+        $attributes = $product->getAttributes();
+        if (! isset($attributes['color_family'])) {
+            unset($attributes['color_family']);
+        }
         $this->current[$product->getKey()] = hash('sha256', serialize([
-            $product->getAttributes(), $context['title_en'], $context['title_ru'], $context['title_ka'],
+            $attributes, $context['title_en'], $context['title_ru'], $context['title_ka'],
             $context['category_keywords'], $context['color_keywords'], $context['category_slugs'],
         ]));
     }

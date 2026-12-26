@@ -97,7 +97,7 @@ class FeedVariantGrouper
      *   changed_ids: int[]
      * }
      */
-    public function process(?string $onlyFeed = null, bool $dryRun = false): array
+    public function process(?string $onlyFeed = null, bool $dryRun = false, ?string $inspect = null): array
     {
         $feeds = $onlyFeed !== null
             ? [$onlyFeed]
@@ -125,7 +125,10 @@ class FeedVariantGrouper
         ];
 
         foreach ($feeds as $feed) {
-            $stats = $this->processFeed((string) $feed, $dryRun);
+            $stats = $this->processFeed((string) $feed, $dryRun, $inspect);
+            foreach ($stats['inspection'] ?? [] as $row) {
+                $totals['inspection'][] = $row;
+            }
             $totals['scanned'] += $stats['scanned'];
             $totals['grouped_models'] += $stats['grouped_models'];
             $totals['grouped_products'] += $stats['grouped_products'];
@@ -161,7 +164,7 @@ class FeedVariantGrouper
      *   changed_ids: int[]
      * }
      */
-    public function processFeed(string $feed, bool $dryRun = false): array
+    public function processFeed(string $feed, bool $dryRun = false, ?string $inspect = null): array
     {
         $measureFeed = in_array($feed, SpecNormalizer::MEASURE_FEEDS, true);
         $rows = DB::table('feed_products')
@@ -169,9 +172,12 @@ class FeedVariantGrouper
             ->where('is_active', true)
             ->select([
                 'id',
+                'feed',
                 'sku',
                 'ean',
                 'model_code',
+                'color_family',
+                ...($inspect !== null ? ['cascade_hidden', 'offer_group_key'] : []),
                 'brand',
                 'name',
                 'colour',
@@ -204,13 +210,18 @@ class FeedVariantGrouper
         $products = [];
         $pending = [];
         $nativeCounts = [];
+        $samples = [];
         foreach ($rows as $row) {
+            if ($inspect !== null && count($samples) < 40 && mb_stripos($row->name, $inspect) !== false) {
+                $samples[$row->id] = $row;
+            }
             $parsed = $this->parseName((string) $row->name, $row->colour);
             $measure = $measureFeed && $parsed['variant_label'] === null ? SpecNormalizer::feedMeasure($row) : null;
             if ($measure !== null && $row->variant_label === $measure) {
                 $stats['measures_preserved']++;
             }
             $product = new VariantProduct($feed, $row, $parsed, $measure);
+            $product->family = $this->footwearFamily($row, $product->colour);
             if ($product->label === null && $row->variant_label !== null
                 && preg_match('/^\d+(?:\.\d+)? (?:ml|L|g|kg|pcs)$/D', $row->variant_label)
                 && FeedRowNormalizer::extractEan($row->ean) !== null) {
@@ -240,12 +251,12 @@ class FeedVariantGrouper
         }
         unset($nativeCounts);
 
-        $groups = [];
+        $families = [];
+        $modelFamilies = [];
         foreach ($products as $product) {
             $signature = $product->signature;
             if ($signature !== null && $counts[$signature] >= 2) {
                 $product->model = self::GENERATED_PREFIX.substr(sha1($signature), 0, 14);
-                $stats['grouped_products']++;
             } elseif (str_starts_with((string) $product->model, self::GENERATED_PREFIX)) {
                 $product->model = $product->sku;
             }
@@ -253,20 +264,47 @@ class FeedVariantGrouper
             if ($product->model !== null) {
                 $product->model = mb_substr($product->model, 0, 64);
             }
+            $model = $product->model;
+            if ($model !== null) {
+                $modelFamilies[$model] = isset($modelFamilies[$model]) && $modelFamilies[$model] !== $product->family
+                    ? false : ($product->family ?? false);
+            }
+        }
+        foreach ($products as $product) {
+            if ($product->family === null) {
+                continue;
+            }
+            if ($product->model !== null && ! $modelFamilies[$product->model]) {
+                $product->family = null;
+
+                continue;
+            }
+            $families[$product->family][mb_strtolower(trim($product->colour))] = true;
+        }
+        unset($modelFamilies);
+        $groups = [];
+        foreach ($products as $product) {
+            if ($product->family !== null && count($families[$product->family]) < 2) {
+                $product->family = null;
+            }
             $key = $product->groupKey();
             $groups[$key] ??= new VariantPriceRange;
             $groups[$key]->add($product->price, $product->inStock);
         }
-        foreach ($counts as $count) {
-            $stats['grouped_models'] += (int) ($count >= 2);
-        }
-        unset($counts);
-        foreach ($groups as $range) {
+        unset($counts, $families);
+        foreach ($groups as $key => $range) {
+            if (str_starts_with((string) $key, 'cf:') || str_starts_with((string) $key, self::GENERATED_PREFIX)) {
+                $stats['grouped_models']++;
+                $stats['grouped_products'] += $range->count();
+            }
             $stats['price_ranges'] += (int) $range->hasRange();
         }
 
         $updates = [];
         foreach ($products as $product) {
+            if (isset($samples[$product->id])) {
+                $stats['inspection'][] = (array) $samples[$product->id] + ['projected_group' => $feed.':'.$product->groupKey()];
+            }
             $update = $product->changes($groups[$product->groupKey()]);
             if ($update === null) {
                 continue;
@@ -558,6 +596,29 @@ class FeedVariantGrouper
         return isset(self::SIZE_VARIANT_ORDER[$mapped]) ? $mapped : null;
     }
 
+    /** Keep native articles intact. Only the colour suffix of a style code is variable. */
+    private function footwearFamily(object $row, ?string $colour): ?string
+    {
+        $brand = mb_strtolower(trim((string) $row->brand));
+        if ($brand === '' || trim((string) $colour) === '') {
+            return null;
+        }
+        $name = mb_strtolower(trim($row->name));
+        if (! preg_match('~\b(?:sneakers?|trainers?|shoes|παπούτσια|παπουτσια|αθλητικά|αθλητικα)\b~u', $name)) {
+            return null;
+        }
+        $name = preg_replace('~(?<![\pL\pN])'.preg_quote($brand, '~').'(?![\pL\pN])~u', ' ', $name);
+        $name = trim(preg_replace('~\s+~u', ' ', $name));
+        $name = preg_replace('~(?:^|[\s|,–—-]+)'.preg_quote(mb_strtolower(trim($colour)), '~').'$~u', '', $name);
+        $name = preg_replace('~\b([a-z]{2}\d{4})[ -]\d{3}$~u', '$1', $name);
+        $identity = preg_replace('~\b(?:sneakers?|trainers?|shoes|sports?|low|high|running|casual|leather|men|women|kids|παπούτσια|παπουτσια|αθλητικά|αθλητικα|ανδρικά|γυναικεία|παιδικά)\b~u', '', $name);
+        if (! preg_match('~[a-z]{3,}|[a-z]{2}\d{4}~u', $identity)) {
+            return null;
+        }
+
+        return substr(hash('sha256', serialize([$row->feed, $brand, $row->category_id, $row->gender, $name])), 0, 24);
+    }
+
     private function isColorPhrase(string $phrase): bool
     {
         $clean = trim(preg_replace('/[^\p{L}\s\/]+/u', ' ', mb_strtolower($phrase)) ?? '');
@@ -611,6 +672,7 @@ class FeedVariantGrouper
         $ids = [];
         $cases = [
             'model_code' => [],
+            'color_family' => [],
             'colour' => [],
             'variant_label' => [],
             'group_min_price' => [],

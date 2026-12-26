@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\FeedProduct;
+use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\FeedVariantGrouper;
+use App\Services\Feeds\ProductVariants;
 use App\Services\Feeds\VariantPriceRange;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +16,57 @@ use Tests\TestCase;
 class FeedVariantGrouperTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_shoe_colour_groups_keep_articles_and_separate_editions_before_pagination(): void
+    {
+        config(['scout.driver' => 'null', 'cache.default' => 'array', 'home_categories.feeds' => []]);
+        $name = 'Αθλητικά Nike Field General ';
+        foreach ([
+            1 => ['name' => $name.'FZ5593 Μαύρο', 'colour' => 'Μαύρο', 'price' => 15],
+            2 => ['name' => $name.'FZ5593 800 Orange', 'colour' => 'Orange', 'price' => 12],
+            3 => ['name' => $name.'HF3165 302 Green', 'colour' => 'Green', 'price' => 18],
+            4 => ['name' => $name.'FZ5593-002 Black', 'colour' => 'Black', 'gender' => 'men'],
+            5 => ['name' => $name.'Suede FZ5593 801 Blue', 'colour' => 'Blue'],
+        ] as $id => $fields) {
+            DB::table('feed_products')->insert($this->product($id, $fields + ['brand' => 'Nike', 'model_code' => 'article-'.$id]));
+        }
+        $service = app(FeedVariantGrouper::class);
+        $this->artisan('feeds:group-variants --feed=demo --dry-run --inspect=General')
+            ->expectsOutputToContain('"projected_group":"demo:cf:')->assertSuccessful();
+        $this->artisan('feeds:group-variants --feed=demo --inspect=General')->assertExitCode(2);
+        $preview = $service->processFeed('demo', true);
+        $this->assertSame(2, $preview['change_fields']['color_family']);
+        $this->assertDatabaseMissing('feed_products', ['variants_count' => 2]);
+        $this->assertSame($preview, $service->processFeed('demo'));
+        $this->assertSame(0, $service->processFeed('demo')['updated_rows']);
+        $first = FeedProduct::findOrFail(1);
+        $other = FeedProduct::findOrFail(2);
+        $this->assertSame('article-1', $first->model_code);
+        $this->assertSame($first->toSearchableArray()['group_key'], $other->toSearchableArray()['group_key']);
+        $this->assertSame(2, $first->variants_count);
+        $this->assertCount(2, app(ProductVariants::class)->forProduct($first, 1)['colorOptions']);
+        $tiles = app(FeedCategoryTiles::class);
+        $base = FeedProduct::query()->visible()->where('gender', 'women')->whereIn('id', [1, 2, 3]);
+        foreach ([1 => 'sku-2', 2 => 'sku-3'] as $page => $sku) {
+            [$cards] = $tiles->paginateGroupedCards($base, 'price_asc', $page, 1, 'family', 1);
+            $this->assertSame([$sku], array_column($cards, 'sku'));
+            $this->assertCount($page === 1 ? 2 : 0, $cards[0]['colorways']);
+        }
+        DB::table('feed_products')->where('id', 2)->update(['is_active' => false]);
+        $service->processFeed('demo');
+        $this->assertNull($first->refresh()->color_family);
+    }
+
+    public function test_exact_named_shoes_with_separate_colours_can_span_native_groups(): void
+    {
+        foreach (['Black', 'White', 'Green'] as $i => $colour) {
+            DB::table('feed_products')->insert($this->product($i + 1, [
+                'name' => 'ΠΑΠΟΥΤΣΙΑ SUPERSTAR II', 'colour' => $colour, 'model_code' => $i === 0 ? 'ORF11' : 'OSB54',
+            ]));
+        }
+        app(FeedVariantGrouper::class)->processFeed('demo');
+        $this->assertSame(3, FeedProduct::query()->whereNotNull('color_family')->where('variants_count', 3)->count());
+    }
 
     private function product(int $id, array $fields = []): array
     {

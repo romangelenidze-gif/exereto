@@ -45,7 +45,7 @@ final class ShowcaseSelection
                 $p = $item['product'];
                 $id = (int) $p->id;
                 $offerKey = ! empty($p->offer_group_key) ? mb_strtolower((string) $p->offer_group_key) : null;
-                $modelKey = mb_strtolower(trim((string) ($p->model_code ?: $p->sku ?: $p->name)));
+                $modelKey = $p->color_family ?? mb_strtolower(trim((string) ($p->model_code ?: $p->sku ?: $p->name)));
 
                 if (isset($this->usedIds[$id])) {
                     continue;

@@ -15,6 +15,10 @@ final class VariantProduct
 
     private readonly ?string $oldModel;
 
+    private readonly ?string $oldFamily;
+
+    public ?string $family = null;
+
     private readonly ?string $oldColour;
 
     private readonly ?string $oldLabel;
@@ -41,6 +45,7 @@ final class VariantProduct
         $this->price = (float) $row->price;
         $this->inStock = (bool) $row->in_stock;
         $this->oldModel = $row->model_code;
+        $this->oldFamily = $row->color_family ?? null;
         $this->oldColour = $row->colour;
         $this->oldLabel = $row->variant_label;
         $this->oldMinimum = $row->group_min_price === null ? null : round((float) $row->group_min_price, 2);
@@ -81,7 +86,7 @@ final class VariantProduct
 
     public function groupKey(): string
     {
-        return $this->model ?? $this->sku;
+        return $this->family !== null ? 'cf:'.$this->family : ($this->model ?? $this->sku);
     }
 
     public function extractedColour(): bool
@@ -91,7 +96,7 @@ final class VariantProduct
 
     public function searchChanged(): bool
     {
-        return $this->model !== $this->oldModel || $this->colour !== $this->oldColour || $this->label !== $this->oldLabel;
+        return $this->family !== $this->oldFamily || $this->model !== $this->oldModel || $this->colour !== $this->oldColour || $this->label !== $this->oldLabel;
     }
 
     /** @return list<string> A single row can change several fields. */
@@ -100,6 +105,7 @@ final class VariantProduct
         $fields = [];
         foreach ([
             'model_code' => $this->oldModel,
+            'color_family' => $this->oldFamily,
             'colour' => $this->oldColour,
             'variant_label' => $this->oldLabel,
             'group_min_price' => $this->oldMinimum,
@@ -128,7 +134,7 @@ final class VariantProduct
         }
 
         return [
-            'id' => $this->id, 'model_code' => $this->model, 'colour' => $this->colour,
+            'id' => $this->id, 'model_code' => $this->model, 'color_family' => $this->family, 'colour' => $this->colour,
             'variant_label' => $this->label, 'group_min_price' => $range->minimum(),
             'variants_count' => $range->count(), 'has_price_range' => (int) $range->hasRange(),
         ];

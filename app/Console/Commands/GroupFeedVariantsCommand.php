@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 class GroupFeedVariantsCommand extends Command
 {
     protected $signature = 'feeds:group-variants
+                            {--inspect= : При --dry-run показать исходные названия и будущие группы по фрагменту названия, до 40 строк на фид}
                             {--feed= : Обработать только указанный фид}
                             {--dry-run : Показать статистику без изменений в БД}
                             {--sync-meili : Переиндексировать изменённые товары в Meilisearch}';
@@ -25,7 +26,16 @@ class GroupFeedVariantsCommand extends Command
             $baseline = memory_get_usage();
             memory_reset_peak_usage();
         }
-        $stats = $grouper->process($onlyFeed, $dryRun);
+        $inspect = trim((string) $this->option('inspect'));
+        if ($inspect !== '' && ! $dryRun) {
+            $this->error('--inspect requires --dry-run');
+
+            return self::INVALID;
+        }
+        $stats = $grouper->process($onlyFeed, $dryRun, $inspect !== '' ? $inspect : null);
+        foreach ($stats['inspection'] ?? [] as $row) {
+            $this->line(json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        }
 
         $mode = $dryRun ? '[DRY-RUN] ' : '';
         $elapsed = round(microtime(true) - $started, 2);

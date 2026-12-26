@@ -264,32 +264,35 @@ trait PaginatesCatalog
     {
         $q = (clone $filteredBase)->where('cascade_hidden', false);
 
+        $bindings = [];
         $prices = $this->sizeSortPrices($this->meiliContexts[$filteredBase] ?? [], $sort);
         if ($prices !== []) {
             $cases = [];
-            $bindings = [];
             foreach ($prices as $id => $price) {
                 $cases[] = 'WHEN ? THEN ?';
                 $bindings[] = $id;
                 $bindings[] = $price;
             }
             $direction = $sort === 'price_asc' ? 'asc' : 'desc';
-            $q->orderByRaw('CASE id '.implode(' ', $cases).' ELSE price END + 0 '.$direction, $bindings)
-                ->orderByDesc('catalog_score')->orderBy('id');
-        } elseif ($sort === 'price_asc') {
-            $q->orderBy('price')->orderBy('id');
-        } elseif ($sort === 'price_desc') {
-            $q->orderByDesc('price')->orderByDesc('id');
-        } elseif ($sort === 'discount_desc') {
-            $q->orderByDesc('discount_percent')->orderBy('price')->orderBy('id');
+            $order = 'CASE id '.implode(' ', $cases).' ELSE price END + 0 '.$direction.', catalog_score DESC, id';
         } else {
-            $q->orderByDesc('catalog_score')->orderByDesc('id');
+            $order = match ($sort) {
+                'price_asc' => 'price, id',
+                'price_desc' => 'price DESC, id DESC',
+                'discount_desc' => 'discount_percent DESC, price, id',
+                default => 'catalog_score DESC, id DESC',
+            };
         }
 
+        $partition = "feed, color_family, COALESCE(color_family, NULLIF(model_code, ''), sku)";
+        $ranked = $q->reorder()->select(['id', 'price', 'catalog_score', 'discount_percent'])
+            ->selectRaw("ROW_NUMBER() OVER (PARTITION BY {$partition} ORDER BY {$order}) AS position_in_model", $bindings);
         // Probe one extra row instead of counting the whole catalog.
         $offset = ($page - 1) * $perPage;
-        $rows = $q->offset($offset)->limit($perPage + 1)
-            ->select(FeedProduct::CARD_COLUMNS)->toBase()->get()
+        $ids = $q->getConnection()->query()->fromSub($ranked, 'ranked_products')->where('position_in_model', 1)
+            ->orderByRaw($order, $bindings)->offset($offset)->limit($perPage + 1)->pluck('id');
+        $products = FeedProduct::query()->whereKey($ids->all())->select(FeedProduct::CARD_COLUMNS)->toBase()->get()->keyBy('id');
+        $rows = $ids->map(fn (int $id): ?object => $products->get($id))->filter()
             ->map(static fn (object $product): array => (array) $product)->all();
 
         return [array_slice($rows, 0, $perPage), $offset + count($rows)];

@@ -22,14 +22,14 @@ class FeedProduct extends Model
     use Searchable;
 
     public const CARD_COLUMNS = [
-        'id', 'feed', 'sku', 'model_code', 'name', 'brand', 'colour', 'variant_label',
+        'id', 'feed', 'sku', 'model_code', 'color_family', 'name', 'brand', 'colour', 'variant_label',
         'variants_count', 'has_price_range', 'group_min_price', 'offers_count',
         'offer_group_key', 'offer_min_price', 'image_url', 'price', 'old_price',
         'discount_percent', 'currency', 'rating', 'in_stock', 'deep_link', 'merchant_url',
     ];
 
     public const SEARCH_COLUMNS = [
-        'id', 'feed', 'sku', 'model_code', 'name', 'brand', 'colour', 'gender', 'category_top',
+        'id', 'feed', 'sku', 'model_code', 'color_family', 'name', 'brand', 'colour', 'gender', 'category_top',
         'category_path', 'category_id', 'search_text', 'sizes', 'group_sizes', 'specs', 'variant_label',
         'offer_group_key', 'offers_count', 'offer_min_price', 'price', 'rating', 'image_url',
         'discount_percent', 'priority_score', 'catalog_score', 'in_stock', 'is_active', 'cascade_hidden',
@@ -157,7 +157,7 @@ class FeedProduct extends Model
                 ? substr(md5(mb_strtolower(trim(($row->brand ?? '').'|'.$rawName.'|'.$colour))), 0, 16)
                 : ($row->sku ?? ''));
 
-        $groupKey = ($row->feed ?? '').':'.$modelBase;
+        $groupKey = ($row->feed ?? '').':'.(! empty($row->color_family) ? 'cf:'.$row->color_family : $modelBase);
 
         $tileKey = serialize([$path, $row->category_top ?? null, $row->gender ?? null, (int) ($row->discount_percent ?? 0) > 0]);
         [$tileSlugs, $subKeys] = $cache['tiles'][$tileKey] ??= $this->resolveTilesAndSubKeys();
@@ -527,6 +527,7 @@ class FeedProduct extends Model
             'colour' => $colour,
             'raw_colour' => $this->colour,
             'model_code' => $this->model_code,
+            'color_family' => $this->color_family,
             'variant_label' => $this->variant_label,
             'variants_count' => $variantsCount,
             'offers_count' => max(1, (int) ($this->offers_count ?? 1)),

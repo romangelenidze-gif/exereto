@@ -21,19 +21,20 @@ class RelatedProducts
     {
         $version ??= app(FeedCategoryTiles::class)->catalogVersion();
         $group = hash('sha256', serialize([$product->feed, $product->category_top, $product->gender]));
-        $key = "product:related_pool:v3:{$version}:{$group}";
+        $key = "product:related_pool:v4:{$version}:{$group}";
         $pool = $this->loadPool($product, $key);
 
-        $model = $product->model_code ? mb_strtolower(rtrim($product->model_code)) : null;
+        $field = $product->color_family ? 'color_family' : 'model_code';
+        $model = $product->$field ? mb_strtolower(rtrim($product->$field)) : null;
         $others = $pool->reject(fn (array $row): bool => (int) $row['id'] === (int) $product->id
-            || ($model !== null && $row['model_code'] !== null && mb_strtolower(rtrim($row['model_code'])) === $model)
+            || ($model !== null && $row[$field] !== null && mb_strtolower(rtrim($row[$field])) === $model)
         );
         $selected = $this->distinctCards($others);
 
         // A single model with many variants can crowd out the rest of the sample.
         if ($pool->count() > self::SAMPLE_SIZE && $others->count() < self::SAMPLE_SIZE
             && $selected->count() < self::CARD_LIMIT && $model !== null) {
-            $fallback = $this->loadPool($product, $key.':except:'.hash('sha256', $model), $product->model_code);
+            $fallback = $this->loadPool($product, $key.':except:'.hash('sha256', $field.$model), $product->$field);
             $selected = $this->distinctCards($fallback->reject(fn (array $row): bool => (int) $row['id'] === (int) $product->id));
         }
 
@@ -74,8 +75,9 @@ class RelatedProducts
                 ->when($product->gender, fn (Builder $query, string $gender) => $query->where('gender', $gender));
 
             if ($excludeModel !== null) {
-                $query->where(function (Builder $query) use ($excludeModel): void {
-                    $query->whereNull('model_code')->orWhere('model_code', '!=', $excludeModel);
+                $field = $product->color_family ? 'color_family' : 'model_code';
+                $query->where(function (Builder $query) use ($excludeModel, $field): void {
+                    $query->whereNull($field)->orWhere($field, '!=', $excludeModel);
                 });
             }
 
@@ -91,7 +93,7 @@ class RelatedProducts
     private function distinctCards(Collection $rows): Collection
     {
         return $rows->take(self::SAMPLE_SIZE)
-            ->unique(fn (array $row) => $row['model_code'] ?: $row['sku'])
+            ->unique(fn (array $row) => $row['color_family'] ?? ($row['model_code'] ?: $row['sku']))
             ->take(self::CARD_LIMIT)->values();
     }
 }

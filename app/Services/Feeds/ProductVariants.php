@@ -22,8 +22,9 @@ final class ProductVariants
         foreach ($cards as $index => $card) {
             $cards[$index]['colorways'] = [];
             $cards[$index]['colorways_count'] = 1;
-            if (trim((string) ($card['model_code'] ?? '')) !== '' && ! empty($card['feed']) && ! empty($card['raw_colour'])) {
-                $models[$card['feed']][] = $card['model_code'];
+            $column = empty($card['color_family']) ? 'model_code' : 'color_family';
+            if (trim((string) ($card[$column] ?? '')) !== '' && ! empty($card['feed']) && ! empty($card['raw_colour'])) {
+                $models[$card['feed']][$column][] = $card[$column];
             }
         }
         if (! $models) {
@@ -33,15 +34,19 @@ final class ProductVariants
         $groups = [];
         $rows = FeedProduct::query()->visible()->where('in_stock', true)->whereNotNull('colour')
             ->where(function (Builder $query) use ($models): void {
-                foreach ($models as $feed => $codes) {
-                    $query->orWhere(fn (Builder $group): Builder => $group->where('feed', $feed)->whereIn('model_code', array_unique($codes)));
+                foreach ($models as $feed => $fields) {
+                    foreach ($fields as $column => $codes) {
+                        $query->orWhere(fn (Builder $group): Builder => $group->where('feed', $feed)->whereIn($column, array_unique($codes)));
+                    }
                 }
-            })->orderBy('price')->orderBy('colour')->orderBy('id')->get(self::COLUMNS);
+            })->orderBy('price')->orderBy('colour')->orderBy('id')->get([...self::COLUMNS, 'color_family']);
         foreach ($rows as $row) {
-            $groups[$row->feed][$row->model_code][] = $row->toArray();
+            $column = $row->color_family ? 'color_family' : 'model_code';
+            $groups[$row->feed][$column][$row->$column][] = $row->toArray();
         }
         foreach ($cards as $index => $card) {
-            $siblings = $groups[$card['feed'] ?? ''][$card['model_code'] ?? ''] ?? [];
+            $column = empty($card['color_family']) ? 'model_code' : 'color_family';
+            $siblings = $groups[$card['feed'] ?? ''][$column][$card[$column] ?? ''] ?? [];
             if ($siblings && ! empty($card['raw_colour'])) {
                 $colours = $this->colourRows($siblings, $card['sku'], $card['brand'] ?? '', $card['variant_label'] ?? '');
                 $cards[$index]['colorways'] = $this->colorOptions($colours, $card['sku']);
@@ -142,16 +147,18 @@ final class ProductVariants
     /** @return list<array<string, mixed>> */
     private function siblings(FeedProduct $product, int $version): array
     {
-        if (trim((string) $product->model_code) === '') {
+        $column = $product->color_family ? 'color_family' : 'model_code';
+        $key = $product->$column;
+        if (trim((string) $key) === '') {
             return [$product->only(self::COLUMNS)];
         }
 
         return Cache::remember(
-            "product:variants:v6:{$version}:{$product->feed}:{$product->model_code}",
+            "product:variants:v7:{$version}:{$product->feed}:{$column}:{$key}",
             now()->addHours(4),
             fn () => FeedProduct::query()
                 ->where('feed', $product->feed)
-                ->where('model_code', $product->model_code)
+                ->where($column, $key)
                 ->visible()
                 ->orderBy('price')
                 ->orderBy('colour')

@@ -60,6 +60,7 @@ final class ShowcaseSections
                     'feed' => $product->feed,
                     'brand' => $product->brand,
                     'model_code' => $product->model_code,
+                    'color_family' => $product->color_family ?? null,
                     'sku' => $product->sku,
                     'name' => $product->name,
                     'offer_group_key' => $product->offer_group_key,

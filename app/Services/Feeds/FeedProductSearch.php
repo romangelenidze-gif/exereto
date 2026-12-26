@@ -349,8 +349,8 @@ class FeedProductSearch
         }
 
         $grouped = (clone $base)
-            ->selectRaw("feed, COALESCE(NULLIF(model_code, ''), sku) as group_key, MIN(id) as primary_id, MIN(price) as min_price, MAX(priority_score) as max_priority, MAX(rating) as max_rating, MAX(discount_percent) as max_discount")
-            ->groupBy('feed', 'group_key');
+            ->selectRaw("feed, color_family, COALESCE(color_family, NULLIF(model_code, ''), sku) as group_key, MIN(id) as primary_id, MIN(price) as min_price, MAX(priority_score) as max_priority, MAX(rating) as max_rating, MAX(discount_percent) as max_discount")
+            ->groupBy('feed', 'color_family', 'group_key');
 
         $total = DB::query()->fromSub($grouped, 'g')->count();
 

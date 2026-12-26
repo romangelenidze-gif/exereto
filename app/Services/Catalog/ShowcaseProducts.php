@@ -12,6 +12,7 @@ final class ShowcaseProducts
         'feed',
         'sku',
         'model_code',
+        'color_family',
         'offer_group_key',
         'brand',
         'name',
