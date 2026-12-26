@@ -230,7 +230,9 @@ class PreviewCatalogTranslations extends Command
             $inputs = CatalogTitleInputs::withTerms($batch, $dictionary, $recover || $publish || $queue || $process);
             if ($recheck || $namesOnly) {
                 foreach ($batch as $i => $item) {
-                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $item['result']);
+                    $batch[$i]['result'] = $georgian
+                        ? $translator->recheckPair($inputs[$i], $item['result'])
+                        : app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $item['result']);
                     if ($namesOnly && ! $this->canConfirmNames($batch[$i]['result'], $item['before'])) {
                         throw new RuntimeException('Draft no longer eligible for name confirmation.');
                     }
@@ -267,7 +269,7 @@ class PreviewCatalogTranslations extends Command
                 }
                 $translated = $this->request(fn (): array => $translator->translateCatalog($translationInputs, $key), $requests);
                 foreach ($batch as $i => $item) {
-                    $batch[$i]['result'] = $translator->recheckPair($inputs[$i], $translated[$item['input']['id']]);
+                    $batch[$i]['result'] = app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $translated[$item['input']['id']]);
                 }
             } else {
                 $ru = $ka = $ruInputs = $kaInputs = [];
@@ -428,7 +430,9 @@ class PreviewCatalogTranslations extends Command
             if ($collection = CatalogTitleRules::collection($inputs[$i])) {
                 $inputs[$i]['protected_name'] ??= $collection;
             }
-            $batch[$i]['result'] = $item['result'] = $rules->check($inputs[$i], $item['sku'], $item['result']);
+            if (isset($item['result']['ka'])) {
+                $batch[$i]['result'] = $item['result'] = $rules->check($inputs[$i], $item['sku'], $item['result']);
+            }
             foreach ($item['locales'] ?? ['ka', 'ru'] as $locale) {
                 $result = $item['result'][$locale];
                 if (! $result['flags']) {
@@ -473,7 +477,7 @@ class PreviewCatalogTranslations extends Command
                     $verdict['decision'] === 'uncertain' => 'uncertain',
                     $verdict['decision'] === 'verified' => CatalogTitleReviewer::canVerify($locale, $original['flags'])
                         && $title !== '' && $title === $original['title'] && $checked['title'] === $title
-                        && ! array_diff($checked['flags'], ['mixed']) ? null : 'failed_checks',
+                        && ! $checked['flags'] ? null : 'failed_checks',
                     $verdict['decision'] !== ($model ? 'model' : 'correct') => 'wrong_action',
                     $title === '' => 'empty',
                     $model && $title !== $original['title'] => 'changed_name_title',
@@ -600,7 +604,7 @@ class PreviewCatalogTranslations extends Command
         $window = $this->option('window');
         $write = $window && $this->option('process-next');
         $query = FeedProduct::query()->visible()->where('feed', $feed)->where('in_stock', true)
-            ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path', 'colour']);
+            ->select(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path']);
         $registryReview = $this->option('registry-review');
         $namesOnly = $this->option('review-names') || $registryReview;
         if ($namesOnly) {

@@ -35,8 +35,7 @@ PROMPT;
     /** @param list<string> $checks */
     public static function canVerify(string $locale, array $checks): bool
     {
-        return ($checks === ['ambiguous'] && in_array($locale, ['en', 'ru'], true))
-            || ($locale === 'ru' && in_array('mixed', $checks, true) && ! array_diff($checks, ['mixed', 'ambiguous']));
+        return $checks === ['ambiguous'] && in_array($locale, ['en', 'ru'], true);
     }
 
     /**

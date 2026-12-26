@@ -77,6 +77,27 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_original_latin_print_is_accepted_live_and_offline_without_extra_requests(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        DB::table('feed_products')->whereIn('sku', ['S0', 'S2', 'S3'])->update(['in_stock' => false]);
+        DB::table('feed_products')->where('sku', 'S1')->update(['name' => 'Σκούφος με τύπωμα Make Today Happy']);
+        $ru = 'Шапка с принтом Make Today Happy';
+        $rows = [['id' => 1, 'ru' => $ru, 'review_ru' => false, 'en' => 'Make Today Happy hat', 'review_en' => false]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+        $this->artisan('translations:preview-gemini demo --window --run-free --process-next --second-pass')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ru', 'status' => 'automatic']);
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['Шапка Make Today Happy', 'Шапка Make Today Blue', 'Make Today Happy'] as $i => $title) {
+            $sku = ['S0', 'S2', 'S3'][$i];
+            DB::table('feed_products')->where('sku', $sku)->update(['in_stock' => true, 'name' => 'Σκούφος Make Today Happy']);
+            $memory->propose(FeedProduct::where('sku', $sku)->firstOrFail(), 'ru', $title, ['mixed']);
+        }
+        $this->artisan('translations:recheck-queue --apply --feed=demo')->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'status' => 'automatic']);
+        Http::assertSentCount(1);
+    }
+
     public function test_second_pass_can_verify_unchanged_english_but_cannot_override_a_wrong_size(): void
     {
         config(['services.gemini.georgian_titles' => false]);

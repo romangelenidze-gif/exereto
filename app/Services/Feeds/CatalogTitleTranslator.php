@@ -201,7 +201,13 @@ RU;
             if (! preg_match('/[а-яё]/iu', $description)) {
                 $flags[] = 'no_russian';
             }
-            if ($hasLatin || preg_match('/\p{Georgian}/u', $description)) {
+            if ($hasLatin && ! config('services.gemini.georgian_titles')) {
+                preg_match_all('/\p{Latin}{3,}/u', mb_strtolower($description), $translatedWords);
+                preg_match_all('/\p{Latin}{3,}/u', mb_strtolower($source), $sourceWords);
+                if (array_diff($translatedWords[0], $sourceWords[0])) {
+                    $flags[] = 'added_latin';
+                }
+            } elseif ($hasLatin || preg_match('/\p{Georgian}/u', $description)) {
                 $flags[] = 'mixed';
             }
         } elseif ($locale === 'en') {
@@ -363,15 +369,6 @@ KA;
         }
         $codesChanged = $codes !== $this->codes($codeTitle);
         $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
-        if ($locale === 'ru' && in_array('mixed', $flags, true)
-            && preg_match('~\|\s*([\p{Latin}][\p{Latin} -]{1,39})$~uD', $comparison, $shade)
-            && mb_strtolower($shade[1]) === mb_strtolower($item['shade'] ?? '')
-            && preg_match('~\|\s*'.preg_quote($shade[1], '~').'$~iuD', $title)) {
-            $body = explode('|', $title, 2)[0];
-            if (substr_count($title, '|') === 1 && ! in_array('mixed', $this->signals($comparison, $body, $item['brand'], $item['model'], $locale), true)) {
-                $flags = array_values(array_diff($flags, ['mixed']));
-            }
-        }
         if (isset($item['protected_name'])) {
             $suffixes = $this->articleSuffixes($comparison);
             $codesChanged = $codesChanged || $suffixes !== $this->articleSuffixes($title);

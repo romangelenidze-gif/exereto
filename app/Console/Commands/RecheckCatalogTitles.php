@@ -53,7 +53,7 @@ class RecheckCatalogTitles extends Command
             $skus = (clone $pending)->where('feed', $feed)->distinct()->pluck('sku');
             foreach ($skus->chunk(100) as $keys) {
                 $products = FeedProduct::query()->visible()->where('in_stock', true)->where('feed', $feed)
-                    ->whereIn('sku', $keys)->get(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path', 'colour'])->keyBy('sku');
+                    ->whereIn('sku', $keys)->get(['id', 'feed', 'sku', 'name', 'brand', 'model_code', 'category_path'])->keyBy('sku');
                 $known = DB::table('catalog_title_memories')->whereNotNull('current_key')->where('feed', $feed)
                     ->whereIn('sku', $keys)->whereIn('locale', CatalogTitleMemory::translationLocales())->get()->keyBy('current_key');
                 $batch = [];
