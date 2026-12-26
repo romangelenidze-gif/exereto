@@ -100,17 +100,20 @@ class HomeShowcaseBlocksTest extends TestCase
         Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['sections' => ['toys' => [$toy]]]);
         Cache::put(HomeShowcaseService::BLOCKS_CACHE_PREFIX.'ka', []);
         Cache::put('home.hero_meta.v1.ka', ['old' => true]);
-        Cache::put('home.html.thematic.v1.ka.GEL', 'old GEL html');
-        Cache::put('home.html.top.v1.ka.EUR', 'old EUR html');
+        Cache::put('home.html.thematic.v1.ka.GEL', 'previous release');
+        Cache::put(HomeShowcaseService::htmlCacheKey('thematic', 'ka', 'GEL'), 'old GEL html');
+        Cache::put(HomeShowcaseService::htmlCacheKey('top', 'ka', 'EUR'), 'old EUR html');
         Cache::put('test.image-cache', 'cached image');
 
         app(HomeShowcaseService::class)->forgetLocalizedBlocks();
 
         $this->assertNull(Cache::get('home.hero_meta.v1.ka'));
-        $this->assertNull(Cache::get('home.html.top.v1.ka.EUR'));
+        $this->assertNull(Cache::get(HomeShowcaseService::htmlCacheKey('top', 'ka', 'EUR')));
+        $this->assertNull(Cache::get(HomeShowcaseService::htmlCacheKey('thematic', 'ka', 'GEL')));
         $this->assertSame('cached image', Cache::get('test.image-cache'));
         $this->get('/ka/home/thematic-blocks')->assertOk()
             ->assertSee('/ka/product/adidas/NEWTOY')
+            ->assertDontSee('previous release')
             ->assertDontSee('old GEL html');
     }
 }

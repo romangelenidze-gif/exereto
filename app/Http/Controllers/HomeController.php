@@ -99,7 +99,7 @@ class HomeController extends Controller
         string $currencyCode,
         HomeShowcaseBlocks $blocks
     ): string {
-        $cacheKey = "home.html.{$slice}.v1.{$locale}.{$currencyCode}";
+        $cacheKey = HomeShowcaseService::htmlCacheKey($slice, $locale, $currencyCode);
 
         return (string) Cache::remember(
             $cacheKey,

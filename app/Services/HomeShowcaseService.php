@@ -158,15 +158,25 @@ class HomeShowcaseService
         return $out;
     }
 
+    public static function htmlCacheKey(string $slice, string $locale, string $currency): string
+    {
+        return self::BLOCKS_CACHE_PREFIX.$locale.".html.{$slice}.{$currency}";
+    }
+
+    public static function forgetLocale(string $locale): void
+    {
+        Cache::forget(self::BLOCKS_CACHE_PREFIX.$locale);
+        foreach (['EUR', 'GEL'] as $currency) {
+            Cache::forget(self::htmlCacheKey('top', $locale, $currency));
+            Cache::forget(self::htmlCacheKey('thematic', $locale, $currency));
+        }
+    }
+
     public function forgetLocalizedBlocks(): void
     {
         foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-            Cache::forget(self::BLOCKS_CACHE_PREFIX.$loc);
+            self::forgetLocale($loc);
             Cache::forget("home.hero_meta.v1.{$loc}");
-            foreach (['EUR', 'GEL'] as $currency) {
-                Cache::forget("home.html.top.v1.{$loc}.{$currency}");
-                Cache::forget("home.html.thematic.v1.{$loc}.{$currency}");
-            }
         }
         Cache::forget('home.recommended_block.raw.v4');
         foreach (['en', 'ru', 'ka', 'el'] as $loc) {

@@ -54,13 +54,9 @@ class WarmSiteCache extends Command
             foreach ($locales as $locale) {
                 $t0 = microtime(true);
                 if (! $keepExisting) {
-                    Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
+                    HomeShowcaseService::forgetLocale($locale);
                     Cache::forget("home.thematic_blocks.v1.{$locale}");
                     Cache::forget("home.hero_meta.v1.{$locale}");
-                    foreach (['EUR', 'GEL'] as $curr) {
-                        Cache::forget("home.html.top.v1.{$locale}.{$curr}");
-                        Cache::forget("home.html.thematic.v1.{$locale}.{$curr}");
-                    }
                 }
 
                 app()->setLocale($locale);
