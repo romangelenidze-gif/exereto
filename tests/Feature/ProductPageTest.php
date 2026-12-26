@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\Feeds\ColorNormalizer;
 use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
@@ -180,7 +181,19 @@ class ProductPageTest extends TestCase
         $template = '<x-public-ui.product-card :product="$product" />';
         $card = $this->blade($template, ['product' => $cards[0]]);
         $this->assertSame(2, substr_count((string) $card, 'data-colorway='));
-        $card->assertSee('linear-gradient')->assertSee('/product/notos/BLUE')->assertSee('/product/notos/GREEN');
+        $card->assertDontSee('linear-gradient')->assertSee('/product/notos/BLUE')->assertSee('/product/notos/GREEN');
+        foreach ([false, true] as $detail) {
+            $dots = $this->blade('<x-public-ui.color-dots :options="$options" :detail="$detail" />', [
+                'detail' => $detail,
+                'options' => [
+                    ['feed' => 'notos', 'sku' => 'BLUE', 'colour' => 'White / Blue'],
+                    ['feed' => 'notos', 'sku' => 'UNKNOWN', 'colour' => 'Shade 01', 'image_url' => 'https://store.example/item.jpg'],
+                ],
+            ]);
+            $dots->assertSee('background: '.ColorNormalizer::dotSwatch('Blue'))
+                ->assertSee('data-colorway="UNKNOWN"', false)
+                ->assertDontSee('<img', false)->assertDontSee('gradient')->assertDontSee('bg-white/85');
+        }
         $this->blade($template, ['product' => $cards[1]])->assertDontSee('data-colorway=');
         $this->get($solo->detailUrl())->assertOk()->assertViewHas('alternativeColors', []);
         $this->get('/ru/product/notos/MAIN')->assertOk()
