@@ -71,7 +71,8 @@ class RotateCatalogTranslations extends Command
 
             return self::SUCCESS;
         }
-        if ($usage['used'] === null || $usage['blocked_until'] !== null || $usage['limit'] - $usage['used'] < 3) {
+        $secondPass = (bool) config('services.gemini.georgian_titles');
+        if ($usage['used'] === null || $usage['blocked_until'] !== null || $usage['limit'] - $usage['used'] < ($secondPass ? 3 : 1)) {
             $this->info('Waiting for quota or cooldown.');
 
             return self::SUCCESS;
@@ -87,7 +88,7 @@ class RotateCatalogTranslations extends Command
             $this->info('Feed='.$feed);
             $status = $this->call('translations:preview-gemini', [
                 'feed' => $feed, '--window' => true, '--run-free' => true,
-                '--process-next' => true, '--second-pass' => true,
+                '--process-next' => true, '--second-pass' => $secondPass,
             ]);
             Cache::forever(self::LAST, $feed);
 

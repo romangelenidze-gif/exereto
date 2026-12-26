@@ -4,6 +4,11 @@ namespace App\Services\Feeds;
 
 final class CatalogTitleRules
 {
+    private const BLOCKING_FLAGS = [
+        'invalid_title', 'greek', 'wrong_script', 'no_russian', 'added_latin',
+        'numbers', 'codes', 'units', 'brand', 'model', 'optical_identifiers',
+    ];
+
     /** Only complete, brand-specific names. */
     private const COLLECTIONS = [
         'salomon' => ['ACS PRO Sportstyle'],
@@ -51,7 +56,7 @@ final class CatalogTitleRules
      * @param  array<string,array{title:string,flags:list<string>}>  $pair
      * @return array<string,array{title:string,flags:list<string>}>
      */
-    public function check(array $input, string $sku, array $pair, array &$repairs = []): array
+    public function check(array $input, string $sku, array $pair, array &$repairs = [], bool $minimal = false): array
     {
         $repairs = [];
         $input['protected_name'] ??= self::collection($input);
@@ -66,6 +71,9 @@ final class CatalogTitleRules
                     $context['source'] = $brand.' '.$context['source'];
                 }
                 $pair[$locale] = $this->translator->recheckPair($context, [$locale => $entry])[$locale];
+                if ($minimal) {
+                    $pair[$locale]['flags'] = array_values(array_intersect($pair[$locale]['flags'], self::BLOCKING_FLAGS));
+                }
             }
 
             return $pair;

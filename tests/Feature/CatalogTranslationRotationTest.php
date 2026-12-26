@@ -183,7 +183,21 @@ class CatalogTranslationRotationTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_fast_rotation_resumes_only_the_unfinished_review_chunk_and_advances_once(): void
+    public function test_rotation_accepts_synonyms_and_uncertainty_but_blocks_changed_numbers_in_one_request(): void
+    {
+        config(['services.gemini.title_feeds' => 'first', 'services.gemini.georgian_titles' => false, 'services.gemini.pilot_daily_limit' => 1]);
+        Cache::put('catalog:post-import:2026-12-24', true);
+        $this->product('first', 'A', 'Urban Wallet 42');
+        $rows = [['id' => 1, 'ru' => 'PLAY Urban портмоне 42', 'review_ru' => true, 'en' => 'PLAY Urban Wallet 43', 'review_en' => true]];
+        Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
+
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=1 Requests=1 Queued=1')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_explicit_second_pass_resumes_only_the_unfinished_review_chunk_and_advances_once(): void
     {
         config(['services.gemini.title_feeds' => 'first', 'services.gemini.georgian_titles' => false]);
         Cache::put('catalog:post-import:2026-12-24', true);
@@ -208,10 +222,10 @@ class CatalogTranslationRotationTest extends TestCase
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
-        $this->artisan('translations:rotate --run-free')->assertFailed();
+        $this->artisan('translations:preview-gemini first --window --run-free --process-next --second-pass')->assertFailed();
         $this->assertDatabaseCount('catalog_title_memories', 0);
         $this->assertNull(Cache::get('translations:rotation:cursor:first'));
-        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=80 Requests=1')->assertSuccessful();
+        $this->artisan('translations:preview-gemini first --window --run-free --process-next --second-pass')->expectsOutputToContain('Published=80 Requests=1')->assertSuccessful();
         $this->assertSame([
             [false, 40, 'PLAY Unknown Item 41'], [true, 40, 'PLAY Unknown Item 41'],
             [true, 40, 'PLAY Unknown Item 21'], [true, 40, 'PLAY Unknown Item 21'],

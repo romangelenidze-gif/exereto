@@ -26,7 +26,7 @@ use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
 #[Signature('translations:preview-gemini {feed}
-    {--window : Inspect a bounded page for rotation or process it with both passes}
+    {--window : Inspect a bounded page for rotation or process it}
     {--run-free : Send one batch on the configured free project}
     {--show : Replay the last saved batch offline}
     {--show-review= : List current review entries from the last N processed batches}
@@ -121,7 +121,7 @@ class PreviewCatalogTranslations extends Command
         $window = $this->option('window');
         if ($window && ($recover || $publish || $queue || $review !== null || $retryReview || $this->option('show')
             || $this->option('retry-last') || $this->option('recheck')
-            || ($this->option('run-free') && (! $process || ! $this->option('second-pass'))))) {
+            || ($this->option('run-free') && (! $process || ($georgian && ! $this->option('second-pass')))))) {
             return self::INVALID;
         }
         if ($recover && ($retryReview || $this->option('run-free') || $this->option('retry-last'))) {
@@ -237,7 +237,7 @@ class PreviewCatalogTranslations extends Command
                 foreach ($batch as $i => $item) {
                     $batch[$i]['result'] = $georgian
                         ? $translator->recheckPair($inputs[$i], $item['result'])
-                        : app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $item['result']);
+                        : app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $item['result'], minimal: ! $this->option('second-pass'));
                     if ($namesOnly && ! $this->canConfirmNames($batch[$i]['result'], $item['before'])) {
                         throw new RuntimeException('Draft no longer eligible for name confirmation.');
                     }
@@ -286,7 +286,7 @@ class PreviewCatalogTranslations extends Command
                     throw $error;
                 }
                 foreach ($batch as $i => $item) {
-                    $batch[$i]['result'] = app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $translated[$item['input']['id']]);
+                    $batch[$i]['result'] = app(CatalogTitleRules::class)->check($inputs[$i], $item['sku'], $translated[$item['input']['id']], minimal: ! $this->option('second-pass'));
                 }
             } else {
                 $ru = $ka = $ruInputs = $kaInputs = [];

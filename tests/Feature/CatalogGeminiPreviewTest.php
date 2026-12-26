@@ -183,7 +183,7 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_old_name_and_term_warnings_require_current_evidence_and_respect_manual_review(): void
+    public function test_offline_review_accepts_synonyms_but_keeps_missing_names_and_manual_review(): void
     {
         config(['services.gemini.georgian_titles' => false]);
         Http::preventStrayRequests();
@@ -197,8 +197,10 @@ class CatalogGeminiPreviewTest extends TestCase
             DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => 'PLAY Urban Wallet']);
             $memory->propose(FeedProduct::where('sku', 'S'.$i)->firstOrFail(), 'ru', $title, $flags);
         }
-        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=1 Requests=0')->assertSuccessful();
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('Published=2 Requests=0')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S2', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'status' => 'review']);
         Http::assertNothingSent();
     }
 
