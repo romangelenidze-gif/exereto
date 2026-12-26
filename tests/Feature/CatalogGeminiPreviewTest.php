@@ -20,6 +20,37 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_minimal_review_accepts_catalog_names_and_quantity_formats_but_stops_untranslated_or_invented_details(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        Http::preventStrayRequests();
+        $rules = app(CatalogTitleRules::class);
+        foreach ([
+            ['ru', 'Assassins Creed Valhalla - PS5', 'Assassins Creed Valhalla - PS5', null],
+            ['ru', 'Assassins Creed Valhalla - PS5', 'PS5', 'no_russian'],
+            ['ru', 'Adidas Μπλούζα Παγκόσμιο Κύπελλο FIFA 26 Γερμανία', 'Adidas футболка FIFA World Cup 26 Germany', null],
+            ['ru', 'Hugo Boss τζελ 150 μλ', 'Hugo Boss гель 150 мл', null],
+            ['en', 'Pampers Νο2 (4-8kg) 224 Τεμάχια', 'Pampers No2 (4-8kg) 224 Pieces', null],
+            ['en', 'Βαλίτσα 4 ρόδες IMAGE Size 55', '4-Wheel Suitcase IMAGE Size 55', null],
+            ['en', 'Djeco παζλ 9τεμ.', 'Djeco puzzle 9pcs.', null],
+            ['ru', 'M·A·C Colour Excess', 'Карандаш M·A·C Colour Excess', null],
+            ['ru', 'Κρέμα προσώπου 50 ml', 'Крем προσώπου 50 мл', 'greek'],
+            ['ru', 'Крем 50 ml', 'Крем 50 мг', 'units'],
+            ['en', 'Shoes AB123', 'Shoes XY123', 'codes'],
+            ['ru', 'PLAY Hat', 'Шапка PLAY Limited Exclusive Gold Edition', 'added_latin'],
+            ['en', 'PLAY Hat', 'PLAY Hat '.str_repeat('invented ', 15), 'invalid_title'],
+        ] as [$locale, $source, $title, $reason]) {
+            $result = $rules->check(['source' => $source, 'brand' => '', 'model' => ''], 'SKU',
+                [$locale => ['title' => $title, 'flags' => ['ambiguous']]], minimal: true);
+            if ($reason === null) {
+                $this->assertSame([], $result[$locale]['flags'], $title);
+            } else {
+                $this->assertContains($reason, $result[$locale]['flags'], $title);
+            }
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_rotation_translates_russian_and_english_together_and_preserves_georgian_drafts(): void
     {
         config(['services.gemini.georgian_titles' => false]);

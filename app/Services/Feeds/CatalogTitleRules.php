@@ -5,8 +5,7 @@ namespace App\Services\Feeds;
 final class CatalogTitleRules
 {
     private const BLOCKING_FLAGS = [
-        'invalid_title', 'greek', 'wrong_script', 'no_russian', 'added_latin',
-        'numbers', 'codes', 'units', 'brand', 'model', 'optical_identifiers',
+        'invalid_title', 'greek', 'wrong_script', 'numbers', 'codes', 'units', 'brand', 'optical_identifiers',
     ];
 
     /** Only complete, brand-specific names. */
@@ -52,6 +51,31 @@ final class CatalogTitleRules
     }
 
     /**
+     * @param  list<string>  $flags
+     * @return list<string>
+     */
+    private function publicationFlags(string $source, string $title, array $flags): array
+    {
+        $blocked = array_intersect($flags, self::BLOCKING_FLAGS);
+        if (trim($title) === '' || mb_strlen($title) > max(100, 3 * mb_strlen($source))) {
+            $blocked[] = 'invalid_title';
+        }
+        if (in_array('added_latin', $flags, true) || in_array('no_russian', $flags, true)) {
+            preg_match_all('/\p{Latin}{3,}/u', mb_strtolower($source), $original);
+            preg_match_all('/\p{Latin}{3,}/u', mb_strtolower($title), $translated);
+            $added = array_unique(array_diff($translated[0], $original[0]));
+            $removed = array_diff($original[0], $translated[0]);
+            if (in_array('no_russian', $flags, true) && ($added || $removed || preg_match('/\p{Greek}{2,}/u', $source))) {
+                $blocked[] = 'no_russian';
+            } elseif (count($added) >= 4 || ($added && $removed)) {
+                $blocked[] = 'added_latin';
+            }
+        }
+
+        return array_values(array_unique($blocked));
+    }
+
+    /**
      * @param  array<string,mixed>  $input
      * @param  array<string,array{title:string,flags:list<string>}>  $pair
      * @return array<string,array{title:string,flags:list<string>}>
@@ -72,7 +96,7 @@ final class CatalogTitleRules
                 }
                 $pair[$locale] = $this->translator->recheckPair($context, [$locale => $entry])[$locale];
                 if ($minimal) {
-                    $pair[$locale]['flags'] = array_values(array_intersect($pair[$locale]['flags'], self::BLOCKING_FLAGS));
+                    $pair[$locale]['flags'] = $this->publicationFlags($context['source'], $entry['title'], $pair[$locale]['flags']);
                 }
             }
 

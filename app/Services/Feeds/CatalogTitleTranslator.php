@@ -152,8 +152,12 @@ RU;
     }
 
     /** @return list<string> */
-    private function codes(string $title): array
+    private function codes(string $title, bool $catalog = false): array
     {
+        if ($catalog) {
+            $title = preg_replace('~\b(?:no\d+|\d+pcs?|\d+-(?:piece|pack|wheel|layer)s?)\b~iu', ' ', strtolower($title));
+            $title = preg_replace('~(?<![\pL\pN])(\d+)(?:ml|cm|mm|kg|mg|g|l|h)\b~iu', '$1', $title);
+        }
         $title = preg_replace('~(?<![\pL\pN])(\d+)[dD](?![\pL\pN])~u', '$1D', $title);
         $title = preg_replace('~(?<![\pL\pN])(\d+)\s*(?:caps|capsules?|капсул(?:а|ы|у)?)(?![\pL\pN])~iu', '$1caps', $title);
         $title = preg_replace('~(?<![\pL\pN])(\d+)\s*(?:gr|grams?|грамм(?:а|ов)?)(?![\pL\pN])~iu', '$1g', $title);
@@ -214,7 +218,7 @@ RU;
                 $flags[] = 'mixed';
             }
         } elseif ($locale === 'en') {
-            if (! preg_match('/\p{Latin}/u', $title) || preg_match('/[\p{Georgian}\p{Cyrillic}]/u', $title)) {
+            if (! preg_match('/\p{Latin}/u', $title) || preg_match('/(?=\pL)[\p{Georgian}\p{Cyrillic}]/u', $title)) {
                 $flags[] = 'wrong_script';
             }
         } elseif (! preg_match('/\p{Georgian}/u', $title)) {
@@ -365,14 +369,15 @@ KA;
     {
         $optical = OpticalTitle::parse($item['source'], $item['brand']);
         $comparison = $optical?->comparisonSource($title) ?? $item['source'];
-        $codes = $this->codes($comparison);
+        $catalog = $locale !== 'ka' && ! config('services.gemini.georgian_titles');
+        $codes = $this->codes($comparison, $catalog);
         $codeTitle = $title;
         if ($locale === 'en' && preg_match('~(?<![\pL\pN.,])(\d+)\s*τμχ\b~iu', $comparison, $pieces)) {
             $codeTitle = preg_replace('~(?<![\pL\pN.,-])'.$pieces[1].'-piece(?![\pL\pN-])~iu', ' ', $title, 1);
         }
-        $codesChanged = $codes !== $this->codes($codeTitle);
+        $codesChanged = $codes !== $this->codes($codeTitle, $catalog);
         $flags = $this->signals($comparison, $optical?->withoutSizeLabel($title) ?? $title, $item['brand'], $item['model'], $locale);
-        if ($locale !== 'ka' && ! config('services.gemini.georgian_titles') && $this->measures($comparison) !== $this->measures($title)) {
+        if ($catalog && $this->measures($comparison) !== $this->measures($title)) {
             $flags[] = 'units';
         }
         if (isset($item['protected_name'])) {
@@ -446,7 +451,7 @@ KA;
             $flags[] = 'terminology';
         }
         if (($locale === 'ka' && preg_match('/\p{Cyrillic}/u', $title))
-            || ($locale === 'ru' && preg_match('/\p{Georgian}/u', $title))) {
+            || ($locale === 'ru' && preg_match('/(?=\pL)\p{Georgian}/u', $title))) {
             $flags[] = 'wrong_script';
         }
         if ($review) {
@@ -518,7 +523,7 @@ KA;
             'g' => 'g|gr|grams?|г|грамм(?:а|ов)?|γρ',
             'mg' => 'mg|мг|миллиграмм(?:а|ов)?',
             'kg' => 'kg|кг|килограмм(?:а|ов)?',
-            'ml' => 'ml|мл|миллилитр(?:а|ов)?',
+            'ml' => 'ml|мл|μλ|миллилитр(?:а|ов)?',
         ];
         $values = [];
         foreach ($units as $unit => $forms) {
