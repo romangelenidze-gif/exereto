@@ -10,6 +10,7 @@ use App\Services\Feeds\CatalogTitleRules;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -25,10 +26,24 @@ class RecheckCatalogTitles extends Command
             $pending->where('feed', $this->option('feed'));
         }
         $apply = $this->option('apply');
+        $queueSize = fn (): int => DB::query()->fromSub((clone $pending)->select('feed', 'sku')->distinct(), 'products')->count();
+        $before = $queueSize();
+        $catalog = FeedProduct::query()->visible()->where('in_stock', true);
+        if ($this->option('feed') !== null) {
+            $catalog->where('feed', $this->option('feed'));
+        }
+        $covered = (clone $catalog)->whereExists(function (Builder $query): void {
+            $query->selectRaw('1')->from('catalog_title_memories as m')
+                ->whereNotNull('m.current_key')->whereIn('m.locale', ['ka', 'ru'])
+                ->whereColumn('m.feed', 'feed_products.feed')->whereColumn('m.sku', 'feed_products.sku')
+                ->whereColumn('m.source', 'feed_products.name');
+        })->count();
+        $this->line("Catalog={$catalog->count()} WithCurrentKAorRU={$covered} QueueBefore={$before}");
         $examples = max(0, min(100, (int) $this->option('examples')));
         $total = 0;
         $published = 0;
         $cleared = 0;
+        $recovered = 0;
         foreach ((clone $pending)->distinct()->orderBy('feed')->pluck('feed') as $feed) {
             $checked = $eligible = $shown = $saved = $skipped = 0;
             $skus = (clone $pending)->where('feed', $feed)->distinct()->pluck('sku');
@@ -68,7 +83,8 @@ class RecheckCatalogTitles extends Command
                 foreach (CatalogTitleInputs::withTerms($batch, $dictionary, true) as $i => $input) {
                     $item = $batch[$i];
                     $checked++;
-                    $result = $rules->check($input, $item['sku'], $item['pair']);
+                    $repairs = [];
+                    $result = $rules->check($input, $item['sku'], $item['pair'], $repairs);
                     $ready = [];
                     $pendingLocales = 0;
                     foreach ($item['rows'] as $locale => $row) {
@@ -77,8 +93,9 @@ class RecheckCatalogTitles extends Command
                         }
                         $pendingLocales++;
                         $flags = $item['pair'][$locale]['flags'];
+                        $fixedTerms = $locale === 'ka' ? $repairs : [];
                         if (! $flags || $result[$locale]['flags']
-                            || array_diff($flags, ['mixed', 'added_brand', 'added_model', 'numbers', 'terminology'])) {
+                            || array_diff($flags, ['mixed', 'added_brand', 'added_model', 'numbers', 'terminology'], $fixedTerms)) {
                             continue;
                         }
                         $title = $result[$locale]['title'];
@@ -86,6 +103,7 @@ class RecheckCatalogTitles extends Command
                             continue;
                         }
                         $eligible++;
+                        $recovered += (int) (bool) $fixedTerms;
                         if ($shown++ < $examples) {
                             $this->output->writeln(json_encode(['feed' => $feed, 'sku' => $item['sku'], 'locale' => $locale, 'source' => $row->source, 'before' => $row->title, 'after' => $title], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), OutputInterface::OUTPUT_RAW);
                         }
@@ -102,7 +120,8 @@ class RecheckCatalogTitles extends Command
             $published += $saved;
             $this->line("Feed={$feed} Products={$skus->count()} Paired={$checked} Skipped={$skipped} Eligible={$eligible} Published={$saved}");
         }
-        $this->info(($apply ? 'Applied' : 'Preview')." Eligible={$total} Published={$published} Requests=0 ClearedProducts={$cleared}");
+        $this->info(($apply ? 'Applied' : 'Preview')." Eligible={$total} Published={$published} Requests=0 ClearedProducts={$cleared} EligibleTermRepairs={$recovered}");
+        $this->line('QueueAfter='.$queueSize().($apply ? '' : ' ProjectedQueue='.max(0, $before - $cleared)));
 
         return self::SUCCESS;
     }

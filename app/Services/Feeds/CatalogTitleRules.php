@@ -2,8 +2,6 @@
 
 namespace App\Services\Feeds;
 
-use Illuminate\Support\Facades\DB;
-
 final class CatalogTitleRules
 {
     /** Only complete, brand-specific names. Unmatched Latin text still needs review. */
@@ -15,7 +13,7 @@ final class CatalogTitleRules
         'thd' => ['Le Maioliche Pesca Sublime', 'Le Maioliche Vino Rosso', 'Le Maioliche Lavanda Francese', 'Le Maioliche Vaniglia Nera', 'Le Maioliche Peonia e Fico'],
     ];
 
-    public function __construct(private readonly CatalogTitleTranslator $translator) {}
+    public function __construct(private readonly CatalogTitleTranslator $translator, private readonly RussianGeorgianGlossary $glossary) {}
 
     /** @param array<string,mixed> $input */
     public static function collection(array $input): ?string
@@ -35,8 +33,9 @@ final class CatalogTitleRules
      * @param  array<string,array{title:string,flags:list<string>}>  $pair
      * @return array<string,array{title:string,flags:list<string>}>
      */
-    public function check(array $input, string $sku, array $pair): array
+    public function check(array $input, string $sku, array $pair, array &$repairs = []): array
     {
+        $repairs = [];
         $input['protected_name'] ??= self::collection($input);
         $brand = $input['brand'];
         $model = $input['model'];
@@ -55,15 +54,14 @@ final class CatalogTitleRules
             }
         }
         $sneakers = preg_match('/\bкроссовки\b/iu', $ru);
-        if ($sneakers && preg_match('/\bკროსოვერები\b/u', $ka)
-            && preg_match('/sneakers?|αθλητικ|παπούτσια/iu', $input['category'].' '.$input['source'])) {
-            $term = DB::table('entity_translations')->where('entity_type', CatalogTermDictionary::TYPE)
-                ->where('source_text', 'sneakers')->where('text_ru', 'кроссовки')->value('text_ka');
-            if ($term && preg_match('/^[\p{Georgian} -]+$/uD', $term)) {
-                $pair['ka']['title'] = preg_replace('/\bკროსოვერები\b/u', $term, $pair['ka']['title']);
+        $pair = $this->translator->recheckPair($input, $pair);
+        if (! $pair['ru']['flags'] && $pair['ka']['flags']) {
+            $recovered = $this->glossary->recover($input, $pair['ru']['title'], $pair['ka']['title'], $repairs);
+            if ($recovered !== $pair['ka']['title']) {
+                $pair['ka']['title'] = $recovered;
+                $pair = $this->translator->recheckPair($input, $pair);
             }
         }
-        $pair = $this->translator->recheckPair($input, $pair);
         if ($sneakers && ! preg_match('/ბოტას|ფეხსაცმელ|კედებ|სნიკერ/u', $pair['ka']['title'])) {
             $pair['ka']['flags'][] = 'missing:sneakers';
         }

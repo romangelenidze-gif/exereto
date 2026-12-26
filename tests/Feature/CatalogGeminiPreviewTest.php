@@ -19,6 +19,45 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_russian_phrase_report_counts_each_current_product_once_without_crossing_names(): void
+    {
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach (FeedProduct::all() as $product) {
+            $memory->propose($product, 'ru', 'Крем для лица PLAY крем для лица', $product->sku === 'S0' ? ['mixed'] : []);
+        }
+        DB::table('feed_products')->where('sku', 'S2')->update(['name' => 'Changed']);
+        DB::table('feed_products')->where('sku', 'S3')->update(['in_stock' => false]);
+        $this->artisan('translations:terms-ru --min=2')->expectsOutputToContain('Products=2 Phrases=3 Mapped=1 Requests=0')->assertSuccessful();
+        $csv = Storage::disk('local')->get('translations/terms-ru-ka.csv');
+        $this->assertStringContainsString('"крем для лица";"სახის კრემი";2;1;1', $csv);
+        $this->assertStringNotContainsString('лица крем', $csv);
+        Http::assertNothingSent();
+    }
+
+    public function test_offline_glossary_repairs_only_verified_terms_and_measures_products(): void
+    {
+        Http::preventStrayRequests();
+        $memory = app(CatalogTitleMemory::class);
+        foreach (['шампунь 250', 'шампунь 500', 'крем 250'] as $i => $ru) {
+            DB::table('feed_products')->where('sku', 'S'.$i)->update(['name' => 'PLAY Shampoo 250']);
+            $product = FeedProduct::where('sku', 'S'.$i)->firstOrFail();
+            $memory->propose($product, 'ru', 'PLAY '.$ru, []);
+            $memory->propose($product, 'ka', 'PLAY Shampoo 250', ['mixed', 'term:shampoo']);
+        }
+        DB::table('feed_products')->where('sku', 'S3')->update(['name' => 'PLAY Σαμπουάν']);
+        $product = FeedProduct::where('sku', 'S3')->firstOrFail();
+        $memory->propose($product, 'ru', 'PLAY шампунь', []);
+        $memory->propose($product, 'ka', 'PLAY Σαμπουάν', ['mixed', 'term:σαμπουαν']);
+        $this->artisan('translations:recheck-queue')->expectsOutputToContain('Catalog=4 WithCurrentKAorRU=4 QueueBefore=4')
+            ->expectsOutputToContain('QueueAfter=4 ProjectedQueue=2')->assertSuccessful();
+        $this->artisan('translations:recheck-queue --apply')->expectsOutputToContain('EligibleTermRepairs=2')
+            ->expectsOutputToContain('QueueAfter=2')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S0', 'title' => 'PLAY შამპუნი 250', 'status' => 'automatic']);
+        $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'title' => 'PLAY შამპუნი', 'status' => 'automatic']);
+        Http::assertNothingSent();
+    }
+
     public function test_queue_removes_verified_sku_prefixes_but_keeps_wrong_quantities_and_unverified_codes_in_review(): void
     {
         Http::preventStrayRequests();
