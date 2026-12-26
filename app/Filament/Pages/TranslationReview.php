@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\FeedProduct;
 use App\Services\Feeds\CatalogTermDictionary;
 use App\Services\Feeds\CatalogTitleHints;
+use App\Services\Feeds\CatalogTitleInputs;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleTranslator;
 use App\Services\Feeds\FeedEntityLocalizer;
@@ -279,13 +280,27 @@ class TranslationReview extends Page
 
         try {
             $hint = app(CatalogTitleMemory::class)->hintFor($product, $locale);
-            $result = app(CatalogTitleTranslator::class)->translateWithContext([[
-                'id' => 1, 'source' => $product->name, 'candidate' => $row?->title ?? $this->initial[$locale],
-                ...($hint === null ? [] : ['editor_term' => $hint]),
-                'checks' => json_decode($row?->reasons ?? '[]', true, flags: JSON_THROW_ON_ERROR),
-                'context' => ['brand' => (string) $product->brand, 'model' => (string) $product->model_code,
-                    'category' => (string) $product->category_path],
-            ]], $key, $locale);
+            $translator = app(CatalogTitleTranslator::class);
+            if ($locale === 'ka') {
+                $input = ['id' => 1] + CatalogTitleInputs::fromProduct($product);
+                $russian = trim($this->drafts['ru'] ?? '');
+                $edited = $russian !== ($this->initial['ru'] ?? '');
+                if ((! $edited && ($translations['ru']->source ?? null) !== $product->name) || $russian === '') {
+                    $russian = $translator->translateStage([$input], 'ru', $key)[1]['title'];
+                }
+                if ($hint !== null) {
+                    $input['editor_terms']['ka'] = $hint;
+                }
+                $result = $translator->translateStage([$translator->georgianInput($input, $russian)], 'ka', $key);
+            } else {
+                $result = $translator->translateWithContext([[
+                    'id' => 1, 'source' => $product->name, 'candidate' => $row?->title ?? $this->initial[$locale],
+                    ...($hint === null ? [] : ['editor_term' => $hint]),
+                    'checks' => json_decode($row?->reasons ?? '[]', true, flags: JSON_THROW_ON_ERROR),
+                    'context' => ['brand' => (string) $product->brand, 'model' => (string) $product->model_code,
+                        'category' => (string) $product->category_path],
+                ]], $key, $locale);
+            }
             $this->resetValidation($field);
             $this->drafts[$locale] = $result[1]['title'];
             Notification::make()->title('Новый черновик готов. Проверьте перед сохранением.')->send();

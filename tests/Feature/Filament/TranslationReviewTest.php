@@ -72,12 +72,14 @@ class TranslationReviewTest extends TestCase
         Storage::fake('local');
         config(['services.gemini.api_key' => 'fake']);
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [
-            ['text' => '[{"id":1,"title":"Alpha საფულე","review":false}]'],
+            ['text' => '[{"id":1,"ka":"Alpha საფულე","review":false}]'],
         ]]]]])]);
         $product = $this->product('A1');
         $memory = app(CatalogTitleMemory::class);
         $memory->propose($product, 'ka', 'First', ['mixed']);
+        $memory->confirm($product, 'ru', 'Alpha кошелёк', 1, null);
         Livewire::test(TranslationReview::class)->call('retryTranslation')->assertSet('drafts.ka', 'Alpha საფულე');
+        Http::assertSent(fn ($request) => json_decode($request['contents'][0]['parts'][0]['text'], true)[0]['source'] === 'Alpha кошелёк');
         Http::assertSentCount(1);
         $this->assertNull($memory->published($product, 'ka'));
         $this->assertDatabaseHas('catalog_title_memories', ['status' => 'review', 'title' => 'First']);

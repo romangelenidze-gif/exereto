@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class CatalogTranslationRotationTest extends TestCase
@@ -21,6 +22,7 @@ class CatalogTranslationRotationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Sleep::fake(true, true);
         Storage::fake('local');
         Http::preventStrayRequests();
         $this->travelTo('2026-12-24 13:00:00');
@@ -183,13 +185,13 @@ class CatalogTranslationRotationTest extends TestCase
             $this->assertCount(20, $items);
             $rows = [];
             foreach ($items as $item) {
-                $n = (int) substr($item['source'], strlen('PLAY Unknown Item '));
+                $n = (int) strrchr($item['source'], ' ');
                 $rows[] = ['id' => $item['id'], 'ka' => "PLAY მაისური {$n}", 'ru' => "PLAY футболка {$n}", 'review' => false];
             }
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
-        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=40 Requests=1')->assertSuccessful();
+        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=40 Requests=2')->assertSuccessful();
         $cursor = Cache::get('translations:rotation:cursor:first');
         $this->assertGreaterThan(0, $cursor);
         $this->travel(10)->minutes();
@@ -199,12 +201,12 @@ class CatalogTranslationRotationTest extends TestCase
         $this->travel(10)->minutes();
         config(['services.gemini.pilot_daily_limit' => 4]);
         $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Waiting for quota')->assertSuccessful();
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         $stats = LlmStatistics::titleBatches()['first'];
         $this->assertSame(2, $stats['runs']);
         $this->assertSame(1, $stats['errors']);
         $this->assertFalse($stats['completed']);
-        $this->assertSame(2, $stats['attempts']);
+        $this->assertSame(3, $stats['attempts']);
         $this->assertSame(40, $stats['gemini']);
         $this->assertSame(100.0, $stats['percent']);
     }

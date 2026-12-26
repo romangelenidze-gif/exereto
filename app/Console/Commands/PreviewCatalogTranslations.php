@@ -251,9 +251,43 @@ class PreviewCatalogTranslations extends Command
                     $translationInputs[$index]['editor_terms'] = $hints;
                 }
             }
-            $results = $this->request(fn (): array => $translator->bilingualPreview($translationInputs, $key), $requests);
+            $ru = $ka = $ruInputs = $kaInputs = [];
+            foreach ($translationInputs as $i => $input) {
+                $id = $input['id'];
+                if (isset($batch[$i]['saved']['ru'])) {
+                    $ru[$id] = ['title' => $batch[$i]['saved']['ru'], 'flags' => []];
+                } else {
+                    $ruInputs[] = $input;
+                }
+            }
+            $stageKey = 'translations:ru-stage:'.hash('sha256', serialize([$feed, $ruInputs, array_column($batch, 'revisions')]));
+            if ($ruInputs) {
+                $generated = $process ? Cache::get($stageKey) : null;
+                if ($generated === null) {
+                    $generated = $this->request(fn (): array => $translator->translateStage($ruInputs, 'ru', $key), $requests);
+                    if ($process) {
+                        Cache::put($stageKey, $generated, now()->addDay());
+                    }
+                }
+                $ru += $generated;
+            }
+            foreach ($translationInputs as $i => $input) {
+                $id = $input['id'];
+                if (isset($batch[$i]['saved']['ka'])) {
+                    $ka[$id] = ['title' => $batch[$i]['saved']['ka'], 'flags' => []];
+                } else {
+                    $kaInputs[] = $translator->georgianInput($input, $ru[$id]['title']);
+                }
+            }
+            if ($kaInputs) {
+                $ka += $this->request(fn (): array => $translator->translateStage($kaInputs, 'ka', $key), $requests);
+            }
             foreach ($batch as $i => $item) {
-                $batch[$i]['result'] = $results[$item['input']['id']];
+                $id = $item['input']['id'];
+                if (in_array('ambiguous', $ru[$id]['flags'], true) && ! isset($item['saved']['ka'])) {
+                    $ka[$id]['flags'] = ['ambiguous'];
+                }
+                $batch[$i]['result'] = $translator->recheckPair($inputs[$i], ['ka' => $ka[$id], 'ru' => $ru[$id]]);
             }
             $path = $process ? $pending : $directory.'/'.now()->utc()->format('Ymd-His-u').'.json';
             if (! $disk->put($path, json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
@@ -261,6 +295,7 @@ class PreviewCatalogTranslations extends Command
             }
 
             if ($process) {
+                Cache::forget($stageKey);
                 $status = $this->finishBatch($feed, $pending, $batch, $inputs, $requests);
                 if ($window && $status === self::SUCCESS) {
                     Cache::forever('translations:rotation:cursor:'.$feed, $this->nextCursor);
@@ -379,6 +414,9 @@ class PreviewCatalogTranslations extends Command
                 $id = count($pairs) + 1;
                 $targets[$id] = [$i, $locale];
                 $pairs[] = ['id' => $id, 'locale' => $locale, 'candidate' => $result['title'], 'checks' => $result['flags']] + $inputs[$i];
+                if ($locale === 'ka') {
+                    $pairs[array_key_last($pairs)]['russian'] = $item['result']['ru']['title'];
+                }
             }
         }
         $disk = Storage::disk('local');
@@ -628,6 +666,14 @@ class PreviewCatalogTranslations extends Command
                 }
                 $entry = ['sku' => $product->sku, 'fingerprint' => $fingerprint, 'input' => ['id' => $id] + $input,
                     'before' => $before, 'locales' => $locales, 'revisions' => $revisions[$id] ?? []];
+                foreach (array_diff(['ru', 'ka'], $locales) as $locale) {
+                    $saved = $known->get(CatalogTitleMemory::identity($feed, $product->sku, $locale));
+                    if ($saved && $saved->source === $product->name && in_array($saved->status, ['confirmed', 'automatic'], true) && trim((string) $saved->title) !== '') {
+                        $entry['saved'][$locale] = $saved->title;
+                    } elseif ($write && isset($matches[$id][$locale])) {
+                        $entry['saved'][$locale] = $matches[$id][$locale];
+                    }
+                }
                 if ($namesOnly) {
                     if (! isset($nameInputs[$id])) {
                         continue;
@@ -698,6 +744,11 @@ class PreviewCatalogTranslations extends Command
                     continue;
                 }
                 foreach ($row['locales'] ?? ['ka', 'ru'] as $locale) {
+                    if ($locale === 'ka' && isset($row['saved']['ru']) && $memory->published($product, 'ru') !== $row['saved']['ru']) {
+                        $counts['stale']++;
+
+                        continue;
+                    }
                     $result = $row['result'][$locale];
                     $revision = $row['revisions'][$locale] ?? null;
                     if ($revision !== null) {

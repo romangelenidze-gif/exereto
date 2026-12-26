@@ -19,6 +19,54 @@ class CatalogGeminiPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_interrupted_georgian_stage_resumes_from_russian_without_repeating_the_first_request(): void
+    {
+        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
+        $sources = [];
+        Http::fake(function (Request $request) use (&$sources) {
+            $item = json_decode($request['contents'][0]['parts'][0]['text'], true)[0];
+            $sources[] = $item['source'];
+            $fields = $request['generationConfig']['responseJsonSchema']['items']['required'];
+            if (count($sources) === 1) {
+                $this->assertSame(['id', 'ru', 'review'], $fields);
+                $translation = ['ru' => 'PLAY футболка 42'];
+            } else {
+                $this->assertSame(['id', 'ka', 'review'], $fields);
+                $this->assertSame('მაისური', $item['glossary']['футболка']);
+                if (count($sources) === 2) {
+                    return Http::response([], 429, ['Retry-After' => 120]);
+                }
+                $translation = ['ka' => 'PLAY მაისური 42'];
+            }
+            $rows = [['id' => 1, 'review' => false] + $translation];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
+        });
+        $command = 'translations:preview-gemini demo --run-free --process-next';
+        $this->artisan($command)->assertFailed();
+        $this->assertDatabaseCount('catalog_title_memories', 0);
+        $this->travel(6)->minutes();
+        $this->artisan($command)->expectsOutputToContain('Published=2 Requests=1')->assertSuccessful();
+        $this->assertSame(['PLAY Unknown Tee 42', 'PLAY футболка 42', 'PLAY футболка 42'], $sources);
+    }
+
+    public function test_ka_uses_confirmed_russian_and_skips_publication_if_it_changes(): void
+    {
+        DB::table('feed_products')->whereIn('sku', ['S2', 'S3'])->update(['in_stock' => false]);
+        $product = FeedProduct::where('sku', 'S1')->firstOrFail();
+        $memory = app(CatalogTitleMemory::class);
+        $memory->confirm($product, 'ru', 'PLAY футболка 42', 1, null);
+        Http::fake(function (Request $request) {
+            $this->assertSame('PLAY футболка 42', json_decode($request['contents'][0]['parts'][0]['text'], true)[0]['source']);
+            DB::table('catalog_title_memories')->where('locale', 'ru')->update(['title' => 'PLAY майка 42']);
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '[{"id":1,"ka":"PLAY მაისური 42","review":false}]']]]]]]);
+        });
+        $this->artisan('translations:preview-gemini demo --run-free --process-next')->expectsOutputToContain('"stale":1')->assertSuccessful();
+        Http::assertSentCount(1);
+        $this->assertNull($memory->published($product, 'ka'));
+    }
+
     public function test_russian_phrase_report_counts_each_current_product_once_without_crossing_names(): void
     {
         Http::preventStrayRequests();
@@ -88,9 +136,9 @@ class CatalogGeminiPreviewTest extends TestCase
         $rows = [['id' => 1, 'ka' => 'Adidas ASTRASTAR კროსოვერები', 'ru' => 'Adidas ASTRASTAR кроссовки', 'review' => false]];
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
         $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
-            ->expectsOutputToContain('Published=2 Requests=1 Queued=0')->assertSuccessful();
+            ->expectsOutputToContain('Published=2 Requests=2 Queued=0')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['status' => 'automatic', 'title' => 'Adidas ASTRASTAR სპორტული ფეხსაცმელი']);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public function test_queue_recheck_is_offline_idempotent_and_preserves_manual_review_and_missing_product_types(): void
@@ -249,8 +297,8 @@ class CatalogGeminiPreviewTest extends TestCase
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
         $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
-            ->expectsOutputToContain('Published=2 Requests=1 Queued=0')->assertSuccessful();
-        Http::assertSentCount(1);
+            ->expectsOutputToContain('Published=2 Requests=2 Queued=0')->assertSuccessful();
+        Http::assertSentCount(2);
     }
 
     public function test_registry_only_excuses_the_exact_name_and_keeps_independent_checks(): void
@@ -335,7 +383,7 @@ class CatalogGeminiPreviewTest extends TestCase
         });
         $this->artisan('translations:preview-gemini demo --run-free --process-next --second-pass')
             ->expectsOutput('Rejected={"wrong_action":1}')
-            ->expectsOutputToContain('Published=1 Requests=2 Queued=1')->assertSuccessful();
+            ->expectsOutputToContain('Published=1 Requests=3 Queued=1')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'automatic', 'title' => $ka]);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'review', 'title' => $ru]);
         $report = 'translations:preview-gemini demo --show-review=4';
@@ -345,7 +393,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($report.' --run-free')->assertExitCode(2);
         DB::table('catalog_title_memories')->where('locale', 'ru')->update(['status' => 'confirmed']);
         $this->artisan($report)->expectsOutput('Batches=1 Review=0 Requests=0')->assertSuccessful();
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         Sleep::fake(false);
     }
 
@@ -395,7 +443,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $rows = [['id' => 1, 'ka' => 'PLAY მამაკაცის Molecule 01 + Cistus', 'ru' => 'PLAY мужской Molecule 01 + Cistus', 'review' => false]];
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
         $this->artisan('translations:preview-gemini demo --process-next --run-free')
-            ->expectsOutputToContain('Published=0 Requests=1 Queued=2')->assertSuccessful();
+            ->expectsOutputToContain('Published=0 Requests=2 Queued=2')->assertSuccessful();
 
         $disk = Storage::disk('local');
         $path = $disk->files('translations/bilingual-v1/demo/processed')[0];
@@ -410,7 +458,7 @@ class CatalogGeminiPreviewTest extends TestCase
             ->expectsOutput('Batches=1 Review=2 Requests=0')->assertSuccessful();
         $this->assertSame(json_encode($archive, JSON_THROW_ON_ERROR), $disk->get($path));
         $this->assertSame(2, DB::table('catalog_title_memories')->where('status', 'review')->count());
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public function test_second_pass_resumes_on_quota_and_revalidates_each_suggestion_before_publishing(): void
@@ -420,6 +468,10 @@ class CatalogGeminiPreviewTest extends TestCase
         $response = static fn (array $rows): array => ['candidates' => [['finishReason' => 'STOP',
             'content' => ['parts' => [['text' => json_encode($rows)]]]]]];
         Http::fakeSequence()
+            ->push($response([
+                ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false],
+                ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'PLAY классический топ', 'review' => true],
+            ]))
             ->push($response([
                 ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false],
                 ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'PLAY классический топ', 'review' => true],
@@ -440,7 +492,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command)->expectsOutputToContain('Reviewed=3 Accepted=1 Remaining=2')
             ->expectsOutput('Rejected={"failed_checks":1,"unchanged":1}')
             ->expectsOutputToContain('Published=2 Requests=1 Queued=2')->assertSuccessful();
-        $this->assertSame(3, $quota->usage()['used']);
+        $this->assertSame(4, $quota->usage()['used']);
         $this->assertNull($quota->usage()['blocked_until']);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic', 'title' => 'PLAY футболка 42']);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ka', 'status' => 'review', 'title' => 'PLAY კლასიკური ტოპი']);
@@ -451,7 +503,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $directory = 'translations/bilingual-v1/demo';
         $disk->move($disk->files($directory.'/processed')[0], $directory.'/pending.batch');
         $this->artisan($command)->expectsOutputToContain('Published=0 Requests=0 Queued=0')->assertSuccessful();
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
         Sleep::fake(false);
     }
 
@@ -501,7 +553,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $command = 'translations:preview-gemini demo --process-next';
         $this->artisan($command)->assertFailed();
         $this->artisan($command.' --run-free --retry-last')->assertFailed();
-        $this->artisan($command.' --run-free')->expectsOutputToContain('Published=1 Requests=1 Queued=1')->assertSuccessful();
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Published=1 Requests=2 Queued=1')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ru', 'status' => 'review']);
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S1', 'locale' => 'ka', 'status' => 'automatic']);
         $disk = Storage::disk('local');
@@ -512,7 +564,7 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command.' --run-free')->expectsOutputToContain('Published=1 Requests=0 Queued=1')->assertSuccessful();
         $disk->assertMissing($directory.'/pending.batch');
         $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public function test_existing_ka_does_not_block_ru_or_trigger_an_unused_second_pass(): void
@@ -539,10 +591,11 @@ class CatalogGeminiPreviewTest extends TestCase
         $memory->propose($product, 'ka', 'Old', ['mixed']);
         $rows = [['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false]];
         Http::fakeSequence()->pushFailedConnection()
+            ->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])
             ->push(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         $this->artisan('translations:preview-gemini demo --retry-review --process-next --run-free --second-pass')
-            ->expectsOutputToContain('Published=2 Requests=2 Queued=0')->assertSuccessful();
-        $this->assertSame(2, app(TranslationPilotQuota::class)->usage()['used']);
+            ->expectsOutputToContain('Published=2 Requests=3 Queued=0')->assertSuccessful();
+        $this->assertSame(3, app(TranslationPilotQuota::class)->usage()['used']);
         $this->assertSame('PLAY футболка 42', $memory->published($product, 'ru'));
         $this->assertSame('PLAY მაისური 42', $memory->published($product, 'ka'));
         Sleep::fake(false);
@@ -593,7 +646,9 @@ class CatalogGeminiPreviewTest extends TestCase
                 $this->assertCount(1, $payload);
                 $rows = [['id' => 1, 'decision' => 'send_to_editor', 'title' => '']];
             } else {
-                $memory->confirm($other, 'ru', 'Edited during request', 1, $id);
+                if (isset($request['generationConfig']['responseJsonSchema']['items']['properties']['ru'])) {
+                    $memory->confirm($other, 'ru', 'Edited during request', 1, $id);
+                }
                 $rows = [
                     ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
                     ['id' => 2, 'ka' => 'PLAY Classic', 'ru' => 'PLAY классический топ', 'review' => false],
@@ -607,13 +662,13 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command.' --run-free --process-next')->assertExitCode(2);
         Http::assertNothingSent();
         $this->artisan($command.' --run-free --process-next --second-pass')
-            ->expectsOutputToContain('Published=1 Requests=2 Queued=0')->assertSuccessful();
+            ->expectsOutputToContain('Published=1 Requests=3 Queued=0')->assertSuccessful();
         $this->assertSame('PLAY მაისური 42', $memory->published($one, 'ka'));
         $this->assertSame('Edited during request', $memory->published($other, 'ru'));
         $this->assertDatabaseHas('catalog_title_memories', ['title' => 'Manual', 'status' => 'review']);
         $this->assertDatabaseHas('catalog_title_memories', ['title' => 'Uncertain', 'status' => 'review']);
         $this->artisan($command)->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         Sleep::fake(false);
     }
 
@@ -821,6 +876,7 @@ class CatalogGeminiPreviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Sleep::fake(true, true);
         Storage::fake('local');
         config(['services.gemini.api_key' => 'fake', 'services.gemini.pilot_daily_limit' => 10]);
         $this->artisan('translations:import-terms --apply')->assertSuccessful();
@@ -847,7 +903,9 @@ class CatalogGeminiPreviewTest extends TestCase
         Http::fake(function (Request $request) {
             $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
             $this->assertArrayNotHasKey('editor_terms', $payload[0]);
-            $this->assertSame(['ru' => 'классический топ'], $payload[1]['editor_terms']);
+            if (isset($request['generationConfig']['responseJsonSchema']['items']['properties']['ru'])) {
+                $this->assertSame(['ru' => 'классический топ'], $payload[1]['editor_terms']);
+            }
             $rows = [
                 ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
                 ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'классический топ', 'review' => false],
@@ -856,16 +914,20 @@ class CatalogGeminiPreviewTest extends TestCase
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]]);
         });
         $this->artisan('translations:preview-gemini demo --run-free --process-next')
-            ->expectsOutputToContain('Published=3 Requests=1 Queued=1')->assertSuccessful();
+            ->expectsOutputToContain('Published=3 Requests=2 Queued=1')->assertSuccessful();
         $this->assertDatabaseHas('catalog_title_memories', ['sku' => 'S3', 'locale' => 'ru', 'status' => 'review', 'reasons' => '["brand"]']);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public function test_preview_deduplicates_and_replays_both_languages_without_publication(): void
     {
         Http::fake(function (Request $request) {
             $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
-            $this->assertSame(['PLAY Unknown Tee 42', 'PLAY Classic Top'], array_column($payload, 'source'));
+            if (isset($request['generationConfig']['responseJsonSchema']['items']['properties']['ru'])) {
+                $this->assertSame(['PLAY Unknown Tee 42', 'PLAY Classic Top'], array_column($payload, 'source'));
+            } else {
+                $this->assertSame(['PLAY футболка 43', 'PLAY классический топ'], array_column($payload, 'source'));
+            }
             $rows = [
                 ['id' => 2, 'ka' => 'PLAY კლასიკური ტოპი', 'ru' => 'PLAY классический топ', 'review' => false],
                 ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 43', 'review' => false],
@@ -876,10 +938,10 @@ class CatalogGeminiPreviewTest extends TestCase
         $command = 'translations:preview-gemini demo';
         $this->artisan($command)->expectsOutputToContain('Rows=2 Requests=0')->assertSuccessful();
         Http::assertNothingSent();
-        $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=2 Requests=1 Flagged=1 Published=0')->assertSuccessful();
+        $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=2 Requests=2 Flagged=1 Published=0')->assertSuccessful();
         $this->artisan($command.' --show')->expectsOutputToContain('"flags":["numbers"]')->assertSuccessful();
         $this->artisan($command.' --run-free')->expectsOutputToContain('Rows=0 Requests=0')->assertSuccessful();
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         $this->assertDatabaseCount('catalog_title_memories', 0);
     }
 
@@ -931,8 +993,10 @@ class CatalogGeminiPreviewTest extends TestCase
         DB::table('feed_products')->where('sku', 'S3')->update(['name' => 'PLAY Short Quilted Jacket']);
         Http::fake(function (Request $request) {
             $payload = json_decode($request['contents'][0]['parts'][0]['text'], true);
-            $this->assertSame('PLAY Short Quilted Jacket', $payload[1]['source']);
-            $this->assertSame(['quilted jacket' => ['ka' => 'დალიანდაგებული ქურთუკი', 'ru' => 'стёганая куртка']], $payload[1]['terms']);
+            if (isset($request['generationConfig']['responseJsonSchema']['items']['properties']['ru'])) {
+                $this->assertSame('PLAY Short Quilted Jacket', $payload[1]['source']);
+                $this->assertSame(['quilted jacket' => ['ka' => 'დალიანდაგებული ქურთუკი', 'ru' => 'стёганая куртка']], $payload[1]['terms']);
+            }
             $rows = [
                 ['id' => 1, 'ka' => 'PLAY მაისური 42', 'ru' => 'PLAY футболка 42', 'review' => false],
                 ['id' => 2, 'ka' => 'PLAY მოკლე ქურთუკი', 'ru' => 'PLAY короткая стёганая куртка', 'review' => false],
@@ -945,8 +1009,8 @@ class CatalogGeminiPreviewTest extends TestCase
         $this->artisan($command)->expectsOutputToContain('term:quilted jacket')->assertSuccessful();
         $this->travel(15)->seconds();
         DB::table('feed_products')->where('sku', 'S3')->update(['name' => 'PLAY Changed']);
-        $this->artisan($command.' --retry-last')->expectsOutputToContain('Rows=2 Requests=1 Flagged=1 Published=0')->assertSuccessful();
-        Http::assertSentCount(2);
+        $this->artisan($command.' --retry-last')->expectsOutputToContain('Rows=2 Requests=2 Flagged=1 Published=0')->assertSuccessful();
+        Http::assertSentCount(4);
         $this->assertDatabaseCount('catalog_title_memories', 0);
     }
 }
