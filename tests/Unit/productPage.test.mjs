@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { productGallery } from '../../resources/js/alpine/productGallery.js';
-import { productColorways } from '../../resources/js/alpine/productColorways.js';
+import { productColorways, visibleDotCount } from '../../resources/js/alpine/productColorways.js';
 import { storeOffers } from '../../resources/js/alpine/storeOffers.js';
+
+test('one row of color dots reserves space for the actual remaining count', () => {
+    assert.equal(visibleDotCount(118, 7, 7), 7);
+    assert.equal(visibleDotCount(117, 7, 7), 5);
+    assert.equal(visibleDotCount(150, 22, 22), 6);
+    assert.equal(visibleDotCount(150, 22, 4), 4);
+    assert.equal(visibleDotCount(150, 3, 0), 0);
+    assert.equal(visibleDotCount(220, 22, 22), 10);
+});
 
 test('desktop colorways fit whole columns and keep the selected preview in the same row', t => {
     const view = productColorways();

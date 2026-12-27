@@ -97,7 +97,30 @@ class ColorNormalizer
             return null;
         }
 
+        $s = str_replace(['-', '_'], ' ', $s);
+        $s = preg_replace('/(?<=[a-z])[sf]\d{2}$/', '', $s) ?? $s;
+        $name = preg_replace('/\s+(mel|met|heather)\.?$/u', '', str_replace('gray', 'grey', $s)) ?? $s;
+        $named = self::CARD_SHADES[$name] ?? null;
+        if ($named !== null) {
+            return $named;
+        }
+
         $fine = match (true) {
+            preg_match('/\brose gold\b/u', $s) === 1 => '#b76e79',
+            preg_match('/\bgold(en)?\b|χρυσ/u', $s) === 1 => '#d4af37',
+            preg_match('/\bbronze\b|μπρονζ/u', $s) === 1 => '#b47b4d',
+            preg_match('/\bcopper\b|χαλκι/u', $s) === 1 => '#b8734a',
+            preg_match('/\b(coffee|espresso|mocha)\b/u', $s) === 1 => '#684939',
+            preg_match('/\bcarmine\b/u', $s) === 1 => '#ad2342',
+            preg_match('/\bsteel\b/u', $s) === 1 => '#708797',
+            preg_match('/\b(mauve|dusty rose)\b/u', $s) === 1 => '#b88a9d',
+            preg_match('/\b(denim black|black denim)\b/u', $s) === 1 => '#34363a',
+            preg_match('/\b(royal|cobalt)\b/u', $s) === 1 => '#2448bc',
+            preg_match('/\b(scarlet|vermilli?on)\b/u', $s) === 1 => '#ed3924',
+            preg_match('/\b(ruby|crimson)\b/u', $s) === 1 => '#af1537',
+            preg_match('/\bmustard\b|μουσταρδ/u', $s) === 1 => '#d5a12d',
+            preg_match('/\b(sandstone|cardboard|hemp)\b/u', $s) === 1 => '#b69b79',
+            preg_match('/\bgum\d*\b/u', $s) === 1 => '#c68b59',
             preg_match('/\b(ultramarine|ultramarin)\b|ουλτραμαριν/u', $s) === 1 => '#5266db',
             preg_match('/\b(sage|sage green)\b|φασκομηλ/u', $s) === 1 => '#9eae8d',
             preg_match('/\b(light pink|pale pink|blush|powder pink)\b|ανοιχτο ροζ/u', $s) === 1 => '#efb9c9',
@@ -106,7 +129,6 @@ class ColorNormalizer
             preg_match('/\b(bordeaux|burgundy|wine)\b|μπορντο/u', $s) === 1 => '#78273e',
             preg_match('/\b(chocolate|dark brown)\b|σκουρο καφε/u', $s) === 1 => '#4b3027',
             preg_match('/\b(dark green|forest green)\b|σκουρο πρασιν/u', $s) === 1 => '#20513c',
-            preg_match('/\b(gum)\b/u', $s) === 1 => '#c68b59',
             preg_match('/\b(off\s*white|chalk|cream|creme|ivory|ecru|alumina|bone|oat|vanilla)\b|εκρου|κρεμ|ιβουαρ/u', $s) === 1 => '#f3efe6',
             preg_match('/\b(clay|terracotta|rust|brick)\b|κεραμιδ/u', $s) === 1 => '#c46243',
             preg_match('/\b(turbo)\b/u', $s) === 1 => '#e63946',
@@ -121,19 +143,65 @@ class ColorNormalizer
             preg_match('/\b(lime)\b/u', $s) === 1 => '#84cc16',
             preg_match('/\b(cinnamon|auburn|sepia|cognac|chestnut|mahogany|branch)\b|ταμπα/u', $s) === 1 => '#8b5a2b',
             preg_match('/\b(camel|sand|tan)\b|καμηλ/u', $s) === 1 => '#d4b483',
-            preg_match('/\b(light\s*gr[ae]y|clear\s*granite|silver|metal+ic)\b|ανοιχτ[οη]\s*γκρι|ασημ/u', $s) === 1 => '#d1d5db',
+            preg_match('/\b(light\s*gr[ae]y|clear\s*granite|silver)\b|ανοιχτ[οη]\s*γκρι|ασημ/u', $s) === 1 => '#d1d5db',
             preg_match('/\b(dark\s*gr[ae]y|night\s*gr[ae]y|charcoal|anthracite|graphite|granite)\b|σκουρο\s*γκρι|ανθρακ/u', $s) === 1 => '#4b5563',
             preg_match('/\b(carbon|onix|onyx)\b/u', $s) === 1 => '#27272a',
             default => null,
         };
 
-        if ($fine !== null) {
-            return $fine;
+        $hex = $fine ?? self::PALETTE[self::matchSingleSegment($s)]['css'] ?? null;
+        if ($hex === null || ! str_starts_with($hex, '#')) {
+            return $hex;
         }
 
-        $key = self::matchSingleSegment($segment);
+        return self::adjustShade($hex, $name);
+    }
 
-        return $key !== null ? self::PALETTE[$key]['css'] : null;
+    /** Approximate retail shade names for card previews only. */
+    private const CARD_SHADES = [
+        'grey one' => '#e5e6e5', 'grey two' => '#c9cdcf', 'grey three' => '#a5aaad',
+        'grey four' => '#767d82', 'grey five' => '#515559', 'grey six' => '#333639',
+        'cloud white' => '#fafafa', 'core white' => '#f6f5ef', 'core black' => '#171719',
+        'utility black' => '#353638', 'aurora black' => '#352c3e', 'night indigo' => '#222c45',
+        'collegiate navy' => '#182744', 'collegiate green' => '#164936', 'tent green' => '#686e48',
+        'equipment green' => '#009667', 'court green' => '#248755', 'mineral green' => '#72908a',
+        'sea green' => '#398d79', 'solar green' => '#b1ed39', 'solar slime' => '#b5ef35',
+        'linen green' => '#d3ddc2', 'olive strata' => '#75765c', 'stone khaki' => '#aaa389',
+        'silver green' => '#a7b9ab', 'silver blue' => '#adc4d4', 'iron metallic' => '#626367',
+        'wonder quartz' => '#e2cdd1', 'clear pink' => '#f5cbdb', 'bliss pink' => '#efb9cf',
+        'arctic night' => '#253f44', 'arctic fusion' => '#80c3c6', 'aeroblue' => '#b7dbea',
+        'earth strata' => '#785849', 'toasted almond' => '#c69d74', 'sesame' => '#d1bda6',
+        'mesa' => '#a65f3f', 'redwood' => '#924636', 'cinder' => '#50494a', 'pyrite' => '#998869',
+        'pearl' => '#e7e2db', 'pure sulfur' => '#f2dc48', 'talc' => '#ece6da',
+        'signal green' => '#46c654', 'screaming green' => '#8cef36', 'green spark' => '#89db51',
+        'adiblue' => '#1767ba', 'ecoblack' => '#27282a', 'almond milk smc' => '#eee3d1',
+        'slate' => '#697887', 'dove grey' => '#bbb9b6', 'silver violet' => '#bab4ca',
+    ];
+
+    private static function adjustShade(string $hex, string $name): string
+    {
+        $blend = match (true) {
+            preg_match('/\b(icey|icy|pale|almost|halo|frost|tint|linen|baby|powder|one)\b/u', $name) === 1 => 0.65,
+            preg_match('/\b(crystal|blanch|feather|two)\b/u', $name) === 1 => 0.48,
+            preg_match('/\b(semi|dust|haze|ash|three)\b/u', $name) === 1 => 0.20,
+            preg_match('/\b(five|utility|mystery)\b/u', $name) === 1 => -0.22,
+            preg_match('/\b(six)\b/u', $name) === 1 => -0.42,
+            preg_match('/\b(light|pastel|clear|soft|bliss|glow)\b|ανοιχτ|светл/u', $name) === 1 => 0.36,
+            preg_match('/\b(night|shadow|deep|dark|midnight)\b|σκουρ|т[её]мн/u', $name) === 1 => -0.32,
+            preg_match('/\b(rich|collegiate|team|victory|bold)\b/u', $name) === 1 => -0.17,
+            default => 0,
+        };
+        if ($blend === 0) {
+            return $hex;
+        }
+
+        $result = '#';
+        foreach (str_split(substr($hex, 1), 2) as $component) {
+            $level = hexdec($component);
+            $result .= sprintf('%02x', round($level + ($blend > 0 ? 255 - $level : $level) * $blend));
+        }
+
+        return $result;
     }
 
     /**

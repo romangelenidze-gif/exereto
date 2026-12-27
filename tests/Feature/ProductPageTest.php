@@ -192,7 +192,8 @@ class ProductPageTest extends TestCase
             ],
         ]);
         $dots->assertSee('background: '.ColorNormalizer::dotSwatch('White'))
-            ->assertSee('data-colorway="UNKNOWN"', false)
+            ->assertDontSee('data-colorway="UNKNOWN"', false)
+            ->assertSee('>+1</a>', false)
             ->assertSee('data-colorway="MULTI"', false)
             ->assertDontSee('<img', false)->assertDontSee('bg-white/85');
         $this->assertSame(1, substr_count((string) $dots, ColorNormalizer::PALETTE['multicolor']['css']));
@@ -202,6 +203,25 @@ class ProductPageTest extends TestCase
             ->assertSee('data-colorway="BLUE"', false)->assertSee('data-colorway="GREEN"', false)
             ->assertSee('/ru/product/notos/BLUE')
             ->assertViewHas('colorOptions', fn (array $rows): bool => count($rows) === 3 && array_column(array_filter($rows, fn (array $row): bool => $row['active']), 'sku') === ['MAIN']);
+    }
+
+    public function test_card_distinguishes_shades_and_counts_repeated_and_unknown_colours_without_guessing(): void
+    {
+        $greys = ['Grey One', 'Grey Two', 'Grey Three', 'Grey Four', 'Grey Five', 'Grey Six'];
+        $this->assertCount(6, array_unique(ColorNormalizer::colorwaySwatches($greys)));
+        $this->assertSame(ColorNormalizer::dotSwatch('Gold'), ColorNormalizer::dotSwatch('Gold Metallic'));
+        $this->assertNotSame(ColorNormalizer::dotSwatch('Gold Metallic'), ColorNormalizer::dotSwatch('Silver Metallic'));
+        $this->assertNotSame(ColorNormalizer::dotSwatch('Linen Green'), ColorNormalizer::dotSwatch('Court Green'));
+        $this->assertNotSame(ColorNormalizer::dotSwatch('Pale Blue'), ColorNormalizer::dotSwatch('Deep Blue'));
+
+        $dots = $this->blade('<x-public-ui.color-dots :options="$options" />', ['options' => [
+            ['feed' => 'notos', 'sku' => 'A', 'colour' => 'Grey Two'],
+            ['feed' => 'notos', 'sku' => 'B', 'colour' => 'Gray Two', 'active' => true],
+            ['feed' => 'notos', 'sku' => 'C', 'colour' => 'Supplier Colour'],
+        ]]);
+        $dots->assertSee('data-colorway="B"', false)->assertSee('/product/notos/B#colorways')
+            ->assertSee('>+2</a>', false)->assertDontSee('background: transparent');
+        $this->assertSame(1, substr_count((string) $dots, 'data-colorway='));
     }
 
     public function test_card_shows_all_swatches_without_a_selected_ring(): void

@@ -1,5 +1,5 @@
 @if(!empty($colorOptions))
-    <section class="min-w-0" x-data="productColorways" @resize.window.debounce="measure()">
+    <section id="colorways" class="min-w-0 scroll-mt-24" x-data="productColorways" @resize.window.debounce="measure()">
         <div class="flex items-center justify-between mb-2">
             <h2 class="apple-pdp-label mb-0">{{ __('Цвет') }}</h2>
             <button type="button" x-cloak x-show="overflow" :aria-expanded="expanded"

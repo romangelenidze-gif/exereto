@@ -1,5 +1,41 @@
 const storageKey = 'pdp:colorway-position';
 
+export function visibleDotCount(width, total, distinct) {
+    // Each 10px dot adds an 8px gap. Reserve room for the badge only when needed.
+    if (total === distinct && total * 18 - 8 <= width) return total;
+    let visible = Math.min(distinct, Math.floor(width / 18));
+    while (visible > 0 && visible * 18 + 17 + 8 * String(total - visible).length > width) {
+        visible--;
+    }
+    return visible;
+}
+
+export function cardColorways(total) {
+    let observer;
+    return {
+        init() {
+            const row = this.$el;
+            const dots = [...row.querySelectorAll('[data-colorway]')];
+            const current = dots.findIndex(dot => dot.hasAttribute('aria-current'));
+            const badge = row.lastElementChild;
+            observer = new ResizeObserver(([entry]) => {
+                const visible = visibleDotCount(entry.contentRect.width, total, dots.length);
+                const limit = current >= visible ? visible - 1 : visible;
+                dots.forEach((dot, i) => {
+                    dot.hidden = !visible || (i >= limit && i !== current);
+                });
+                badge.hidden = visible === total;
+                badge.textContent = '+' + (total - visible);
+            });
+            observer.observe(row);
+        },
+
+        destroy() {
+            observer?.disconnect();
+        },
+    };
+}
+
 export function productColorways() {
     return {
         expanded: false,
@@ -21,7 +57,8 @@ export function productColorways() {
                     this.first = saved.first ?? 0;
                 }
                 this.measure();
-                this.expanded = this.overflow && saved?.path === location.pathname && saved.expanded;
+                this.expanded = this.overflow && (location.hash === '#colorways'
+                    || (saved?.path === location.pathname && saved.expanded));
             });
         },
 
