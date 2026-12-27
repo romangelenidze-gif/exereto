@@ -9,6 +9,7 @@ import { priceHistoryModal } from './alpine/priceHistoryModal';
 import { alertChannelsCard } from './alpine/alertChannelsCard';
 import { catalogListing } from './alpine/catalogListing';
 import { productGallery } from './alpine/productGallery';
+import { productColorways } from './alpine/productColorways';
 import { storeOffers } from './alpine/storeOffers';
 import { registerDrawerHistory } from './alpine/drawerHistory';
 import { siteNavigation, siteHeader, categoriesDrawer } from './alpine/siteNavigation';
@@ -204,6 +205,7 @@ Alpine.data('priceHistoryModal', priceHistoryModal);
 Alpine.data('alertChannelsCard', alertChannelsCard);
 Alpine.data('catalogListing', catalogListing);
 Alpine.data('productGallery', productGallery);
+Alpine.data('productColorways', productColorways);
 Alpine.data('storeOffers', storeOffers);
 
 window.Alpine = Alpine;

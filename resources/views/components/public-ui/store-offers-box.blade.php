@@ -56,8 +56,8 @@
 >
     {{-- Главный блок цены --}}
     <div class="space-y-1">
-        <div class="pdp-offer-summary flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <span class="text-3xl sm:text-[34px] font-bold tracking-tight text-[#1d1d1f] tabular-nums">
+        <div class="pdp-offer-summary apple-pdp-price-row">
+            <span class="apple-pdp-price tabular-nums">
                 <template x-if="showFromPrefix && locale !== 'ka'">
                     <span class="text-xl font-semibold text-[#6e6e73] mr-1" x-text="t.from"></span>
                 </template>
@@ -68,7 +68,7 @@
             </span>
 
             <template x-if="!showFromPrefix && activeOffer.old_price_formatted">
-                <span class="text-base text-[#6e6e73] line-through tabular-nums" x-text="activeOffer.old_price_formatted"></span>
+                <span class="apple-pdp-price-old tabular-nums" x-text="activeOffer.old_price_formatted"></span>
             </template>
 
             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">

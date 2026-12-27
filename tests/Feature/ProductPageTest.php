@@ -237,8 +237,8 @@ class ProductPageTest extends TestCase
         foreach (['' => '€60.00', '/ru' => '€60.00', '/ka' => '180.00 ₾'] as $prefix => $price) {
             $page = $this->get($prefix.'/product/notos/CURRENT')->assertOk();
             $page->assertSeeInOrder([
-                'pdp-single-price', 'data-colorway="CURRENT"', 'aria-current="true"', '<img',
-                'data-colorway="BLUE"', '<img', $prefix === '/ka' ? '300.00 ₾' : '€100.00', 'pdp-variant-select',
+                'pdp-single-price', 'data-colorway="BLUE"', '<img', $prefix === '/ka' ? '300.00 ₾' : '€100.00',
+                'data-colorway="CURRENT"', 'aria-current="true"', '<img', 'pdp-variant-select',
             ], false);
             $this->assertEqualsCanonicalizing(['BLUE', 'CURRENT'], array_column($page->viewData('colorOptions'), 'sku'));
             $this->assertEqualsCanonicalizing(['CURRENT', 'BLUE'], $page->viewData('colorways')->pluck('sku')->all());
@@ -262,6 +262,9 @@ class ProductPageTest extends TestCase
         $this->get($current->detailUrl())->assertOk()->assertSeeInOrder([
             'pdp-offer-summary', 'data-colorway="BLACK"', 'aria-current="true"', '€70.00',
             'data-colorway="RED"', '€65.00', 'x-if="hasSizes"',
+        ], false);
+        $this->get('/product/notos/RED')->assertOk()->assertSeeInOrder([
+            'pdp-single-price', 'data-colorway="BLACK"', 'data-colorway="RED"', 'aria-current="true"',
         ], false);
     }
 

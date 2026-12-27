@@ -1,18 +1,16 @@
 @if(!empty($colorOptions))
-    <section class="min-w-0" x-data="{ expanded: false, overflow: false }"
-             x-init="$nextTick(() => overflow = $refs.strip.scrollWidth > $refs.strip.clientWidth)"
-             @resize.window.debounce="if (!expanded) overflow = $refs.strip.scrollWidth > $refs.strip.clientWidth">
+    <section class="min-w-0" x-data="productColorways" @resize.window.debounce="measure()">
         <div class="flex items-center justify-between mb-2">
             <h2 class="apple-pdp-label mb-0">{{ __('Цвет') }}</h2>
             <button type="button" x-cloak x-show="overflow" :aria-expanded="expanded"
-                    @click="expanded = !expanded"
+                    @click="toggle()"
                     class="text-xs underline underline-offset-2 cursor-pointer">
                 <span x-show="!expanded">{{ __('Смотреть все') }} ({{ $colorways->count() }})</span>
                 <span x-show="expanded">{{ __('Свернуть') }}</span>
             </button>
         </div>
-        <div x-ref="strip" class="flex gap-2 overflow-x-auto no-scrollbar" :class="{ 'flex-wrap': expanded }">
-            @foreach($colorways->sortByDesc(fn ($item) => $item->sku === $product->sku) as $item)
+        <div x-ref="strip" class="flex gap-2 overflow-x-auto no-scrollbar" :class="{ 'flex-wrap': expanded }" @click="remember($event)">
+            @foreach($colorways as $item)
                 @php
                     $selected = $item->sku === $product->sku;
                     $previewImage = \App\Services\ImageProxyService::url($item->image_url, 'chip');
