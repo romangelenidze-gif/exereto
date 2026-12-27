@@ -33,7 +33,7 @@
     $brand = $card['brand'] ?? null;
     $displayName = trim((string) $name);
     $brandClean = trim((string) ($brand ?? ''));
-    if ($brandClean !== '' && $displayName !== '') {
+    if (app()->getLocale() !== 'el' && $brandClean !== '' && $displayName !== '') {
         $stripped = trim((string) preg_replace('/^' . preg_quote($brandClean, '/') . '(?![\p{L}\p{N}])[\s\-–—:\/|,]*/iu', '', $displayName, 1));
         if ($stripped !== '') {
             $displayName = $stripped;

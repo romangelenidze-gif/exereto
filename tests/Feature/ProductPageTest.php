@@ -50,6 +50,21 @@ class ProductPageTest extends TestCase
         ]);
     }
 
+    public function test_only_greek_cards_keep_the_leading_brand_in_the_visible_title(): void
+    {
+        $template = '<x-public-ui.product-card :product="$product" />';
+        $product = ['brand' => "Levi's", 'title' => "Levi's® γυναικείο τζιν"];
+
+        app()->setLocale('el');
+        $this->blade($template, compact('product'))->assertSeeText($product['title']);
+
+        $product['title'] = "Levi's Classic";
+        foreach (['en', 'ru', 'ka'] as $locale) {
+            app()->setLocale($locale);
+            $this->blade($template, compact('product'))->assertSeeText('Classic')->assertDontSeeText($product['title']);
+        }
+    }
+
     public function test_greek_product_page_uses_feed_title_and_keeps_language_links_localized(): void
     {
         $this->product('EL123', ['name' => 'Ανδρικά παπούτσια Example Classic']);
