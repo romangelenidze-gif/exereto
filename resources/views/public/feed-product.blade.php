@@ -276,44 +276,9 @@
             </div>
 
             @if($hasMultiStore)
-                @if($product->colour)
-                    <div class="apple-pdp-colour space-y-1">
-                        <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
-                        <div>
-                            <span class="text-xs text-zinc-600 font-medium">{{ $colour ?: $product->colour }}</span>
-                        </div>
-                    </div>
-                @endif
-
-                @if(!empty($colorOptions))
-                    <x-public-ui.color-dots :options="$colorOptions" :detail="true" />
-                @endif
-
-                <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
-                @if(!empty($variantOptions) && count($variantOptions) > 1)
-                    <div class="space-y-1.5">
-                        <label for="pdp-variant-select" class="apple-pdp-label block">
-                            {{ $variantAxisLabel ?? __('Вариант') }}
-                        </label>
-                        <div class="relative">
-                            <select id="pdp-variant-select"
-                                    onchange="if (this.value && this.value !== window.location.href) window.location.href = this.value;"
-                                    class="w-full appearance-none rounded-2xl bg-white border border-black/12 hover:border-black/25 focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15 pl-4 pr-11 py-3.5 text-[15px] font-semibold text-[#1d1d1f] shadow-[0_2px_8px_rgba(0,0,0,0.03)] transition-all cursor-pointer focus:outline-none">
-                                @foreach($variantOptions as $opt)
-                                    <option value="{{ $opt['url'] }}" @selected($opt['is_active'])>
-                                        {{ $opt['label'] }} — {{ $opt['price_formatted'] }}@if(!$opt['same_color'] && $opt['colour'] !== '') ({{ $opt['colour'] }})@endif
-                                    </option>
-                                @endforeach
-                            </select>
-                            <svg class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6e6e73]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-                            </svg>
-                        </div>
-                    </div>
-                @endif
-
-                <!-- Матрица сравнения цен и размеров по магазинам (Skroutz / BestPrice) -->
-                <x-public-ui.store-offers-box :offers="$storeOffers" :all-sizes="$offerAllSizes ?? []" />
+                <x-public-ui.store-offers-box :offers="$storeOffers" :all-sizes="$offerAllSizes ?? []">
+                    @include('public.partials.product-variants')
+                </x-public-ui.store-offers-box>
             @else
                 <div class="pdp-single-price space-y-1">
                     <div class="apple-pdp-price-row">
@@ -329,41 +294,7 @@
                     @endif
                 </div>
 
-                @if($product->colour)
-                    <div class="apple-pdp-colour space-y-1">
-                        <span class="apple-pdp-label">{{ __('Цвет') }}:</span>
-                        <div>
-                            <span class="text-xs text-zinc-600 font-medium">{{ $colour ?: $product->colour }}</span>
-                        </div>
-                    </div>
-                @endif
-
-                @if(!empty($colorOptions))
-                    <x-public-ui.color-dots :options="$colorOptions" :detail="true" />
-                @endif
-
-                <!-- Выпадающий список конфигураций (память / связь / объём / размер) -->
-                @if(!empty($variantOptions) && count($variantOptions) > 1)
-                    <div class="space-y-1.5">
-                        <label for="pdp-variant-select" class="apple-pdp-label block">
-                            {{ $variantAxisLabel ?? __('Вариант') }}
-                        </label>
-                        <div class="relative">
-                            <select id="pdp-variant-select"
-                                    onchange="if (this.value && this.value !== window.location.href) window.location.href = this.value;"
-                                    class="w-full appearance-none rounded-2xl bg-white border border-black/12 hover:border-black/25 focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15 pl-4 pr-11 py-3.5 text-[15px] font-semibold text-[#1d1d1f] shadow-[0_2px_8px_rgba(0,0,0,0.03)] transition-all cursor-pointer focus:outline-none">
-                                @foreach($variantOptions as $opt)
-                                    <option value="{{ $opt['url'] }}" @selected($opt['is_active'])>
-                                        {{ $opt['label'] }} — {{ $opt['price_formatted'] }}@if(!$opt['same_color'] && $opt['colour'] !== '') ({{ $opt['colour'] }})@endif
-                                    </option>
-                                @endforeach
-                            </select>
-                            <svg class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6e6e73]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-                            </svg>
-                        </div>
-                    </div>
-                @endif
+                @include('public.partials.product-variants')
 
                 <!-- Размеры -->
                 @if(!empty($product->sizes))

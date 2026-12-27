@@ -154,7 +154,7 @@ final class ProductVariants
         }
 
         return Cache::remember(
-            "product:variants:v7:{$version}:{$product->feed}:{$column}:{$key}",
+            "product:variants:v8:{$version}:{$product->feed}:{$column}:{$key}",
             now()->addHours(4),
             fn () => FeedProduct::query()
                 ->where('feed', $product->feed)
@@ -163,7 +163,7 @@ final class ProductVariants
                 ->orderBy('price')
                 ->orderBy('colour')
                 ->orderBy('id')
-                ->get(self::COLUMNS)
+                ->get([...self::COLUMNS, 'offer_min_price'])
                 ->toArray()
         );
     }

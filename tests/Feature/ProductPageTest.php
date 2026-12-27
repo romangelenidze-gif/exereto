@@ -184,21 +184,18 @@ class ProductPageTest extends TestCase
         $this->assertSame(1, substr_count((string) $card, 'aria-current="true"'));
         $this->assertSame(['MAIN'], array_column(array_filter($cards[0]['colorways'], fn (array $row): bool => $row['active']), 'sku'));
         $card->assertDontSee('linear-gradient')->assertSee('/product/notos/BLUE')->assertSee('/product/notos/GREEN');
-        foreach ([false, true] as $detail) {
-            $dots = $this->blade('<x-public-ui.color-dots :options="$options" :detail="$detail" />', [
-                'detail' => $detail,
-                'options' => [
-                    ['feed' => 'notos', 'sku' => 'BLUE', 'colour' => 'White / Blue'],
-                    ['feed' => 'notos', 'sku' => 'MULTI', 'colour' => 'Multicolor'],
-                    ['feed' => 'notos', 'sku' => 'UNKNOWN', 'colour' => 'Shade 01', 'image_url' => 'https://store.example/item.jpg'],
-                ],
-            ]);
-            $dots->assertSee('background: '.ColorNormalizer::dotSwatch('White'))
-                ->assertSee('data-colorway="UNKNOWN"', false)
-                ->assertSee('data-colorway="MULTI"', false)
-                ->assertDontSee('<img', false)->assertDontSee('bg-white/85');
-            $this->assertSame(1, substr_count((string) $dots, ColorNormalizer::PALETTE['multicolor']['css']));
-        }
+        $dots = $this->blade('<x-public-ui.color-dots :options="$options" />', [
+            'options' => [
+                ['feed' => 'notos', 'sku' => 'BLUE', 'colour' => 'White / Blue'],
+                ['feed' => 'notos', 'sku' => 'MULTI', 'colour' => 'Multicolor'],
+                ['feed' => 'notos', 'sku' => 'UNKNOWN', 'colour' => 'Shade 01', 'image_url' => 'https://store.example/item.jpg'],
+            ],
+        ]);
+        $dots->assertSee('background: '.ColorNormalizer::dotSwatch('White'))
+            ->assertSee('data-colorway="UNKNOWN"', false)
+            ->assertSee('data-colorway="MULTI"', false)
+            ->assertDontSee('<img', false)->assertDontSee('bg-white/85');
+        $this->assertSame(1, substr_count((string) $dots, ColorNormalizer::PALETTE['multicolor']['css']));
         $this->blade($template, ['product' => $cards[1]])->assertDontSee('data-colorway=');
         $this->get($solo->detailUrl())->assertOk()->assertViewHas('colorOptions', []);
         $this->get('/ru/product/notos/MAIN')->assertOk()
@@ -207,7 +204,7 @@ class ProductPageTest extends TestCase
             ->assertViewHas('colorOptions', fn (array $rows): bool => count($rows) === 3 && array_column(array_filter($rows, fn (array $row): bool => $row['active']), 'sku') === ['MAIN']);
     }
 
-    public function test_all_swatches_are_visible_and_only_the_selected_colour_is_marked(): void
+    public function test_card_shows_all_swatches_without_a_selected_ring(): void
     {
         $colours = ['White / Red', 'White / Blue', 'Black / Gold', 'Ultramarine', 'Sage', 'Multicolor', '#BADA55'];
         $swatches = ColorNormalizer::colorwaySwatches($colours);
@@ -224,7 +221,7 @@ class ProductPageTest extends TestCase
         $dots = $this->blade('<x-public-ui.color-dots :options="$options" />', ['options' => $options]);
         $this->assertSame(7, substr_count((string) $dots, 'data-colorway='));
         $this->assertSame(1, substr_count((string) $dots, 'aria-current="true"'));
-        $dots->assertSee('outline-offset: 2px')->assertSee('data-colorway="ITEM6"', false);
+        $dots->assertDontSee('outline-offset: 2px')->assertSee('data-colorway="ITEM6"', false);
     }
 
     public function test_variant_matrix_keeps_current_sku_color_and_configuration_across_locales(): void
@@ -239,6 +236,10 @@ class ProductPageTest extends TestCase
 
         foreach (['' => '€60.00', '/ru' => '€60.00', '/ka' => '180.00 ₾'] as $prefix => $price) {
             $page = $this->get($prefix.'/product/notos/CURRENT')->assertOk();
+            $page->assertSeeInOrder([
+                'pdp-single-price', 'data-colorway="CURRENT"', 'aria-current="true"', '<img',
+                'data-colorway="BLUE"', '<img', $prefix === '/ka' ? '300.00 ₾' : '€100.00', 'pdp-variant-select',
+            ], false);
             $this->assertEqualsCanonicalizing(['BLUE', 'CURRENT'], array_column($page->viewData('colorOptions'), 'sku'));
             $this->assertEqualsCanonicalizing(['CURRENT', 'BLUE'], $page->viewData('colorways')->pluck('sku')->all());
             $options = $page->viewData('variantOptions');
@@ -249,6 +250,19 @@ class ProductPageTest extends TestCase
             $this->assertStringEndsWith($prefix.'/product/notos/SMALL', $options[0]['url']);
             $this->assertSame(__('Память и конфигурация'), $page->viewData('variantAxisLabel'));
         }
+    }
+
+    public function test_multi_store_price_precedes_colour_previews_with_the_best_price_per_colour(): void
+    {
+        $group = ['offer_group_key' => 'same-shoe', 'colour' => 'Black', 'model_code' => 'shoes'];
+        $current = $this->product('BLACK', $group);
+        $this->product('SECOND', $group + ['feed' => 'modivo', 'price' => 70, 'cascade_hidden' => true]);
+        $this->product('RED', ['model_code' => 'shoes', 'colour' => 'Red', 'price' => 95, 'offer_min_price' => 65]);
+
+        $this->get($current->detailUrl())->assertOk()->assertSeeInOrder([
+            'pdp-offer-summary', 'data-colorway="BLACK"', 'aria-current="true"', '€70.00',
+            'data-colorway="RED"', '€65.00', 'x-if="hasSizes"',
+        ], false);
     }
 
     public function test_publishing_catalog_refreshes_product_text_variants_and_recommendations(): void
