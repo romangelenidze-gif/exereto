@@ -18,7 +18,7 @@ class GenerateSitemap extends Command
 
     protected $description = 'Generate a localized sitemap index and catalog sitemaps';
 
-    private const PREFIXES = ['', '/ru', '/ka'];
+    private const PREFIXES = ['', '/ru', '/ka', '/el'];
 
     private const HEADER = '<?xml version="1.0" encoding="UTF-8"?>'."\n";
 

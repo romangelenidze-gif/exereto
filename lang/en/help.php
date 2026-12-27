@@ -20,7 +20,7 @@ return [
         'cards' => [
             [
                 'title' => 'Multilingual Search & Filters',
-                'text' => 'Search by brand, category, size, color, and price in English, Russian, or Georgian — no Greek language skills required.',
+                'text' => 'Search by brand, category, size, color, and price in English, Russian, Georgian, or Greek.',
             ],
             [
                 'title' => 'Official Store Prices',

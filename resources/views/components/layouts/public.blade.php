@@ -4,7 +4,7 @@
     $rawPath = trim(isset($canonical) ? (string) parse_url($canonical, PHP_URL_PATH) : request()->path(), '/');
 
     // Снимаем языковой префикс, чтобы построить корректные hreflang-ссылки
-    $basePath = preg_replace('#^(ru|ka)(/|$)#', '', $rawPath) ?? $rawPath;
+    $basePath = preg_replace('#^(ru|ka|el)(/|$)#', '', $rawPath) ?? $rawPath;
     $basePath = trim($basePath, '/');
 
     $isAccountRoute = request()->routeIs([
@@ -40,6 +40,7 @@
         'en' => ($basePath === '' ? $appUrl . '/' : $appUrl . '/' . $basePath) . $pageQuery,
         'ru' => ($basePath === '' ? $appUrl . '/ru' : $appUrl . '/ru/' . $basePath) . $pageQuery,
         'ka' => ($basePath === '' ? $appUrl . '/ka' : $appUrl . '/ka/' . $basePath) . $pageQuery,
+        'el' => ($basePath === '' ? $appUrl . '/el' : $appUrl . '/el/' . $basePath) . $pageQuery,
     ];
 
     // 4. OpenGraph
@@ -47,7 +48,7 @@
     $seoDescription = $description ?? null;
     $seoOgType = $ogType ?? 'website';
     $seoOgImage = $ogImage ?? asset('images/home-banners/hero.webp');
-    $ogLocaleMap = ['en' => 'en_US', 'ru' => 'ru_RU', 'ka' => 'ka_GE'];
+    $ogLocaleMap = ['en' => 'en_US', 'ru' => 'ru_RU', 'ka' => 'ka_GE', 'el' => 'el_GR'];
     $seoOgLocale = $ogLocaleMap[$locale] ?? 'en_US';
 @endphp
 <!DOCTYPE html>
@@ -73,6 +74,7 @@
         <link rel="alternate" hreflang="en" href="{{ $hreflangUrls['en'] }}">
         <link rel="alternate" hreflang="ru" href="{{ $hreflangUrls['ru'] }}">
         <link rel="alternate" hreflang="ka" href="{{ $hreflangUrls['ka'] }}">
+        <link rel="alternate" hreflang="el" href="{{ $hreflangUrls['el'] }}">
         <link rel="alternate" hreflang="x-default" href="{{ $hreflangUrls['en'] }}">
     @endif
 

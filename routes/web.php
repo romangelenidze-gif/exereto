@@ -21,7 +21,7 @@ Route::get('/en/{any?}', function (?string $any = null) {
 
 Route::get('/lang/{locale}', function (string $locale) {
     return redirect()->route($locale === 'en' ? 'home' : $locale.'.home', [], 301);
-})->whereIn('locale', ['en', 'ru', 'ka']);
+})->whereIn('locale', ['en', 'ru', 'ka', 'el']);
 
 // EN — основной язык без префикса
 Route::middleware([SetLocale::class.':en', 'auth.session'])
@@ -37,6 +37,11 @@ Route::prefix('ru')
 Route::prefix('ka')
     ->name('ka.')
     ->middleware([SetLocale::class.':ka', 'auth.session'])
+    ->group(base_path('routes/localized.php'));
+
+Route::prefix('el')
+    ->name('el.')
+    ->middleware([SetLocale::class.':el', 'auth.session'])
     ->group(base_path('routes/localized.php'));
 
 Route::get('/api/brands-index', [HomeController::class, 'brandsIndex'])

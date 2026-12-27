@@ -50,6 +50,20 @@ class ProductPageTest extends TestCase
         ]);
     }
 
+    public function test_greek_product_page_uses_feed_title_and_keeps_language_links_localized(): void
+    {
+        $this->product('EL123', ['name' => 'Ανδρικά παπούτσια Example Classic']);
+        $this->get('/el/product/notos/EL123?size=42')->assertOk()
+            ->assertSee('lang="el"', false)
+            ->assertSee('Ανδρικά παπούτσια Example Classic')
+            ->assertSee('Ελληνικά')
+            ->assertSee('hreflang="el"', false)
+            ->assertSee('/ru/product/notos/EL123?size=42', false)
+            ->assertDontSee('/ru/el/product/', false);
+
+        $this->get('/el/help')->assertOk()->assertSee('Βοήθεια για αγορές και παραδόσεις');
+    }
+
     public function test_authenticated_product_page_cannot_fill_guest_cache_without_login_marker(): void
     {
         $path = $this->product('PRIVATE')->detailUrl();

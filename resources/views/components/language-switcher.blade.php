@@ -5,11 +5,12 @@
         'en' => 'English',
         'ka' => 'ქართული',
         'ru' => 'Русский',
+        'el' => 'Ελληνικά',
     ];
     $current = app()->getLocale();
 
     $rawPath = trim(request()->path(), '/');
-    $cleanPath = preg_replace('#^(ru|ka)(/|$)#', '', $rawPath);
+    $cleanPath = preg_replace('#^(ru|ka|el)(/|$)#', '', $rawPath);
     $queryString = request()->getQueryString();
 @endphp
 

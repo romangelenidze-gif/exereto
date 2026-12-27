@@ -213,7 +213,7 @@ class ProductAutocompleteService
     {
         $rawUrl = trim($rawUrl);
         if ($rawUrl === '') {
-            return url(in_array($locale, ['ru', 'ka'], true) ? '/'.$locale : '/');
+            return url(in_array($locale, ['ru', 'ka', 'el'], true) ? '/'.$locale : '/');
         }
 
         if (preg_match('#^https?://#i', $rawUrl)) {
@@ -229,12 +229,12 @@ class ProductAutocompleteService
             $rel = '/'.ltrim($rawUrl, '/');
         }
 
-        $rel = (string) preg_replace('#^/(?:en|ru|ka)(?=/|\?|$)#i', '', $rel);
+        $rel = (string) preg_replace('#^/(?:en|ru|ka|el)(?=/|\?|$)#i', '', $rel);
         if ($rel === '' || $rel[0] !== '/') {
             $rel = '/'.ltrim($rel, '/');
         }
 
-        if (in_array($locale, ['ru', 'ka'], true)) {
+        if (in_array($locale, ['ru', 'ka', 'el'], true)) {
             return url('/'.$locale.($rel === '/' ? '' : $rel));
         }
 

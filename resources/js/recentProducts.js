@@ -20,7 +20,7 @@ const write = (items) => {
 export const recentProducts = {
     get() {
         const lang = document.documentElement.lang || 'en';
-        const prefix = (lang === 'ru' || lang === 'ka') ? '/' + lang : '';
+        const prefix = ['ru', 'ka', 'el'].includes(lang) ? '/' + lang : '';
         return read().map(item => ({
             ...item,
             url: `${prefix}/product/${encodeURIComponent(item.feed)}/${encodeURIComponent(item.sku)}`,

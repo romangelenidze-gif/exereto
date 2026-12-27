@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\UserAlertPreference;
+use App\Models\UserCategoryAlert;
 use App\Models\UserPushSubscription;
+use App\Services\CurrencyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -27,7 +29,7 @@ class PriceAlertChannelController extends Controller
             $pref->email_enabled = (bool) $validated['email_enabled'];
         }
         if (array_key_exists('telegram_enabled', $validated)) {
-            $pref->telegram_enabled = (bool) $validated['telegram_enabled'] && !empty($pref->telegram_chat_id);
+            $pref->telegram_enabled = (bool) $validated['telegram_enabled'] && ! empty($pref->telegram_chat_id);
         }
         if (array_key_exists('push_enabled', $validated)) {
             $pref->push_enabled = (bool) $validated['push_enabled'];
@@ -36,7 +38,7 @@ class PriceAlertChannelController extends Controller
             $pct = $validated['min_drop_percent'];
             $pref->min_drop_percent = ($pct === null || (int) $pct <= 5) ? null : (int) $pct;
         }
-        if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
+        if (in_array(app()->getLocale(), ['en', 'ru', 'ka', 'el'], true)) {
             $pref->preferred_locale = app()->getLocale();
         }
         $pref->save();
@@ -50,7 +52,7 @@ class PriceAlertChannelController extends Controller
         ]);
     }
 
-    public function saveCategoryAlert(Request $request, \App\Services\CurrencyService $currency): JsonResponse
+    public function saveCategoryAlert(Request $request, CurrencyService $currency): JsonResponse
     {
         $validated = $request->validate([
             'category_slug' => ['required', 'string', 'max:120', 'regex:/^[a-z0-9\-]+$/i'],
@@ -66,7 +68,7 @@ class PriceAlertChannelController extends Controller
             ? round($currency->toEur((float) $validated['max_price']), 2)
             : null;
 
-        $alert = \App\Models\UserCategoryAlert::updateOrCreate(
+        $alert = UserCategoryAlert::updateOrCreate(
             ['user_id' => $user->id, 'category_slug' => $slug],
             [
                 'category_name' => trim((string) ($validated['category_name'] ?? '')) ?: null,
@@ -77,13 +79,13 @@ class PriceAlertChannelController extends Controller
         );
 
         $pref = UserAlertPreference::forUser($user);
-        if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
+        if (in_array(app()->getLocale(), ['en', 'ru', 'ka', 'el'], true)) {
             $pref->preferred_locale = app()->getLocale();
             $pref->save();
         }
 
         $anyChannel = $pref->email_enabled
-            || ($pref->telegram_enabled && !empty($pref->telegram_chat_id))
+            || ($pref->telegram_enabled && ! empty($pref->telegram_chat_id))
             || $pref->push_enabled;
 
         return response()->json([
@@ -94,14 +96,14 @@ class PriceAlertChannelController extends Controller
                 'max_price_eur' => $alert->max_price_eur,
                 'in_stock_only' => $alert->in_stock_only,
             ],
-            'channels_disabled' => !$anyChannel,
+            'channels_disabled' => ! $anyChannel,
         ]);
     }
 
     public function deleteCategoryAlert(Request $request, string $slug): JsonResponse
     {
         $cleanSlug = mb_strtolower(trim($slug));
-        \App\Models\UserCategoryAlert::query()
+        UserCategoryAlert::query()
             ->where('user_id', $request->user()->id)
             ->where('category_slug', $cleanSlug)
             ->delete();
@@ -120,7 +122,7 @@ class PriceAlertChannelController extends Controller
         $token = Str::random(32);
         $pref->telegram_link_token = $token;
         $pref->telegram_link_expires_at = now()->addMinutes(30);
-        if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
+        if (in_array(app()->getLocale(), ['en', 'ru', 'ka', 'el'], true)) {
             $pref->preferred_locale = app()->getLocale();
         }
         $pref->save();
@@ -170,7 +172,7 @@ class PriceAlertChannelController extends Controller
 
         $pref = UserAlertPreference::forUser($user);
         $pref->push_enabled = true;
-        if (in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)) {
+        if (in_array(app()->getLocale(), ['en', 'ru', 'ka', 'el'], true)) {
             $pref->preferred_locale = app()->getLocale();
         }
         $pref->save();
@@ -224,12 +226,12 @@ class PriceAlertChannelController extends Controller
     public function telegramWebhook(Request $request, string $secret): Response
     {
         $expected = (string) config('services.telegram.webhook_secret', '');
-        if ($expected === '' || !hash_equals($expected, $secret)) {
+        if ($expected === '' || ! hash_equals($expected, $secret)) {
             return response('Forbidden', 403);
         }
 
         $message = $request->input('message');
-        if (!is_array($message)) {
+        if (! is_array($message)) {
             return response('OK', 200);
         }
 
@@ -258,7 +260,7 @@ class PriceAlertChannelController extends Controller
                 $pref->telegram_link_expires_at = null;
                 $pref->save();
 
-                $replyLocale = in_array($pref->preferred_locale, ['en', 'ru', 'ka'], true) ? $pref->preferred_locale : 'ru';
+                $replyLocale = in_array($pref->preferred_locale, ['en', 'ru', 'ka', 'el'], true) ? $pref->preferred_locale : 'ru';
                 $reply = __(
                     "✅ Telegram подключён к Exereto!\nМы пришлём уведомление сюда, как только снизится цена на отслеживаемые товары.\nДля отключения отправьте /stop.",
                     [],

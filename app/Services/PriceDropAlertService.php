@@ -87,7 +87,7 @@ class PriceDropAlertService
                 : null;
             $effectiveMinPct = $userCustomPct ?? $defaultMinDropPct;
 
-            $locale = in_array($pref->preferred_locale, ['en', 'ru', 'ka'], true)
+            $locale = in_array($pref->preferred_locale, ['en', 'ru', 'ka', 'el'], true)
                 ? $pref->preferred_locale
                 : 'ru';
 
@@ -445,7 +445,7 @@ class PriceDropAlertService
     private function localizedPathUrl(string $path, string $locale): string
     {
         $base = rtrim((string) config('app.url', 'https://exereto.com'), '/');
-        $prefix = in_array($locale, ['ru', 'ka'], true) ? '/'.$locale : '';
+        $prefix = in_array($locale, ['ru', 'ka', 'el'], true) ? '/'.$locale : '';
 
         return $base.$prefix.'/'.ltrim($path, '/');
     }

@@ -9,10 +9,11 @@
         'en' => 'English',
         'ka' => 'ქართული',
         'ru' => 'Русский',
+        'el' => 'Ελληνικά',
     ];
 
     $rawPath = trim(request()->path(), '/');
-    $cleanPath = preg_replace('#^(ru|ka)(/|$)#', '', $rawPath);
+    $cleanPath = preg_replace('#^(ru|ka|el)(/|$)#', '', $rawPath);
     $queryString = request()->getQueryString();
 @endphp
 
@@ -72,7 +73,7 @@
                 <div class="text-[12px] font-semibold uppercase tracking-wider text-[#6e6e73]">
                     {{ __('Язык') }}
                 </div>
-                <div class="grid grid-cols-3 gap-2">
+                <div class="grid grid-cols-2 gap-2">
                     @foreach($languages as $code => $name)
                         @php
                             $prefix = $code === 'en' ? '' : '/' . $code;

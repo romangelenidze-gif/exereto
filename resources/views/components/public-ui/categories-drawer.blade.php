@@ -4,14 +4,14 @@
     $currentLocale = app()->getLocale();
 
     $drawerCategoryLabels = [
-        'sales-offers' => ['ru' => 'Скидки',             'en' => 'Sale',            'ka' => 'ფასდაკლებები'],
-        'clothing'     => ['ru' => 'Одежда',             'en' => 'Clothing',        'ka' => 'ტანსაცმელი'],
-        'shoes'        => ['ru' => 'Обувь',              'en' => 'Shoes',           'ka' => 'ფეხსაცმელი'],
-        'accessories'  => ['ru' => 'Аксессуары',         'en' => 'Accessories',     'ka' => 'აქსესუარები'],
-        'beauty'       => ['ru' => 'Красота и здоровье', 'en' => 'Beauty & Health', 'ka' => 'სილამაზე და ჯანმრთელობა'],
-        'toys'         => ['ru' => 'Игрушки и хобби',    'en' => 'Toys & Hobbies',  'ka' => 'სათამაშოები და ჰობი'],
-        'baby-mom'     => ['ru' => 'Малышам и мамам',    'en' => 'Baby & Mom',      'ka' => 'ჩვილი და დედა'],
-        'tech'         => ['ru' => 'Техника и гейминг',  'en' => 'Tech & Gaming',   'ka' => 'ტექნიკა და გეიმინგი'],
+        'sales-offers' => ['ru' => 'Скидки',             'en' => 'Sale',            'ka' => 'ფასდაკლებები', 'el' => 'Προσφορές'],
+        'clothing'     => ['ru' => 'Одежда',             'en' => 'Clothing',        'ka' => 'ტანსაცმელი', 'el' => 'Ρούχα'],
+        'shoes'        => ['ru' => 'Обувь',              'en' => 'Shoes',           'ka' => 'ფეხსაცმელი', 'el' => 'Παπούτσια'],
+        'accessories'  => ['ru' => 'Аксессуары',         'en' => 'Accessories',     'ka' => 'აქსესუარები', 'el' => 'Αξεσουάρ'],
+        'beauty'       => ['ru' => 'Красота и здоровье', 'en' => 'Beauty & Health', 'ka' => 'სილამაზე და ჯანმრთელობა', 'el' => 'Ομορφιά & Υγεία'],
+        'toys'         => ['ru' => 'Игрушки и хобби',    'en' => 'Toys & Hobbies',  'ka' => 'სათამაშოები და ჰობი', 'el' => 'Παιχνίδια & Χόμπι'],
+        'baby-mom'     => ['ru' => 'Малышам и мамам',    'en' => 'Baby & Mom',      'ka' => 'ჩვილი და დედა', 'el' => 'Μωρό & Μαμά'],
+        'tech'         => ['ru' => 'Техника и гейминг',  'en' => 'Tech & Gaming',   'ka' => 'ტექნიკა და გეიმინგი', 'el' => 'Τεχνολογία & Gaming'],
     ];
 
     $treeByGender = app(\App\Services\FeedCategoryTiles::class)->getTreeByGender();

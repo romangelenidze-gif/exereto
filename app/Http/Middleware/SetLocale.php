@@ -8,7 +8,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class SetLocale
 {
-    private const SUPPORTED = ['en', 'ru', 'ka'];
+    private const SUPPORTED = ['en', 'ru', 'ka', 'el'];
 
     public function handle(Request $request, Closure $next, string $locale = 'en'): Response
     {

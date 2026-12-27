@@ -46,8 +46,8 @@ class SitemapTest extends TestCase
             }
         }
         $this->assertSame($urls, array_unique($urls));
-        $this->assertCount(6, array_filter($urls, fn (string $url): bool => str_contains($url, '/product/')));
-        foreach (['', '/ru', '/ka'] as $prefix) {
+        $this->assertCount(8, array_filter($urls, fn (string $url): bool => str_contains($url, '/product/')));
+        foreach (['', '/ru', '/ka', '/el'] as $prefix) {
             $this->assertContains(url($prefix.'/brand/ray-ban'), $urls);
             $this->assertNotContains(url($prefix.'/brand/nike'), $urls);
             $this->assertNotContains(url($prefix.'/category/empty'), $urls);
@@ -92,7 +92,7 @@ class SitemapTest extends TestCase
             $xml = file_get_contents(public_path(basename((string) $index->sitemap[0]->loc)));
             $this->assertStringNotContainsString('/product/demo/RESTOCK', $xml);
             foreach (['boots', 'kids', 'sales-offers'] as $slug) {
-                $this->assertSame($available ? 3 : 0, substr_count($xml, '/category/'.$slug.'</loc>'));
+                $this->assertSame($available ? 4 : 0, substr_count($xml, '/category/'.$slug.'</loc>'));
             }
         }
     }
@@ -107,12 +107,12 @@ class SitemapTest extends TestCase
             ], $ids));
         }
 
-        foreach ([0 => 6003, 1 => 3] as $limit => $expected) {
+        foreach ([0 => 8004, 1 => 4] as $limit => $expected) {
             $this->artisan('sitemap:generate', $limit ? ['--limit' => $limit] : [])->assertSuccessful();
             $index = simplexml_load_file(public_path('sitemap.xml'));
             $xml = file_get_contents(public_path(basename((string) $index->sitemap[0]->loc)));
             $this->assertSame($expected, substr_count($xml, '/product/'));
-            $this->assertSame(3, substr_count($xml, '/product/demo/item-2001</loc>'));
+            $this->assertSame(4, substr_count($xml, '/product/demo/item-2001</loc>'));
         }
     }
 

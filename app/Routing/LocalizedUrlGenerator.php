@@ -6,7 +6,7 @@ use Illuminate\Routing\UrlGenerator;
 
 class LocalizedUrlGenerator extends UrlGenerator
 {
-    private const PREFIXED_LOCALES = ['ru', 'ka'];
+    private const PREFIXED_LOCALES = ['ru', 'ka', 'el'];
 
     public function route($name, $parameters = [], $absolute = true)
     {
@@ -15,10 +15,10 @@ class LocalizedUrlGenerator extends UrlGenerator
 
         if (
             in_array($locale, self::PREFIXED_LOCALES, true)
-            && !str_starts_with($routeName, $locale . '.')
-            && $this->routes->hasNamedRoute($locale . '.' . $routeName)
+            && ! str_starts_with($routeName, $locale.'.')
+            && $this->routes->hasNamedRoute($locale.'.'.$routeName)
         ) {
-            $routeName = $locale . '.' . $routeName;
+            $routeName = $locale.'.'.$routeName;
         }
 
         return parent::route($routeName, $parameters, $absolute);

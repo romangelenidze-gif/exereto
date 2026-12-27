@@ -41,7 +41,7 @@ class UserAlertPreference extends Model
             'telegram_enabled' => false,
             'push_enabled' => false,
             'unsubscribe_token' => Str::random(48),
-            'preferred_locale' => in_array(app()->getLocale(), ['en', 'ru', 'ka'], true)
+            'preferred_locale' => in_array(app()->getLocale(), ['en', 'ru', 'ka', 'el'], true)
                 ? app()->getLocale()
                 : 'ru',
         ];

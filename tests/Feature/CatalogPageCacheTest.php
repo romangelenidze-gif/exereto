@@ -104,7 +104,8 @@ class CatalogPageCacheTest extends TestCase
         $tiles = $this->tiles($index);
         $base = $tiles->productsQuery(['slug' => 'coats', 'mode' => 'category', 'category_id' => 1]);
         DB::enableQueryLog();
-        foreach (['en' => 'Jacket Sport', 'ru' => 'Куртка Sport', 'ka' => 'ქურთუკი Sport'] as $locale => $title) {
+        config(['services.gemini.georgian_titles' => true]);
+        foreach (['en' => 'Jacket Sport', 'ru' => 'Куртка Sport', 'ka' => 'ქურთუკი Sport', 'el' => 'ΜΠΟΥΦΑΝ Sport'] as $locale => $title) {
             app()->setLocale($locale);
             [$cards, $total] = $tiles->paginateGroupedCards($base, 'relevance', 1, 24, 'cat:coats', 2);
             $this->assertSame(50, $total);

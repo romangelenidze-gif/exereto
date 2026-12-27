@@ -748,7 +748,7 @@ trait BuildsCategoryTree
             $base = $this->productsQuery($tile);
             $filtered = $this->applyUserFilters($base, []);
 
-            foreach (['en', 'ru', 'ka'] as $loc) {
+            foreach (['en', 'ru', 'ka', 'el'] as $loc) {
                 app()->setLocale($loc);
                 $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$slug}:{$defaultFilterHash}", $nextVersion);
             }
