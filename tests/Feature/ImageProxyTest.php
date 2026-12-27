@@ -12,6 +12,24 @@ class ImageProxyTest extends TestCase
     /** @var array<int, string> */
     private array $proxyUrlsToClean = [];
 
+    public function test_moustakas_cards_and_gallery_use_originals_when_the_resize_endpoint_fails(): void
+    {
+        $proxy = app(ImageProxyService::class);
+        $host = 'https://www.moustakastoys.gr';
+        $file = '/files/products/401940010200/401940010200.jpg';
+        foreach (['/images/800x800/1/jpg', '/images/800x800/jpg'] as $resize) {
+            $source = $host.$resize.$file;
+            $this->assertSame([$host.$file, $source], $proxy->candidateDownloadUrls($source));
+            $this->assertNull(ImageProxyService::cachedCardUrl($source));
+            foreach (['card', 'pdp', 'chip'] as $preset) {
+                $this->assertSame($host.$file, ImageProxyService::url($source, $preset));
+            }
+        }
+
+        $other = 'https://example.org/images/800x800/jpg'.$file;
+        $this->assertSame([$other], $proxy->candidateDownloadUrls($other));
+    }
+
     public function test_rejects_oversized_images_before_resizing_even_when_compressed_to_a_small_file(): void
     {
         ob_start();

@@ -364,7 +364,7 @@
         'title' => (string) $title,
         'price' => $currency->format($recentPriceEur),
         'discount' => (int) ($product->discount_percent ?? 0),
-        'image' => (string) ($product->image_url ?? ''),
+        'image' => \App\Services\ImageProxyService::url($product->image_url, 'card'),
     ];
 @endphp
 <script id="exereto-recent-product" type="application/json">{!! json_encode($recentProduct, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) !!}</script>

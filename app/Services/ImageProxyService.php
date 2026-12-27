@@ -77,6 +77,13 @@ class ImageProxyService
             return $raw;
         }
 
+        $original = self::moustakasOriginal($raw);
+        if ($original !== null) {
+            self::enqueueForWarming($preset, $raw, $hash);
+
+            return $original;
+        }
+
         if (app()->runningUnitTests()) {
             $encoded = self::base64UrlEncode($raw);
             $sig = self::sign($preset, $raw);
@@ -87,6 +94,15 @@ class ImageProxyService
         self::enqueueForWarming($preset, $raw, $hash);
 
         return $raw;
+    }
+
+    private static function moustakasOriginal(string $url): ?string
+    {
+        if (preg_match('~^https?://((?:www\.)?moustakastoys\.gr)/images/\d+x\d+/(?:1/)?jpg/(files/products/[\w-]+/[\w.-]+\.jpe?g(?:\?[^#]*)?)$~iD', $url, $matches)) {
+            return 'https://'.$matches[1].'/'.$matches[2];
+        }
+
+        return null;
     }
 
     public static function isDeniedHost(string $host): bool
@@ -291,6 +307,11 @@ class ImageProxyService
      */
     public function candidateDownloadUrls(string $url): array
     {
+        $original = self::moustakasOriginal($url);
+        if ($original !== null) {
+            return [$original, $url];
+        }
+
         $candidates = [];
         if (preg_match('#^(https?://images\.e-shop\.gr/images/[A-Z0-9_-]+/)([^/]+)$#i', $url, $m)) {
             $candidates[] = $m[1].'BIG/'.$m[2];
