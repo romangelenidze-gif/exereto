@@ -4,6 +4,8 @@ export function productColorways() {
     return {
         expanded: false,
         overflow: false,
+        first: 0,
+        capacity: Infinity,
 
         init() {
             this.$nextTick(() => {
@@ -16,6 +18,7 @@ export function productColorways() {
                 }
                 if (saved?.path === location.pathname) {
                     this.$refs.strip.scrollLeft = saved.left;
+                    this.first = saved.first ?? 0;
                 }
                 this.measure();
                 this.expanded = this.overflow && saved?.path === location.pathname && saved.expanded;
@@ -23,15 +26,33 @@ export function productColorways() {
         },
 
         measure() {
-            if (this.expanded) return;
             const strip = this.$refs.strip;
-            this.overflow = strip.scrollWidth > strip.clientWidth;
             const selected = strip.querySelector('[aria-current="true"]');
+            const style = getComputedStyle(strip);
+            if (style.display === 'grid') {
+                const count = strip.children.length;
+                const index = Array.from(strip.children).indexOf(selected);
+                this.capacity = style.gridTemplateColumns.split(' ').length;
+                this.overflow = count > this.capacity;
+                const lastStart = Math.min(index, count - this.capacity);
+                this.first = Math.max(0, index - this.capacity + 1, Math.min(this.first, lastStart));
+                if (!this.overflow) this.expanded = false;
+                return;
+            }
+
+            this.first = 0;
+            this.capacity = Infinity;
+            if (this.expanded) return;
+            this.overflow = strip.scrollWidth > strip.clientWidth;
             if (!selected || !this.overflow) return;
             const bounds = strip.getBoundingClientRect();
             const item = selected.getBoundingClientRect();
             if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
             if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
+        },
+
+        inRow(index) {
+            return index >= this.first && index < this.first + this.capacity;
         },
 
         toggle() {
@@ -44,7 +65,7 @@ export function productColorways() {
             if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             try {
                 sessionStorage.setItem(storageKey, JSON.stringify({
-                    path: link.pathname, left: this.$refs.strip.scrollLeft, expanded: this.expanded,
+                    path: link.pathname, left: this.$refs.strip.scrollLeft, expanded: this.expanded, first: this.first,
                 }));
             } catch {
                 // Navigation still works without storage.

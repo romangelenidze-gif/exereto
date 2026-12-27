@@ -9,7 +9,8 @@
                 <span x-show="expanded">{{ __('Свернуть') }}</span>
             </button>
         </div>
-        <div x-ref="strip" class="flex gap-2 overflow-x-auto no-scrollbar" :class="{ 'flex-wrap': expanded }" @click="remember($event)">
+        <div x-ref="strip" class="flex gap-2 overflow-x-auto no-scrollbar lg:grid lg:grid-cols-[repeat(auto-fill,minmax(88px,1fr))]"
+             :class="{ 'flex-wrap': expanded }" @click="remember($event)">
             @foreach($colorways as $item)
                 @php
                     $selected = $item->sku === $product->sku;
@@ -17,6 +18,7 @@
                     $previewPrice = $selected ? $photoPrice : $currency->format((float) ($item->offer_min_price ?: $item->price));
                 @endphp
                 <a href="{{ route('feed-product.show', ['feed' => $item->feed, 'sku' => $item->sku], false) }}" data-colorway="{{ $item->sku }}"
+                   :class="{ 'lg:hidden': !expanded && !inRow({{ $loop->index }}) }"
                    @if($selected) aria-current="true" @endif
                    class="flex flex-col shrink-0 min-w-20 sm:min-w-[88px] rounded-lg border p-1 bg-white text-[#1d1d1f] focus-visible:outline-offset-[-3px] {{ $selected ? 'border-[#1d1d1f] ring-1 ring-inset ring-[#1d1d1f]' : 'border-black/20 hover:border-black/70' }}">
                     <span class="relative block h-20 sm:h-24 bg-[#f7f7f7] rounded overflow-hidden">

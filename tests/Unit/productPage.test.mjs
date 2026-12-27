@@ -1,7 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { productGallery } from '../../resources/js/alpine/productGallery.js';
+import { productColorways } from '../../resources/js/alpine/productColorways.js';
 import { storeOffers } from '../../resources/js/alpine/storeOffers.js';
+
+test('desktop colorways fit whole columns and keep the selected preview in the same row', t => {
+    const view = productColorways();
+    const children = Array.from({ length: 7 }, () => ({}));
+    let selected = children[4];
+    const style = { display: 'grid', gridTemplateColumns: Array(6).fill('91px').join(' ') };
+    const original = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => style;
+    t.after(() => {
+        if (original) globalThis.getComputedStyle = original;
+        else delete globalThis.getComputedStyle;
+    });
+    view.$refs = { strip: { children, querySelector: () => selected } };
+    const visible = () => children.filter((_, i) => view.inRow(i));
+    view.measure();
+    assert.equal(view.overflow, true);
+    assert.deepEqual(visible(), children.slice(0, 6));
+    selected = children[6];
+    view.measure();
+    assert.equal(view.first, 1);
+    assert.equal(view.inRow(6), true);
+    selected = children[3];
+    view.measure();
+    assert.equal(view.first, 1);
+    style.gridTemplateColumns += ' 91px';
+    view.measure();
+    assert.equal(view.overflow, false);
+    assert.equal(view.first, 0);
+});
 
 function gallery(mobile = true, reduced = true) {
     globalThis.matchMedia = query => ({ matches: query.includes('max-width') ? mobile : reduced });
