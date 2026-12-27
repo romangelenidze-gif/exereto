@@ -52,7 +52,7 @@
     class="pdp-offers flex flex-col gap-5"
 >
     {{-- Главный блок цены --}}
-    <div class="pdp-price-summary space-y-1">
+    <div class="pdp-price-summary">
         <div class="pdp-offer-summary apple-pdp-price-row">
             <span class="apple-pdp-price tabular-nums">
                 <template x-if="showFromPrefix && locale !== 'ka'">
@@ -68,7 +68,7 @@
                 <span class="apple-pdp-price-old tabular-nums" x-text="activeOffer.old_price_formatted"></span>
             </template>
 
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
+            <span class="inline-flex self-center items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                 <span>{{ $labels['in_stores'] }}</span>
             </span>

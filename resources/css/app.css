@@ -1063,6 +1063,12 @@ html .pswp {
     color: var(--apple-text-primary);
 }
 
+.pdp-price-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
 .apple-pdp-price-row {
     display: flex;
     flex-wrap: wrap;

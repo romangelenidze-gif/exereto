@@ -280,7 +280,7 @@
                     @include('public.partials.product-variants')
                 </x-public-ui.store-offers-box>
             @else
-                <div class="pdp-single-price pdp-price-summary space-y-1">
+                <div class="pdp-single-price pdp-price-summary">
                     <div class="apple-pdp-price-row">
                         <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
                         @if($product->old_price)
