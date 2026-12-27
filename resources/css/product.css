@@ -45,8 +45,8 @@
     .pdp-stage img.is-portrait { width: auto; height: 100%; }
     .pdp-stage img.is-square { border-radius: 0; }
     .pdp-stage > span.pointer-events-none, .pdp-frame .pdp-thumbs,
-    .apple-pdp .apple-pdp-price-row, .apple-pdp .pdp-offer-summary,
-    .apple-pdp .pdp-single-price:not(:has(p)) { display: none; }
+    .apple-pdp .apple-pdp-price-row,
+    .apple-pdp .pdp-price-summary:not(:has(p)) { display: none; }
     .apple-pdp .apple-pdp-badge { top: 5%; left: 5%; }
     .pdp-frame .pdp-tools { top: 5%; right: 5%; gap: 10px; }
     .pdp-photo-price {

@@ -1141,6 +1141,12 @@ html .pswp {
 }
 
 .apple-pdp-size {
+    display: grid;
+    place-items: center;
+    min-height: 2.75rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
     padding: 0.625rem 0.25rem;
     text-align: center;
     font-size: 0.875rem;
@@ -1149,6 +1155,21 @@ html .pswp {
     background-color: #ffffff;
     border: 1px solid var(--apple-border);
     border-radius: 0.75rem;
+}
+
+button.apple-pdp-size {
+    cursor: pointer;
+}
+
+button.apple-pdp-size:hover {
+    border-color: var(--apple-text-primary);
+}
+
+.apple-pdp-size.is-selected,
+.apple-pdp-size[aria-pressed="true"] {
+    background-color: var(--apple-text-primary);
+    border-color: var(--apple-text-primary);
+    color: #fff;
 }
 
 .apple-pdp-size.is-out {

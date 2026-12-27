@@ -9,7 +9,7 @@
     $offersCount = count($offers);
 
     $allSizes = \App\Services\OfferSizeResolver::cleanSizeLabels($allSizes);
-    $hasSizes = count($allSizes) >= 2 || !empty(array_filter(array_column($offers, 'alternatives')));
+    $hasSizes = $allSizes !== [];
 
     $offers = array_map(static function (array $o) use ($hasSizes): array {
         $o['sizes'] = \App\Services\OfferSizeResolver::cleanSizeLabels((array) ($o['sizes'] ?? []));
@@ -22,9 +22,6 @@
         'in_stores' => __('в :count магазинах', ['count' => $offersCount]),
         'available_in' => __('Доступно в :count магазинах', ['count' => $offersCount]),
         'from' => __('от'),
-        'select_size' => __('Выберите размер'),
-        'clear_size' => __('Все'),
-        'buy_on' => __('Купить на '),
         'buy_on_store' => __('Купить на :store'),
         'go_store' => __('В магазин'),
         'best_price' => __('Лучшая цена'),
@@ -52,10 +49,10 @@
         locale: @js($locale),
         t: @js($labels),
     })"
-    class="pdp-offers space-y-5"
+    class="pdp-offers flex flex-col gap-5"
 >
     {{-- Главный блок цены --}}
-    <div class="space-y-1">
+    <div class="pdp-price-summary space-y-1">
         <div class="pdp-offer-summary apple-pdp-price-row">
             <span class="apple-pdp-price tabular-nums">
                 <template x-if="showFromPrefix && locale !== 'ka'">
@@ -87,38 +84,14 @@
 
     {{ $slot }}
 
-    {{-- Объединённая полоса размеров (только если в группе 2+ реальных размера) --}}
-    <template x-if="hasSizes">
-        <div class="space-y-2">
-            <div class="flex items-center justify-between text-xs">
-                <span class="font-semibold text-[#1d1d1f]" x-text="t.select_size"></span>
-                <button type="button"
-                        x-show="selectedSize"
-                        x-cloak
-                        @click="toggleSize(null)"
-                        class="text-[#0066cc] hover:underline font-medium cursor-pointer"
-                        x-text="t.clear_size"></button>
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-                <template x-for="sz in allSizes" :key="sz">
-                    <button type="button"
-                            @click="toggleSize(sz)"
-                            :class="selectedSize === sz
-                                ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
-                                : 'bg-white text-[#1d1d1f] border-black/15 hover:border-black/40'"
-                            class="min-w-[42px] h-9 px-3 rounded-xl border text-[13px] font-medium transition-all cursor-pointer tabular-nums"
-                            x-text="sz"></button>
-                </template>
-            </div>
-        </div>
-    </template>
+    <x-public-ui.product-sizes :sizes="$allSizes" selectable />
 
     {{-- Главная кнопка CTA (динамически переключается на лучший магазин под выбранный размер) --}}
-    <div>
+    <div class="apple-pdp-actions">
         <a :href="activeOffer.outbound_url"
            target="_blank"
            rel="sponsored nofollow noopener noreferrer"
-           class="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#0066cc] hover:bg-[#0055b3] text-white text-[15px] font-semibold transition-colors shadow-xs">
+           class="apple-btn-primary gap-2">
             <span x-text="t.buy_on_store.replace(':store', activeOffer.store_name)"></span>
             <span class="opacity-80">&middot;</span>
             <span class="tabular-nums" x-text="activeOffer.price_formatted"></span>

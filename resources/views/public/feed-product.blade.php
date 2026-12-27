@@ -280,7 +280,7 @@
                     @include('public.partials.product-variants')
                 </x-public-ui.store-offers-box>
             @else
-                <div class="pdp-single-price space-y-1">
+                <div class="pdp-single-price pdp-price-summary space-y-1">
                     <div class="apple-pdp-price-row">
                         <span class="apple-pdp-price tabular-nums">{{ $currency->format((float) $product->price) }}</span>
                         @if($product->old_price)
@@ -296,25 +296,7 @@
 
                 @include('public.partials.product-variants')
 
-                <!-- Размеры -->
-                @if(!empty($product->sizes))
-                    <div>
-                        <p class="apple-pdp-label">{{ __('Размеры в наличии') }}</p>
-                        <div class="apple-pdp-sizes" x-data="{ catalogSize: new URLSearchParams(location.hash.slice(1)).get('size') }">
-                            @foreach($product->sizes as $size)
-                                @php
-                                    $rawSize = is_array($size) ? ($size['size'] ?? $size['name'] ?? $size['value'] ?? $size['label'] ?? null) : $size;
-                                    $normSize = is_scalar($rawSize) ? \App\Services\Feeds\SpecNormalizer::normalizeClothingSize((string) $rawSize) : null;
-                                @endphp
-                                @if($normSize !== null)
-                                    @php $soldOut = !$product->in_stock || (isset($size['stock']) && (int) $size['stock'] <= 0); @endphp
-                                    <span class="apple-pdp-size @if($soldOut) is-out @endif"
-                                          @unless($soldOut) :style="catalogSize === @js($normSize) ? { outline: '2px solid #0066cc', outlineOffset: '2px' } : {}" @endunless>{{ $normSize }}</span>
-                                @endif
-                            @endforeach
-                        </div>
-                    </div>
-                @endif
+                <x-public-ui.product-sizes :sizes="$product->sizes ?? []" :in-stock="$product->in_stock" />
 
                 @if($isUnavailable)
                     <div class="rounded-2xl bg-amber-50/80 border border-amber-200/70 px-4 py-3 text-sm text-[#1d1d1f] space-y-1.5">

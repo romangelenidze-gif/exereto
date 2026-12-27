@@ -261,7 +261,7 @@ class ProductPageTest extends TestCase
 
         $this->get($current->detailUrl())->assertOk()->assertSeeInOrder([
             'pdp-offer-summary', 'data-colorway="BLACK"', 'aria-current="true"', '€70.00',
-            'data-colorway="RED"', '€65.00', 'x-if="hasSizes"',
+            'data-colorway="RED"', '€65.00', 'apple-pdp-actions',
         ], false);
         $this->get('/product/notos/RED')->assertOk()->assertSeeInOrder([
             'pdp-single-price', 'data-colorway="BLACK"', 'data-colorway="RED"', 'aria-current="true"',
@@ -431,8 +431,9 @@ class ProductPageTest extends TestCase
 
     public function test_single_store_displays_numeric_and_named_sizes(): void
     {
-        $product = $this->product('SINGLE', ['sizes' => [38, ['label' => 'XL']]]);
-        $this->get($product->detailUrl())->assertOk()->assertSee('>38</span>', false)->assertSee('>XL</span>', false);
+        $product = $this->product('SINGLE', ['sizes' => [38, ['label' => 'XL'], ['size' => '39⅓', 'stock' => 0]]]);
+        $this->get($product->detailUrl())->assertOk()
+            ->assertSeeInOrder([__('Размеры в наличии'), 'apple-pdp-sizes', '>38</span>', '>XL</span>', 'apple-pdp-size is-out', '>39 1/3</span>'], false);
     }
 
     public function test_group_metadata_uses_the_leader_while_each_store_keeps_its_own_tracking_url(): void
@@ -444,6 +445,7 @@ class ProductPageTest extends TestCase
         $this->product('SOLD', $group + ['feed' => 'answear', 'price' => 10, 'in_stock' => false, 'cascade_hidden' => true]);
 
         $page = $this->get('/ru/product/modivo/SECOND')->assertOk();
+        $page->assertSeeInOrder(['Размеры в наличии', 'apple-pdp-sizes', '>S</button>', '>M</button>', '>XL</button>', 'apple-pdp-actions'], false);
         $offers = $page->viewData('storeOffers');
         $this->assertSame(['modivo', 'notos', 'answear'], array_column($offers, 'feed'));
         $this->assertSame([true, false, false], array_column($offers, 'is_best_price'));
