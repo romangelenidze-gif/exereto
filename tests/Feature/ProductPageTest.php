@@ -51,6 +51,20 @@ class ProductPageTest extends TestCase
         ]);
     }
 
+    public function test_fast_product_probe_stays_private_and_out_of_slow_events(): void
+    {
+        $this->product('FAST');
+        $id = bin2hex(random_bytes(16));
+        $path = '/ru/product/notos/FAST';
+        Cache::put('pdp:pending:'.$id, $path, 90);
+        $this->get($path.'?_probe='.$id, ['X-Exereto-Probe' => $id])->assertOk();
+        SystemMonitorService::recordSlowRequest(request(), 200, 125);
+        $this->assertArrayHasKey('render', Cache::pull('pdp:result:'.$id));
+        SystemMonitorService::recordSlowRequest(request(), 200, 125);
+        $this->assertFalse(Cache::has('pdp:result:'.$id));
+        $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
+    }
+
     public function test_slow_product_report_breaks_down_the_request_without_logging_query_parameters(): void
     {
         $this->product('PROFILE');

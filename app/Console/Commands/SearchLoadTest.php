@@ -5,12 +5,16 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 class SearchLoadTest extends Command
 {
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
+        {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
         {--storefront : Include homepage, brand and category pages}';
 
     protected $description = 'Measure catalog HTTP latency on APP_URL with bounded concurrency';
@@ -26,6 +30,9 @@ class SearchLoadTest extends Command
         }
 
         $base = rtrim((string) config('app.url'), '/');
+        if ($this->option('pdp-at') !== null) {
+            return $this->replayProducts($base, $runs, $limit);
+        }
         $paths = $this->option('storefront')
             ? ['/ka', '/ka/brand/adidas', '/ka/category/sales-offers', '/ka/product-search?q=nike']
             : ['/api/autocomplete?q=ad', '/product-search?q=adidas', '/api/autocomplete?q=ip'];
@@ -72,5 +79,66 @@ class SearchLoadTest extends Command
         $this->info(sprintf('Total=%d Failed=%d Duration=%.2fs', $runs * count($paths), array_sum($failures), (hrtime(true) - $start) / 1e9));
 
         return array_sum($failures) === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function replayProducts(string $base, int $runs, int $limit): int
+    {
+        $at = (string) $this->option('pdp-at');
+        if ($runs > 5 || $this->option('storefront') || ! preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $at)) {
+            $this->error('Use --pdp-at="YYYY-MM-DD HH:MM:SS" alone with 1-5 repetitions.');
+
+            return self::INVALID;
+        }
+        $paths = DB::table('system_slow_events')->where('type', 'request')->where('created_at', $at)
+            ->where('signature', 'like', 'GET /%product/%')->pluck('signature')
+            ->filter(static fn (string $s): bool => (bool) preg_match('~^GET /(?:(?:ka|el|ru|en)/)?product/[a-z0-9-]+/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$~D', $s))
+            ->map(static fn (string $s): string => substr($s, 4))->unique()->take(4)->values()->all();
+        if (! $paths) {
+            $this->error('No matching product requests at this timestamp.');
+
+            return self::FAILURE;
+        }
+        $failed = 0;
+        $profiles = 0;
+        $this->line('Host='.parse_url($base, PHP_URL_HOST)." Runs={$runs} Concurrency={$limit}");
+        for ($round = 1; $round <= $runs; $round++) {
+            $probes = [];
+            foreach ($paths as $path) {
+                $id = bin2hex(random_bytes(16));
+                Cache::put('pdp:pending:'.$id, $path, 90);
+                $probes[$path] = $id;
+            }
+            $responses = Http::pool(static function (Pool $pool) use ($base, $probes): void {
+                foreach ($probes as $path => $id) {
+                    $pool->as($path)->connectTimeout(3)->timeout(12)->withoutRedirecting()
+                        ->withHeaders(['X-Exereto-Probe' => $id])->get($base.$path, ['_probe' => $id]);
+                }
+            }, $limit);
+            $deadline = hrtime(true) + 2_000_000_000;
+            foreach ($responses as $path => $response) {
+                $id = $probes[$path];
+                if (! $response instanceof Response || ! $response->ok()) {
+                    $failed++;
+                    $this->warn($path.' HTTP='.($response instanceof Response ? $response->status() : 'connection error'));
+
+                    continue;
+                }
+                $stats = $response->handlerStats();
+                $result = 'pdp:result:'.$id;
+                while (! Cache::has($result) && hrtime(true) < $deadline) {
+                    Sleep::for(40)->milliseconds();
+                }
+                $profile = Cache::pull($result);
+                $profiles += (int) is_array($profile);
+                $this->line(sprintf('Run=%d %s TTFB=%s Total=%s StagesMs=%s', $round, $path,
+                    isset($stats['starttransfer_time']) ? round($stats['starttransfer_time'] * 1000).'ms' : '-',
+                    isset($stats['total_time']) ? round($stats['total_time'] * 1000).'ms' : '-',
+                    $profile ? json_encode($profile) : 'unavailable'));
+            }
+        }
+        $total = $runs * count($paths);
+        $this->line("Total={$total} Failed={$failed} Profiles={$profiles}");
+
+        return $profiles === $total ? self::SUCCESS : self::FAILURE;
     }
 }

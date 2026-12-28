@@ -16,6 +16,7 @@ use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -65,6 +66,27 @@ class ProductionMaintenanceTest extends TestCase
             ->doesntExpectOutputToContain('private')
             ->doesntExpectOutputToContain('/old')
             ->assertSuccessful();
+    }
+
+    public function test_replay_only_uses_product_routes_and_collects_each_profile(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        $at = now()->toDateTimeString();
+        foreach (['/ka/product/demo/ABC', '/ru/product/demo/DEF', '/product/demo/..', '/product/demo/A?x=1', '/admin'] as $path) {
+            DB::table('system_slow_events')->insert(['type' => 'request', 'signature' => 'GET '.$path,
+                'created_at' => $at, 'duration_ms' => 2100]);
+        }
+        Http::fake(function (Request $request) {
+            $id = $request->header('X-Exereto-Probe')[0];
+            $this->assertSame(parse_url($request->url(), PHP_URL_PATH), Cache::pull('pdp:pending:'.$id));
+            Cache::put('pdp:result:'.$id, ['render' => 22], 60);
+
+            return Http::response('ok');
+        });
+        $this->artisan('search:load-test', ['users' => 2, '--pdp-at' => $at])
+            ->expectsOutputToContain('Total=4 Failed=0 Profiles=4')->assertSuccessful();
+        $this->artisan('search:load-test', ['users' => 6, '--pdp-at' => $at])->assertExitCode(2);
+        Http::assertSentCount(4);
     }
 
     public function test_storefront_benchmark_uses_configured_host_and_returns_failure_on_http_errors(): void

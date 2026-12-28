@@ -199,7 +199,7 @@ class SystemMonitorService
                 $kernel = $app->make(HttpKernel::class);
                 if (method_exists($kernel, 'whenRequestLifecycleIsLongerThan')) {
                     $kernel->whenRequestLifecycleIsLongerThan(
-                        CarbonInterval::milliseconds(self::SLOW_HTTP_MS),
+                        $app['request']->headers->has('X-Exereto-Probe') ? 0 : CarbonInterval::milliseconds(self::SLOW_HTTP_MS),
                         function ($startedAt, $request, $response): void {
                             $ms = (int) round($startedAt->diffInMilliseconds(now()));
                             $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 0;
@@ -234,9 +234,23 @@ class SystemMonitorService
             } else {
                 $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
             }
+            $probe = $request->headers->get('X-Exereto-Probe', '');
+            if (preg_match('/^[a-f0-9]{32}$/D', $probe)) {
+                try {
+                    if (Cache::pull('pdp:pending:'.$probe) === $path) {
+                        Cache::put('pdp:result:'.$probe, $stages, 60);
+
+                        return;
+                    }
+                } catch (\Throwable) {
+                    // A missing probe result is reported by the benchmark client.
+                }
+            }
             $context .= ' pdp_ms='.json_encode($stages);
         }
-        self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);
+        if ($durationMs >= self::SLOW_HTTP_MS) {
+            self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);
+        }
     }
 
     private static function recordSlowEvent(string $type, string $signature, int $durationMs, ?string $context = null): void
