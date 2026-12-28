@@ -119,6 +119,26 @@ class FeedPipelineIntegrityTest extends TestCase
         ];
     }
 
+    public function test_jordan_personal_care_and_sportswear_have_separate_brand_pages(): void
+    {
+        foreach (['notino', 'pharm24', 'answear', 'epapoutsia'] as $feed) {
+            $oralCare = in_array($feed, ['notino', 'pharm24'], true);
+            $row = $this->variant('SKU123');
+            $row['category'] = $oralCare ? 'Ομορφιά > Μητέρα-Παιδί' : 'Παπούτσια';
+            $row['brand_name'] = $oralCare ? 'JORDAN' : 'Jordan';
+            $row['product_name'] = $oralCare ? 'Jordan Step By Step Toothbrush' : 'Jordan Air 1';
+            $this->importRows($feed, [$row]);
+            $product = FeedProduct::query()->where('feed', $feed)->sole();
+            $this->assertSame($oralCare ? 'Jordan Oral Care' : 'Jordan', $product->brand);
+            $this->assertSame($row['product_name'], $product->name);
+            $this->assertSame($product->brand, $product->toSearchableArray()['brand']);
+        }
+
+        foreach (['jordan' => 'Air 1', 'jordan-oral-care' => 'Toothbrush'] as $slug => $title) {
+            $this->get('/el/brand/'.$slug)->assertOk()->assertSee('data-total-items="2"', false)->assertSee($title);
+        }
+    }
+
     public function test_repeated_rows_cannot_bypass_the_unique_sku_deactivation_threshold(): void
     {
         config(['feeds.min_import_ratio' => 0.5]);

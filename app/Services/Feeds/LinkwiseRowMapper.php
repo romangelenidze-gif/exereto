@@ -111,6 +111,7 @@ final class LinkwiseRowMapper
             $rawBrand = html_entity_decode($get('model_name'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         }
         $brand = $rawBrand !== '' ? mb_substr($rawBrand, 0, 64) : ($cfg['brand'] ?? null);
+        $brand = FeedText::catalogBrand($feedKey, $brand);
         $model = $brandFromModel
             ? ($get('product_id') ?: $get('mpn'))
             : ($get('model_name') ?: ($get('product_id') ?: $get('mpn')));

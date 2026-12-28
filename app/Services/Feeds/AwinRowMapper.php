@@ -65,6 +65,7 @@ final class AwinRowMapper
         $image = $imageCandidates[0] ?? null;
 
         $brand = $get('brand_name') !== '' ? mb_substr($get('brand_name'), 0, 64) : ($cfg['brand'] ?? null);
+        $brand = FeedText::catalogBrand($feedKey, $brand);
         $searchText = ' '.FeedText::normalize(implode(' ', array_filter([$brand, $name, $colour, $categoryPath, $sku, $model, $ean]))).' ';
 
         return FeedRowNormalizer::product([

@@ -12,6 +12,7 @@ final class BrandDirectory
         'apple' => ['Apple', 'APPLE'],
         'gucci' => ['Gucci', 'GUCCI'],
         'jordan' => ['Jordan'],
+        'jordan-oral-care' => ['Jordan Oral Care'],
         'lego' => ['LEGO', 'LEGO toys'],
         'michael-kors' => ['Michael Kors', 'MICHAEL KORS'],
         'prada' => ['Prada', 'PRADA'],

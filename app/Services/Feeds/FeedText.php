@@ -25,8 +25,8 @@ final class FeedText
 
     private const TOP_CATEGORY_PREFIXES = [
         'Παπούτσια' => ['shoe', 'shoes', 'footwear', 'обув', 'ფეხსაცმ', 'παπουτσ'],
-        'Ένδυση'    => ['clothing', 'clothes', 'apparel', 'wear', 'одежд', 'ტანსაცმ', 'ρουχ', 'ενδυσ'],
-        'Αξεσουάρ'  => ['accessory', 'accessories', 'аксессуар', 'აქსესუარ', 'αξεσουαρ'],
+        'Ένδυση' => ['clothing', 'clothes', 'apparel', 'wear', 'одежд', 'ტანსაცმ', 'ρουχ', 'ενδυσ'],
+        'Αξεσουάρ' => ['accessory', 'accessories', 'аксессуар', 'აქსესუარ', 'αξεσουαρ'],
     ];
 
     private const SUBCATEGORY_PREFIXES = [
@@ -68,6 +68,15 @@ final class FeedText
         'καπελα' => 'Кепки и шапки',
     ];
 
+    public static function catalogBrand(string $feedKey, ?string $brand): ?string
+    {
+        if (in_array($feedKey, ['notino', 'pharm24'], true) && strcasecmp(trim((string) $brand), 'Jordan') === 0) {
+            return 'Jordan Oral Care';
+        }
+
+        return $brand;
+    }
+
     public static function normalize(string $text): string
     {
         $text = strtr(mb_strtolower($text), self::ACCENTS);
@@ -87,6 +96,7 @@ final class FeedText
             if ($len >= 5) {
                 return mb_substr($token, 0, 4);
             }
+
             return $token;
         }
 
@@ -178,7 +188,7 @@ final class FeedText
         $groups = [];
 
         foreach (explode(' ', $normalized) as $token) {
-            if ($token === '' || (mb_strlen($token) < 2 && !ctype_digit($token))) {
+            if ($token === '' || (mb_strlen($token) < 2 && ! ctype_digit($token))) {
                 continue;
             }
 
@@ -194,16 +204,19 @@ final class FeedText
 
             if (($g = self::detectGender($token)) !== null) {
                 $gender ??= $g;
+
                 continue;
             }
 
             if (($top = self::detectTopCategory($token)) !== null) {
                 $categoryTop ??= $top;
+
                 continue;
             }
 
             if (($paths = self::detectSubcategoryPaths($token)) !== null) {
                 $categoryPaths = array_values(array_unique(array_merge($categoryPaths, $paths)));
+
                 continue;
             }
 
@@ -222,10 +235,10 @@ final class FeedText
     public static function likePattern(string $stem): string
     {
         if (ctype_digit($stem) && mb_strlen($stem) <= 3) {
-            return '% ' . $stem . ' %';
+            return '% '.$stem.' %';
         }
 
-        return '% ' . $stem . '%';
+        return '% '.$stem.'%';
     }
 
     /** @param string[] $prefixes */
@@ -234,7 +247,7 @@ final class FeedText
         foreach ($prefixes as $prefix) {
             $len = mb_strlen($prefix);
             if ($len <= 4) {
-                if ($token === $prefix || $token === $prefix . 's') {
+                if ($token === $prefix || $token === $prefix.'s') {
                     return true;
                 }
             } elseif (str_starts_with($token, $prefix)) {
