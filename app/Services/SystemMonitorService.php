@@ -12,7 +12,10 @@ use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Events\Terminating;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Events\ResponsePrepared;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -57,6 +60,23 @@ class SystemMonitorService
 
     public static function registerHooks(Application $app): void
     {
+        Event::listen(ResponsePrepared::class, static function (ResponsePrepared $event): void {
+            $attributes = $event->request->attributes;
+            if ($attributes->has('product_controller_end') && ! $attributes->has('product_render_end')) {
+                $attributes->set('product_render_end', hrtime(true));
+            }
+        });
+        Event::listen(RequestHandled::class, static function (RequestHandled $event): void {
+            if ($event->request->attributes->has('product_render_end')) {
+                $event->request->attributes->set('product_handled', hrtime(true));
+            }
+        });
+        Event::listen(Terminating::class, static function () use ($app): void {
+            if ($app->bound('request') && $app['request']->attributes->has('product_handled')) {
+                $app['request']->attributes->set('product_sent', hrtime(true));
+            }
+        });
+
         // 1. Автотрекинг ночных и служебных команд
         Event::listen(CommandStarting::class, function (CommandStarting $event): void {
             $cmd = (string) ($event->command ?? '');
@@ -198,7 +218,22 @@ class SystemMonitorService
         $context = "HTTP {$status}";
         $stages = $request->attributes->get('product_stage_ms');
         if (is_array($stages)) {
-            $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
+            $marks = $request->attributes;
+            if ($marks->has('product_sent')) {
+                $last = $marks->get('product_controller_end');
+                foreach ([
+                    'render' => $marks->get('product_render_end'),
+                    'middleware_out' => $marks->get('product_handled'),
+                    'send' => $marks->get('product_sent'),
+                    'termination' => hrtime(true),
+                ] as $stage => $end) {
+                    $stages[$stage] = (int) round(($end - $last) / 1e6);
+                    $last = $end;
+                }
+                $stages['before_controller'] = max(0, $durationMs - array_sum($stages));
+            } else {
+                $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
+            }
             $context .= ' pdp_ms='.json_encode($stages);
         }
         self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);

@@ -126,6 +126,7 @@ class FeedProductController extends Controller
         ]);
         $measure('metadata');
         request()->attributes->set('product_stage_ms', $stages);
+        request()->attributes->set('product_controller_end', $checkpoint);
 
         return $view;
     }

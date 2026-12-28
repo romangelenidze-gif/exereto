@@ -58,9 +58,16 @@ class ProductPageTest extends TestCase
         $stages = request()->attributes->get('product_stage_ms');
         $this->assertArrayHasKey('related', $stages);
         $this->assertArrayHasKey('history', $stages);
+        $this->assertTrue(request()->attributes->has('product_sent'));
         SystemMonitorService::recordSlowRequest(request(), 200, array_sum($stages) + 1800);
+        $context = DB::table('system_slow_events')->where('type', 'request')->value('context');
+        $recorded = json_decode(explode(' pdp_ms=', $context)[1], true);
+        foreach (['before_controller', 'render', 'middleware_out', 'send', 'termination'] as $stage) {
+            $this->assertGreaterThanOrEqual(0, $recorded[$stage]);
+        }
+        $this->assertSame(array_sum($stages) + 1800, array_sum($recorded));
         $this->artisan('site:performance')
-            ->expectsOutputToContain('SlowPDP Samples=1 TotalMs={"outside_controller":1800')
+            ->expectsOutputToContain('SlowPDP Samples=1 TotalMs=')
             ->doesntExpectOutputToContain('private')
             ->assertSuccessful();
     }

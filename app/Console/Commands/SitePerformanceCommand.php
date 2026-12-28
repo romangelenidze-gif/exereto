@@ -47,7 +47,7 @@ class SitePerformanceCommand extends Command
         $this->line('Activity='.json_encode(ServerActivity::summarize($snapshots)));
 
         $events = DB::table('system_slow_events')->where('created_at', '>=', $since)
-            ->get(['signature', 'type', 'duration_ms', 'context']);
+            ->get(['signature', 'type', 'duration_ms', 'context', 'created_at']);
         $this->line('SlowEvents='.$events->countBy('type')->toJson());
         $stageTotals = [];
         $samples = 0;
@@ -79,8 +79,8 @@ class SitePerformanceCommand extends Command
                 return $scope.' '.$table.$operation.' '.$this->routeGroup((string) $event->context);
             });
             foreach ($groups->sortByDesc(fn ($rows) => $rows->sum('duration_ms'))->take(10) as $name => $rows) {
-                $this->line(sprintf('%s %s count=%d total=%.2fs max=%dms', $type, $name, $rows->count(),
-                    $rows->sum('duration_ms') / 1000, $rows->max('duration_ms')));
+                $this->line(sprintf('%s %s count=%d total=%.2fs max=%dms first=%s last=%s', $type, $name, $rows->count(),
+                    $rows->sum('duration_ms') / 1000, $rows->max('duration_ms'), $rows->min('created_at'), $rows->max('created_at')));
             }
         }
 
