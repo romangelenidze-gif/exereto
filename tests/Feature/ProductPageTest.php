@@ -11,6 +11,7 @@ use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductVariants;
 use App\Services\ImageProxyService;
 use App\Services\OfferSizeResolver;
+use App\Services\SystemMonitorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +49,20 @@ class ProductPageTest extends TestCase
             'image_url' => 'https://store.example/item.jpg', 'search_text' => 'sample',
             'deep_link' => 'https://tracking.example/go?id='.$sku.'&ref=abc%2B1',
         ]);
+    }
+
+    public function test_slow_product_report_breaks_down_the_request_without_logging_query_parameters(): void
+    {
+        $this->product('PROFILE');
+        $this->get('/ru/product/notos/PROFILE?ref=private')->assertOk();
+        $stages = request()->attributes->get('product_stage_ms');
+        $this->assertArrayHasKey('related', $stages);
+        $this->assertArrayHasKey('history', $stages);
+        SystemMonitorService::recordSlowRequest(request(), 200, array_sum($stages) + 1800);
+        $this->artisan('site:performance')
+            ->expectsOutputToContain('SlowPDP Samples=1 TotalMs={"outside_controller":1800')
+            ->doesntExpectOutputToContain('private')
+            ->assertSuccessful();
     }
 
     public function test_only_greek_cards_keep_the_leading_brand_in_the_visible_title(): void

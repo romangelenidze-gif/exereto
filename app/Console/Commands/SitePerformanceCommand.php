@@ -49,6 +49,23 @@ class SitePerformanceCommand extends Command
         $events = DB::table('system_slow_events')->where('created_at', '>=', $since)
             ->get(['signature', 'type', 'duration_ms', 'context']);
         $this->line('SlowEvents='.$events->countBy('type')->toJson());
+        $stageTotals = [];
+        $samples = 0;
+        foreach ($events->where('type', 'request') as $event) {
+            $data = explode(' pdp_ms=', (string) $event->context, 2);
+            $stages = json_decode($data[1] ?? '', true);
+            if (! is_array($stages)) {
+                continue;
+            }
+            $samples++;
+            foreach ($stages as $stage => $ms) {
+                $stageTotals[$stage] = ($stageTotals[$stage] ?? 0) + (int) $ms;
+            }
+        }
+        if ($samples > 0) {
+            arsort($stageTotals);
+            $this->line("SlowPDP Samples={$samples} TotalMs=".json_encode($stageTotals));
+        }
         foreach (['request', 'sql'] as $type) {
             $groups = $events->where('type', $type)->groupBy(function (object $event) use ($type): string {
                 if ($type === 'request') {

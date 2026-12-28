@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\FeedProduct;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +21,7 @@ class HomeShowcaseBlocks
 
     public function get(string $locale): array
     {
-        return Cache::remember(
+        $blocks = Cache::remember(
             HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale,
             now()->addHours(24),
             function () use ($locale): array {
@@ -32,6 +33,21 @@ class HomeShowcaseBlocks
                 return $this->build($payload, $locale);
             }
         );
+
+        if ($blocks === [] || $locale === 'el') {
+            return $blocks;
+        }
+
+        $cards = array_merge(...array_column($blocks, 'products'));
+        $cards = app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale);
+        $offset = 0;
+        foreach ($blocks as $index => $block) {
+            $count = count($block['products']);
+            $blocks[$index]['products'] = array_slice($cards, $offset, $count);
+            $offset += $count;
+        }
+
+        return $blocks;
     }
 
     private function build(array $payload, string $locale): array
@@ -53,7 +69,7 @@ class HomeShowcaseBlocks
             ->whereIn('id', $allIds)
             ->visible()
             ->where('in_stock', true)
-            ->get()
+            ->get(FeedProduct::CARD_COLUMNS)
             ->keyBy('id');
 
         $searchRoute = match ($locale) {
@@ -163,7 +179,7 @@ class HomeShowcaseBlocks
         ];
 
         $cardsById = $this->localizer->storefrontCards(
-            $modelsById->map(fn (FeedProduct $product): array => $product->toCard())->all(), $locale
+            $modelsById->map(fn (FeedProduct $product): array => $product->toCard())->all(), $locale, includePublished: false
         );
         $blocks = [];
         foreach ($meta as $key => $cfg) {

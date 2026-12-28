@@ -3,7 +3,6 @@
 namespace App\Services\Feeds;
 
 use App\Models\FeedProduct;
-use App\Services\HomeShowcaseService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -237,7 +236,6 @@ final class CatalogTitleMemory
     {
         DB::afterCommit(static function () use ($locale): void {
             Cache::forever(self::versionKey($locale), bin2hex(random_bytes(8)));
-            Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
         });
     }
 

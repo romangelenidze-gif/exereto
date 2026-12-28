@@ -195,7 +195,13 @@ class SystemMonitorService
     public static function recordSlowRequest(Request $request, int $status, int $durationMs): void
     {
         $path = DiagnosticPrivacy::requestPath($request);
-        self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, "HTTP {$status}");
+        $context = "HTTP {$status}";
+        $stages = $request->attributes->get('product_stage_ms');
+        if (is_array($stages)) {
+            $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
+            $context .= ' pdp_ms='.json_encode($stages);
+        }
+        self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);
     }
 
     private static function recordSlowEvent(string $type, string $signature, int $durationMs, ?string $context = null): void

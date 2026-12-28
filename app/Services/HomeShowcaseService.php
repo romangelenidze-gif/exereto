@@ -20,7 +20,7 @@ class HomeShowcaseService
 {
     public const IDS_CACHE_KEY = 'home.showcase_ids.v1';
 
-    public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v3.';
+    public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v4.';
 
     public const BRANDS_INDEX_CACHE_KEY = 'home.all_brands_index.v1';
 

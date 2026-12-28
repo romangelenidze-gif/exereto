@@ -31,6 +31,13 @@ class FeedProductController extends Controller
         PriceHistoryService $history,
         FeedCategoryTiles $catalog,
     ): View|RedirectResponse {
+        $checkpoint = hrtime(true);
+        $stages = [];
+        $measure = static function (string $stage) use (&$checkpoint, &$stages): void {
+            $now = hrtime(true);
+            $stages[$stage] = (int) round(($now - $checkpoint) / 1e6);
+            $checkpoint = $now;
+        };
         $product = FeedProduct::query()
             ->where('feed', $feed)
             ->where('sku', $sku)
@@ -71,8 +78,11 @@ class FeedProductController extends Controller
         $locale = app()->getLocale();
 
         $version = $catalog->catalogVersion();
+        $measure('product');
         $selectors = $variants->forProduct($product, $version);
+        $measure('variants');
         $relatedProducts = $recommendations->forProduct($product, $version);
+        $measure('related');
 
         $titleLanguage = CatalogTitleMemory::displayLocale($locale);
         $localized = Cache::remember(
@@ -87,17 +97,21 @@ class FeedProductController extends Controller
 
         $storeName = (string) config("feeds.feeds.{$feed}.store_name", $product->brand ?: $feed);
 
+        $measure('localization');
         [$storeOffers, $offerAllSizes, $leader] = $offers->forProduct($product);
         $canonicalUrl = ($leader ?? $product)->detailUrl();
         $priceKey = $product->priceKey();
+        $measure('offers');
+        $priceHistory = rescue(fn () => $history->getHistory($priceKey, 365), [], report: false);
+        $measure('history');
 
-        return view('public.feed-product', [
+        $view = view('public.feed-product', [
             ...$breadcrumbs->forProduct($product, $localized['title'], $canonicalUrl),
             ...$seo->forProduct($product, $localized['title'], $canonicalUrl, $storeName, $storeOffers, $isUnavailable, $localized['colour']),
             ...$selectors,
             'product' => $product,
             'priceKey' => $priceKey,
-            'priceHistory' => rescue(fn () => $history->getHistory($priceKey, 365), [], report: false),
+            'priceHistory' => $priceHistory,
             'isUnavailable' => $isUnavailable,
             'title' => $localized['title'],
             'colour' => $localized['colour'],
@@ -110,5 +124,9 @@ class FeedProductController extends Controller
             'offerAllSizes' => $offerAllSizes,
             'canonicalUrl' => $canonicalUrl,
         ]);
+        $measure('metadata');
+        request()->attributes->set('product_stage_ms', $stages);
+
+        return $view;
     }
 }

@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\HomeShowcaseBlocks;
 use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -49,6 +51,31 @@ class HomeShowcaseBlocksTest extends TestCase
 
         $response = $this->get('/ru/home/thematic-blocks')->assertOk();
         $response->assertSee('/ru/product/adidas/TOY')->assertDontSee('/ru/product/adidas/SECOND');
+    }
+
+    public function test_publication_changes_titles_across_sections_without_reloading_products_or_colours(): void
+    {
+        app()->setLocale('ru');
+        $id = $this->product('BLACK', ['colour' => 'Black', 'model_code' => 'CLASSIC']);
+        $other = $this->product('WHITE', ['colour' => 'White', 'model_code' => 'CLASSIC']);
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['sections' => ['trending' => [$id], 'toys' => [$other, $id]]]);
+        $product = FeedProduct::findOrFail($id);
+        $showcase = app(HomeShowcaseBlocks::class);
+        $before = $showcase->get('ru');
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'ru', 'Чёрная модель');
+        DB::enableQueryLog();
+        $after = $showcase->get('ru');
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+        $this->assertCount(1, $queries);
+        $this->assertStringContainsString('catalog_title_memories', $queries[0]['query']);
+        $this->assertSame('Чёрная модель', $after[0]['products'][0]['title']);
+        $this->assertSame('Чёрная модель', $after[1]['products'][1]['title']);
+        $this->assertSame($before[1]['products'][0], $after[1]['products'][0]);
+        $this->assertSame(2, $after[0]['products'][0]['colorways_count']);
+        $memory->propose($product, 'ru', 'На проверке', ['uncertain']);
+        $this->assertSame($before, $showcase->get('ru'));
     }
 
     public function test_kids_link_counts_only_clothing_in_the_kids_department_after_warming(): void
