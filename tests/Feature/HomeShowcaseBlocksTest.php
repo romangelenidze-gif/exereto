@@ -34,14 +34,16 @@ class HomeShowcaseBlocksTest extends TestCase
         Cache::put(HomeShowcaseService::BLOCKS_CACHE_PREFIX.'ru', []);
         Cache::put(HomeShowcaseService::BRANDS_INDEX_CACHE_KEY, array_map(
             static fn (string $name): array => ['n' => $name, 'c' => 1, 'd' => 0],
-            ['Nike', 'APPLE', 'Polo Ralph Lauren', 'RAY BAN', 'Unlisted']
+            ['Nike', 'APPLE', 'Polo Ralph Lauren', 'RAY BAN', 'BOSS', 'Unlisted']
         ));
         $response = $this->get('/ru')->assertOk();
         $banners = $response->viewData('popularBrands');
-        $this->assertSame(['Nike', 'Apple', 'Polo Ralph Lauren', 'Ray-Ban'], array_column($banners, 'name'));
+        $this->assertSame(['Nike', 'BOSS', 'Apple', 'Polo Ralph Lauren', 'Ray-Ban'], array_column($banners, 'name'));
         $this->assertStringEndsWith('/ru/brand/nike', $banners[0]['url']);
-        $this->assertStringEndsWith('/ru/product-search?brands%5B0%5D=APPLE', $banners[1]['url']);
-        $this->assertStringEndsWith('/ru/brand/polo-ralph-lauren', $banners[2]['url']);
+        $this->assertStringEndsWith('/ru/product-search?brands%5B0%5D=APPLE', $banners[2]['url']);
+        $this->assertStringEndsWith('/ru/brand/polo-ralph-lauren', $banners[3]['url']);
+        $boss = asset('images/brands/boss.webp?v='.filemtime(public_path('images/brands/boss.webp')));
+        $response->assertSee('data-brand-src="'.$boss.'"', false)->assertSee('<noscript><img src="'.$boss.'"', false);
         $response->assertSee('images/brands/apple.webp?v=', false)->assertDontSee('images/brands/prada.webp');
     }
 

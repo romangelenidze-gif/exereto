@@ -1,7 +1,24 @@
 function autoScrollBrands(track) {
     const row = track.firstElementChild;
     const cards = [...row.children];
-    if (!cards.length || !row.animate) return;
+    if (!cards.length) return;
+
+    const loadImage = image => {
+        image.src = image.dataset.brandSrc;
+        delete image.dataset.brandSrc;
+    };
+    if (!window.IntersectionObserver || !window.ResizeObserver || !row.animate) {
+        row.querySelectorAll('img[data-brand-src]').forEach(loadImage);
+        return;
+    }
+
+    const images = new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting) continue;
+            images.unobserve(target);
+            loadImage(target);
+        }
+    }, { root: track, rootMargin: '0px 280px' });
 
     const band = track.parentElement;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -40,13 +57,12 @@ function autoScrollBrands(track) {
 
     function layout() {
         pause();
+        images.disconnect();
         const width = cards.at(-1).offsetLeft + cards.at(-1).offsetWidth;
         if (reduced.matches || width <= track.clientWidth) {
             while (row.children.length > cards.length) row.lastElementChild.remove();
             copy = null;
-            return;
-        }
-        if (!copy) {
+        } else if (!copy) {
             for (const card of cards) {
                 const clone = card.cloneNode(true);
                 clone.tabIndex = -1;
@@ -55,6 +71,7 @@ function autoScrollBrands(track) {
                 copy ??= clone;
             }
         }
+        row.querySelectorAll('img[data-brand-src]').forEach(image => images.observe(image));
         play();
     }
 
@@ -85,6 +102,7 @@ function autoScrollBrands(track) {
     return () => {
         pause();
         events.abort();
+        images.disconnect();
         visibility.disconnect();
         size.disconnect();
     };

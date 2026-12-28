@@ -206,9 +206,10 @@
                             @foreach($popularBrands as $brand)
                                 <a href="{{ $brand['url'] }}" draggable="false" @click="loading = true"
                                    class="home-brand-card">
-                                    <img src="{{ asset($brand['image']) }}" alt=""
+                                    <img data-brand-src="{{ asset($brand['image']) }}" alt=""
                                          width="600" height="900" loading="lazy" decoding="async"
                                          draggable="false" class="home-brand-card__img">
+                                    <noscript><img src="{{ asset($brand['image']) }}" alt="" width="600" height="900" loading="lazy" class="absolute inset-0 home-brand-card__img"></noscript>
                                     <span class="home-brand-card__name">{{ $brand['name'] }}</span>
                                 </a>
                             @endforeach
