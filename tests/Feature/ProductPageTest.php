@@ -185,6 +185,28 @@ class ProductPageTest extends TestCase
         $this->assertArrayNotHasKey('image', $page->viewData('productJsonLd'));
     }
 
+    public function test_card_colour_lookup_separates_feeds_and_family_keys_in_one_query(): void
+    {
+        $model = ['model_code' => 'CLASSIC'];
+        $family = ['color_family' => 'family-a'];
+        $main = $this->product('MAIN', $model + ['colour' => 'White']);
+        $this->product('BLUE', $model + ['colour' => 'Blue', 'price' => 40]);
+        $red = $this->product('RED', $family + $model + ['colour' => 'Red']);
+        $this->product('PINK', $family + ['model_code' => 'OTHER', 'colour' => 'Pink', 'price' => 30]);
+        $other = $this->product('OTHER', $model + ['feed' => 'adidas', 'colour' => 'Black']);
+        $this->product('FOREIGN', $family + ['feed' => 'adidas', 'colour' => 'Yellow']);
+        $raw = [$main->toCard(), $red->toCard(), $other->toCard()];
+
+        DB::enableQueryLog();
+        $cards = app(ProductVariants::class)->withColorways($raw);
+        $this->assertCount(1, DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertSame(['BLUE', 'MAIN'], array_column($cards[0]['colorways'], 'sku'));
+        $this->assertSame(['PINK', 'RED'], array_column($cards[1]['colorways'], 'sku'));
+        $this->assertSame([], $cards[2]['colorways']);
+    }
+
     public function test_dots_link_only_to_distinct_available_colorways_on_cards_and_product_pages(): void
     {
         $group = ['model_code' => 'shoes'];

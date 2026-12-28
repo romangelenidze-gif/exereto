@@ -31,18 +31,25 @@ final class ProductVariants
             return $cards;
         }
 
-        $groups = [];
-        $rows = FeedProduct::query()->visible()->where('in_stock', true)->whereNotNull('colour')
-            ->where(function (Builder $query) use ($models): void {
-                foreach ($models as $feed => $fields) {
-                    foreach ($fields as $column => $codes) {
-                        $query->orWhere(fn (Builder $group): Builder => $group->where('feed', $feed)->whereIn($column, array_unique($codes)));
-                    }
+        // Separate index ranges per feed and key. Mixing both keys with OR can scan the entire feed.
+        $query = null;
+        foreach ($models as $feed => $fields) {
+            foreach ($fields as $column => $codes) {
+                $branch = FeedProduct::query()->visible()->where('in_stock', true)->whereNotNull('colour')
+                    ->where('feed', $feed)->whereIn($column, array_unique($codes))
+                    ->select(['id', 'feed', 'sku', 'brand', 'model_code', 'color_family', 'colour', 'variant_label', 'price', 'in_stock']);
+                if ($column === 'model_code') {
+                    $branch->where(fn (Builder $group) => $group->whereNull('color_family')->orWhereIn('color_family', ['', '0']));
                 }
-            })->orderBy('price')->orderBy('colour')->orderBy('id')->get([...self::COLUMNS, 'color_family']);
+                $query = $query === null ? $branch->toBase() : $query->unionAll($branch->toBase());
+            }
+        }
+
+        $groups = [];
+        $rows = $query->orderBy('price')->orderBy('colour')->orderBy('id')->get();
         foreach ($rows as $row) {
             $column = $row->color_family ? 'color_family' : 'model_code';
-            $groups[$row->feed][$column][$row->$column][] = $row->toArray();
+            $groups[$row->feed][$column][$row->$column][] = (array) $row;
         }
         foreach ($cards as $index => $card) {
             $column = empty($card['color_family']) ? 'model_code' : 'color_family';
