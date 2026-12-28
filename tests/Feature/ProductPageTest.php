@@ -367,8 +367,8 @@ class ProductPageTest extends TestCase
         $this->product('RED', ['model_code' => 'shoes', 'colour' => 'Red', 'price' => 95, 'offer_min_price' => 65]);
 
         $this->get($current->detailUrl())->assertOk()->assertSeeInOrder([
-            'pdp-offer-summary', 'data-colorway="BLACK"', 'aria-current="true"', '€70.00',
-            'data-colorway="RED"', '€65.00', 'apple-pdp-actions',
+            'pdp-offer-summary', 'data-colorway="BLACK"', 'aria-current="true"', '<img', 'src="', '€70.00',
+            'data-colorway="RED"', 'data-preview-src="', '€65.00', 'apple-pdp-actions',
         ], false);
         $this->get('/product/notos/RED')->assertOk()->assertSeeInOrder([
             'pdp-single-price', 'data-colorway="BLACK"', 'data-colorway="RED"', 'aria-current="true"',

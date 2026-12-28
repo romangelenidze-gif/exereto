@@ -23,9 +23,12 @@
                    class="flex flex-col shrink-0 min-w-20 sm:min-w-[88px] rounded-lg border p-1 bg-white text-[#1d1d1f] focus-visible:outline-offset-[-3px] {{ $selected ? 'border-[#1d1d1f] ring-1 ring-inset ring-[#1d1d1f]' : 'border-black/20 hover:border-black/70' }}">
                     <span class="relative block h-20 sm:h-24 bg-[#f7f7f7] rounded overflow-hidden">
                         @if($previewImage)
-                            <img src="{{ $previewImage }}" alt="{{ __('Цвет') }} {{ $loop->iteration }}"
+                            <img @if($selected) src="{{ $previewImage }}" @else data-preview-src="{{ $previewImage }}" @endif alt="{{ __('Цвет') }} {{ $loop->iteration }}"
                                  width="96" height="96" loading="lazy" decoding="async" referrerpolicy="no-referrer"
                                  class="absolute inset-0 w-full h-full object-contain mix-blend-multiply">
+                            @unless($selected)
+                                <noscript><img src="{{ $previewImage }}" alt="{{ __('Цвет') }} {{ $loop->iteration }}" width="96" height="96" loading="lazy" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-contain mix-blend-multiply"></noscript>
+                            @endunless
                         @else
                             <span class="absolute inset-0 grid place-items-center text-xs">{{ __('Вариант') }} {{ $loop->iteration }}</span>
                         @endif

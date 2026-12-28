@@ -37,6 +37,7 @@ export function cardColorways(total) {
 }
 
 export function productColorways() {
+    let previews;
     return {
         expanded: false,
         overflow: false,
@@ -59,7 +60,33 @@ export function productColorways() {
                 this.measure();
                 this.expanded = this.overflow && (location.hash === '#colorways'
                     || (saved?.path === location.pathname && saved.expanded));
+                this.$nextTick(() => this.observePreviews());
             });
+        },
+
+        observePreviews() {
+            const images = this.$refs.strip.querySelectorAll('img[data-preview-src]');
+            if (!images.length) return;
+            const load = image => {
+                image.src = image.dataset.previewSrc;
+                delete image.dataset.previewSrc;
+            };
+            if (!window.IntersectionObserver) {
+                images.forEach(load);
+                return;
+            }
+            previews = new IntersectionObserver(entries => {
+                for (const { target, isIntersecting } of entries) {
+                    if (!isIntersecting) continue;
+                    previews.unobserve(target);
+                    load(target);
+                }
+            }, { root: this.$refs.strip, rootMargin: '0px 96px' });
+            images.forEach(image => previews.observe(image));
+        },
+
+        destroy() {
+            previews?.disconnect();
         },
 
         measure() {
