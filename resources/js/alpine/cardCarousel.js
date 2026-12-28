@@ -1,7 +1,100 @@
+function autoScrollBrands(track) {
+    const row = track.firstElementChild;
+    const cards = [...row.children];
+    if (!cards.length || !row.animate) return;
+
+    const band = track.parentElement;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const events = new AbortController();
+    const options = { signal: events.signal, passive: true };
+    const speed = 20; // CSS pixels per second
+    let animation, timer, copy;
+    let visible = false, hovering = false, touching = false;
+
+    function pause() {
+        clearTimeout(timer);
+        if (!animation) return;
+        const offset = (animation.currentTime * speed / 1000) % copy.offsetLeft;
+        animation.cancel();
+        animation = null;
+        track.scrollLeft = offset;
+    }
+
+    function play() {
+        if (animation || !copy || reduced.matches || !visible || hovering || touching
+            || document.hidden || band.matches(':focus-within') && band.querySelector(':focus-visible')) return;
+        const distance = copy.offsetLeft;
+        const start = track.scrollLeft % distance;
+        track.scrollLeft = 0;
+        animation = row.animate(
+            [{ transform: 'translateX(0)' }, { transform: `translateX(-${distance}px)` }],
+            { duration: distance * 1000 / speed, iterations: Infinity, easing: 'linear' }
+        );
+        animation.currentTime = start * 1000 / speed;
+    }
+
+    function resumeLater() {
+        clearTimeout(timer);
+        timer = setTimeout(play, 2200);
+    }
+
+    function layout() {
+        pause();
+        const width = cards.at(-1).offsetLeft + cards.at(-1).offsetWidth;
+        if (reduced.matches || width <= track.clientWidth) {
+            while (row.children.length > cards.length) row.lastElementChild.remove();
+            copy = null;
+            return;
+        }
+        if (!copy) {
+            for (const card of cards) {
+                const clone = card.cloneNode(true);
+                clone.tabIndex = -1;
+                clone.setAttribute('aria-hidden', 'true');
+                row.append(clone);
+                copy ??= clone;
+            }
+        }
+        play();
+    }
+
+    const visibility = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        if (visible) play();
+        else pause();
+    });
+    const size = new ResizeObserver(layout);
+    visibility.observe(track);
+    size.observe(track);
+    reduced.addEventListener('change', layout, options);
+    document.addEventListener('visibilitychange', () => document.hidden ? pause() : play(), options);
+    band.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') {
+            hovering = true;
+            pause();
+        }
+    }, options);
+    band.addEventListener('pointerleave', () => { hovering = false; resumeLater(); }, options);
+    band.addEventListener('touchstart', () => { touching = true; pause(); }, options);
+    for (const type of ['touchend', 'touchcancel']) {
+        band.addEventListener(type, () => { touching = false; resumeLater(); }, options);
+    }
+    band.addEventListener('focusin', pause, options);
+    band.addEventListener('focusout', resumeLater, options);
+    band.addEventListener('wheel', () => { pause(); resumeLater(); }, options);
+    return () => {
+        pause();
+        events.abort();
+        visibility.disconnect();
+        size.disconnect();
+    };
+}
+
 export function cardCarousel(kind) {
     const categories = kind === 'categories';
     const brands = kind === 'brands';
     let lastDragAt = -Infinity;
+    let stopScrolling;
 
     return {
         dragging: false,
@@ -11,7 +104,13 @@ export function cardCarousel(kind) {
         canLeft: false,
         canRight: false,
         init() {
-            this.$nextTick(() => this.updateArrows());
+            this.$nextTick(() => {
+                if (brands) stopScrolling = autoScrollBrands(this.$refs.track);
+                this.updateArrows();
+            });
+        },
+        destroy() {
+            stopScrolling?.();
         },
         updateArrows() {
             const track = this.$refs.track;
@@ -26,7 +125,7 @@ export function cardCarousel(kind) {
                 ? Math.max(260, track.clientWidth * 0.72)
                 : Math.max(320, track.clientWidth * 0.75);
             if (brands) {
-                const [first, second] = track.children;
+                const [first, second] = track.firstElementChild?.children ?? track.children;
                 if (!second) return;
                 distance = (second.offsetLeft - first.offsetLeft) * 2;
             }

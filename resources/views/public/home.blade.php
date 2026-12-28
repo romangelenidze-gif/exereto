@@ -173,6 +173,9 @@
                             {{ __('Оригинальные коллекции из официальных греческих магазинов и универмагов') }}
                         </p>
                     </div>
+                    <button type="button" class="home-section-link home-showcase-link shrink-0 cursor-pointer" @click="$dispatch('open-brands')">
+                        {{ __('Все бренды') }} ({{ $heroExactBrands ?: ($brandsDisplay . '+') }}) &rarr;
+                    </button>
                 </div>
 
                 <div class="home-brands-band"
@@ -199,47 +202,17 @@
                          @scroll.passive="updateArrows()"
                          :class="{ 'is-dragging': dragging }"
                          class="home-brands-track">
-                        @foreach($popularBrands as $brand)
-                            @php
-                            $isDark = !empty($brand['dark']);
-                        @endphp
-                            <a href="{{ $brand['url'] }}"
-                               draggable="false"
-                               @click="loading = true"
-                               class="home-brand-card {{ $isDark ? 'home-brand-card--dark' : 'home-brand-card--light' }}">
-                                @if(!empty($brand['image']))
-                                    <img src="{{ asset(ltrim($brand['image'], '/')) }}"
-                                         alt="{{ $brand['name'] }}"
-                                         width="508"
-                                         height="394"
-                                         loading="lazy"
-                                         decoding="async"
-                                         draggable="false"
-                                         onerror="this.style.display='none'"
-                                         class="home-brand-card__img">
-                                @endif
-                                <span class="home-brand-card__name">{{ $brand['name'] }}</span>
-                            </a>
-                        @endforeach
-
-                        <button type="button"
-                                @click="$dispatch('open-brands')"
-                                class="home-brand-card home-brand-card--all group cursor-pointer">
-                            <span class="home-brand-card__alphabet">
-                                <span>A</span>
-                                <span style="display: inline-block; width: 16px; height: 1px; background: currentColor; opacity: 0.55;"></span>
-                                <span>Z</span>
-                            </span>
-
-                            <span class="home-brand-card__count">
-                                {{ $heroExactBrands ?: ($brandsDisplay . '+') }}
-                            </span>
-
-                            <span class="home-section-link">
-                                <span>{{ __('Все бренды') }}</span>
-                                <span aria-hidden="true" class="inline-block transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
-                            </span>
-                        </button>
+                        <div class="home-brands-row">
+                            @foreach($popularBrands as $brand)
+                                <a href="{{ $brand['url'] }}" draggable="false" @click="loading = true"
+                                   class="home-brand-card">
+                                    <img src="{{ asset($brand['image']) }}" alt=""
+                                         width="600" height="900" loading="lazy" decoding="async"
+                                         draggable="false" class="home-brand-card__img">
+                                    <span class="home-brand-card__name">{{ $brand['name'] }}</span>
+                                </a>
+                            @endforeach
+                        </div>
                     </div>
 
                     <button type="button"

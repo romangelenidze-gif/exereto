@@ -29,6 +29,22 @@ class HomeShowcaseBlocksTest extends TestCase
         ]);
     }
 
+    public function test_home_brand_banners_use_current_files_and_available_localized_destinations(): void
+    {
+        Cache::put(HomeShowcaseService::BLOCKS_CACHE_PREFIX.'ru', []);
+        Cache::put(HomeShowcaseService::BRANDS_INDEX_CACHE_KEY, array_map(
+            static fn (string $name): array => ['n' => $name, 'c' => 1, 'd' => 0],
+            ['Nike', 'APPLE', 'Polo Ralph Lauren', 'RAY BAN', 'Unlisted']
+        ));
+        $response = $this->get('/ru')->assertOk();
+        $banners = $response->viewData('popularBrands');
+        $this->assertSame(['Nike', 'Apple', 'Polo Ralph Lauren', 'Ray-Ban'], array_column($banners, 'name'));
+        $this->assertStringEndsWith('/ru/brand/nike', $banners[0]['url']);
+        $this->assertStringEndsWith('/ru/product-search?brands%5B0%5D=APPLE', $banners[1]['url']);
+        $this->assertStringEndsWith('/ru/brand/polo-ralph-lauren', $banners[2]['url']);
+        $response->assertSee('images/brands/apple.webp?v=', false)->assertDontSee('images/brands/prada.webp');
+    }
+
     public function test_showcase_keeps_order_locale_and_affiliate_links(): void
     {
         $first = $this->product('FIRST');

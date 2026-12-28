@@ -142,36 +142,39 @@ class HomeController extends Controller
 
     /**
      * @param  array<int, array{n: string, c: int, d: int}>  $allBrandsIndex
-     * @return array<int, array{name: string, url: string, image: string, dark: bool}>
+     * @return array<int, array{name: string, url: string, image: string}>
      */
     private function buildPopularBrandPills(array $allBrandsIndex): array
     {
-        $curated = [
-            ['name' => 'Adidas', 'image' => '/images/brands/adidas.webp', 'dark' => false],
-            ['name' => 'Stradivarius', 'image' => '/images/brands/stradivarius.webp', 'dark' => false],
-            ['name' => 'Nike', 'image' => '/images/brands/nike.webp', 'dark' => false],
-            ['name' => 'Lacoste', 'image' => '/images/brands/lacoste.webp', 'dark' => true],
-            ['name' => 'Guess', 'image' => '/images/brands/guess.webp', 'dark' => false],
-            ['name' => 'New Balance', 'image' => '/images/brands/new-balance.webp', 'dark' => false],
-            ['name' => 'BOSS', 'image' => '/images/brands/boss.webp', 'dark' => true],
+        $banners = [
+            'adidas' => 'Adidas', 'stradivarius' => 'Stradivarius', 'nike' => 'Nike',
+            'lacoste' => 'Lacoste', 'guess' => 'Guess', 'new-balance' => 'New Balance',
+            'boss' => 'BOSS', 'apple' => 'Apple', 'asics' => 'ASICS', 'dior' => 'Dior',
+            'birkenstock' => 'Birkenstock', 'calvin-klein' => 'Calvin Klein', 'converse' => 'Converse',
+            'gucci' => 'Gucci', 'jordan' => 'Jordan', 'lego' => 'LEGO', 'mayoral' => 'Mayoral',
+            'michael-kors' => 'Michael Kors', 'polo' => 'Polo Ralph Lauren', 'prada' => 'Prada',
+            'puma' => 'Puma', 'ray-ban' => 'Ray-Ban', 'salomon' => 'Salomon',
+            'the-north-face' => 'The North Face', 'tommy-hilfiger' => 'Tommy Hilfiger',
+            'ugg' => 'UGG', 'united-colors-of-benetton' => 'United Colors of Benetton',
         ];
-
-        $availableLower = [];
-        foreach ($allBrandsIndex as $b) {
-            $availableLower[mb_strtolower($b['n'])] = true;
+        $available = [];
+        foreach ($allBrandsIndex as $brand) {
+            $available[mb_strtolower(trim($brand['n']))] = $brand['n'];
         }
 
         $pills = [];
-        foreach ($curated as $item) {
-            $brandName = $item['name'];
-            if (isset($availableLower[mb_strtolower($brandName)])) {
-                $pills[] = [
-                    'name' => $brandName,
-                    'url' => BrandDirectory::urlFor($brandName),
-                    'image' => $item['image'],
-                    'dark' => $item['dark'],
-                ];
+        foreach ($banners as $file => $name) {
+            $actual = $available[mb_strtolower($name)] ?? ($file === 'ray-ban' ? ($available['ray ban'] ?? null) : null);
+            $image = 'images/brands/'.$file.'.webp';
+            if ($actual === null || ! is_file(public_path($image))) {
+                continue;
             }
+
+            $pills[] = [
+                'name' => $name,
+                'url' => BrandDirectory::urlFor($actual) ?? route('product-search', ['brands' => [$actual]]),
+                'image' => $image.'?v='.filemtime(public_path($image)),
+            ];
         }
 
         return $pills;
