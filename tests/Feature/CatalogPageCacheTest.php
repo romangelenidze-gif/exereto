@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogFilters;
 use App\Services\Catalog\CatalogListing;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\CatalogTitleMemory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -117,6 +119,59 @@ class CatalogPageCacheTest extends TestCase
         $queries = collect(DB::getQueryLog())->pluck('query')->filter(fn ($sql) => str_contains($sql, 'feed_products'));
         $this->assertCount(1, $queries);
         $this->assertStringNotContainsString('select *', strtolower($queries->first()));
+    }
+
+    public function test_brand_pages_share_one_selection_and_colour_lookup_without_sharing_localized_links(): void
+    {
+        $id = $this->product('BLACK', ['brand' => 'Adidas', 'model_code' => 'CLASSIC', 'colour' => 'Black']);
+        $this->product('WHITE', ['brand' => 'Adidas', 'model_code' => 'CLASSIC', 'colour' => 'White']);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')->willReturn(['hits' => [['id' => $id]], 'totalHits' => 1]);
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        $listing = app(CatalogListing::class);
+        $params = CatalogFilters::fromRequest(Request::create('/brand/adidas'), app(CurrencyService::class))->forBrand(['Adidas']);
+        DB::enableQueryLog();
+        foreach (['ru', 'ka', 'el'] as $locale) {
+            app()->setLocale($locale);
+            $card = $listing->search('', null, false, $params)->products[0];
+            $this->assertSame(2, $card['colorways_count']);
+            $this->assertSame(['BLACK', 'WHITE'], array_column($card['colorways'], 'sku'));
+            $this->assertStringEndsWith('/'.$locale.'/product/adidas/BLACK', $card['detail_url']);
+        }
+        $queries = collect(DB::getQueryLog())->pluck('query')->filter(fn ($sql) => str_contains($sql, 'feed_products'));
+        DB::disableQueryLog();
+        $this->assertCount(2, $queries);
+    }
+
+    public function test_translations_refresh_without_repeating_search_or_loading_variants_and_prices(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $id = $this->product('BLACK', ['model_code' => 'CLASSIC', 'colour' => 'Black']);
+        $this->product('BLUE', ['model_code' => 'CLASSIC', 'colour' => 'Blue']);
+        $product = FeedProduct::findOrFail($id);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')->willReturn(['hits' => [['id' => $id]], 'totalHits' => 1]);
+        $tiles = $this->tiles($index);
+        $base = $tiles->searchBaseQuery('sport');
+        app()->setLocale('ka');
+        $load = fn (): array => $tiles->paginateGroupedCards($base, 'relevance', 1, 24, 'search:sport')[0][0];
+        $initial = $load();
+        $this->assertCount(2, $initial['colorways']);
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'en', 'Classic Sport Jacket');
+
+        DB::enableQueryLog();
+        $updated = $load();
+        $this->assertSame('Classic Sport Jacket', $updated['title']);
+        $this->assertSame($initial['colorways'], $updated['colorways']);
+        $this->assertSame($updated, $load());
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+        $this->assertCount(1, $queries);
+        $this->assertStringContainsString('catalog_title_memories', $queries[0]['query']);
+
+        $memory->propose($product, 'en', 'Pending title', ['uncertain']);
+        $this->assertSame($initial, $load());
     }
 
     public function test_sql_fallback_separates_page_sizes_and_expires_all_locales_together(): void

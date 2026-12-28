@@ -7,6 +7,7 @@ use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\CatalogListing;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\ProductVariants;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 
@@ -44,17 +45,17 @@ trait PaginatesCatalog
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
-        $pageCacheKey = "catalog_page:v5:{$locale}:{$key}:".CatalogTitleMemory::version($locale);
+        $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
         $cached = Cache::get($pageCacheKey);
         if ($cached !== null) {
-            return $cached;
+            return [app(CatalogTitleMemory::class)->withPublishedTitles($cached[0], $locale), $cached[1]];
         }
 
         // Original rows are language-independent. Never cache models or stdClass objects.
-        $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v1:{$key}" : null;
+        $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
         $shared = $rowsKey !== null ? Cache::get($rowsKey) : null;
         if ($shared !== null) {
-            [$rows, $total, $expires] = $shared;
+            [$rows, $total, $expires, $colorways] = $shared;
         } else {
             $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
                 && empty($this->meiliContexts[$filteredBase]['sql_only']);
@@ -65,9 +66,6 @@ trait PaginatesCatalog
 
             // Retry Meilisearch soon after an outage rather than caching fallback results for six hours.
             $expires = ($useMeili && $result === null ? now()->addMinute() : now()->addHours(6))->timestamp;
-            if ($rowsKey !== null) {
-                Cache::put($rowsKey, [$rows, $total, $expires], $expires - now()->timestamp);
-            }
         }
 
         $size = (string) ($this->meiliContexts[$filteredBase]['user_filters']['size'] ?? '');
@@ -107,9 +105,18 @@ trait PaginatesCatalog
                 'formatted_price' => $formatted,
             ];
         }
-        if ($cards !== []) {
-            $cards = app(FeedEntityLocalizer::class)->storefrontCards($cards, $locale);
+        if ($shared === null) {
+            $cards = app(ProductVariants::class)->withColorways($cards);
+            if ($rowsKey !== null && $expires > now()->timestamp) {
+                Cache::put($rowsKey, [$rows, $total, $expires, array_column($cards, 'colorways')], $expires - now()->timestamp);
+            }
+        } else {
+            foreach ($colorways as $index => $options) {
+                $cards[$index]['colorways'] = $options;
+                $cards[$index]['colorways_count'] = max(1, count($options));
+            }
         }
+        $cards = app(FeedEntityLocalizer::class)->localizeCardTitles($cards, $locale, includePublished: false);
 
         // A later locale must not extend the lifetime of the underlying prices and stock.
         $ttl = $expires - now()->timestamp;
@@ -117,7 +124,7 @@ trait PaginatesCatalog
             Cache::put($pageCacheKey, [$cards, $total], $ttl);
         }
 
-        return [$cards, $total];
+        return [app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale), $total];
     }
 
     /**

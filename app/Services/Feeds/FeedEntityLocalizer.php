@@ -757,26 +757,30 @@ class FeedEntityLocalizer
         );
     }
 
-    public function storefrontCards(array $cards, string $locale): array
+    public function storefrontCards(array $cards, string $locale, bool $includePublished = true): array
     {
-        return app(ProductVariants::class)->withColorways($this->localizeCardTitles($cards, $locale));
+        return app(ProductVariants::class)->withColorways($this->localizeCardTitles($cards, $locale, $includePublished));
     }
 
-    public function localizeCardTitles(array $cards, string $locale): array
+    public function localizeCardTitles(array $cards, string $locale, bool $includePublished = true): array
     {
         if ($cards === [] || $locale === 'el') {
             return $cards;
         }
 
-        $allHashes = [];
-        foreach ($cards as $card) {
-            array_push($allHashes, ...self::displayHashes((string) ($card['title'] ?? ''), (string) ($card['colour'] ?? '')));
+        $language = CatalogTitleMemory::displayLocale($locale);
+        $saved = $includePublished ? app(CatalogTitleMemory::class)->cardTitles($cards, $language) : [];
+        $titleHashes = [];
+        $colourHashes = [];
+        foreach ($cards as $index => $card) {
+            if (! isset($saved[$index])) {
+                array_push($titleHashes, ...self::displayHashes((string) ($card['title'] ?? ''), ''));
+            }
+            array_push($colourHashes, ...self::displayHashes('', (string) ($card['colour'] ?? '')));
         }
 
-        $dict = TranslationDictionary::lookup(array_values(array_unique($allHashes)), $locale);
-        $language = CatalogTitleMemory::displayLocale($locale);
-        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup(array_values(array_unique($allHashes)), $language);
-        $saved = app(CatalogTitleMemory::class)->cardTitles($cards, $language);
+        $dict = TranslationDictionary::lookup($language === $locale ? [...$titleHashes, ...$colourHashes] : $colourHashes, $locale);
+        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup($titleHashes, $language);
         foreach ($cards as $i => $card) {
             $rawTitle = (string) ($card['title'] ?? '');
             if (isset($saved[$i])) {

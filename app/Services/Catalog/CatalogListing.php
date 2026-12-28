@@ -67,7 +67,8 @@ final readonly class CatalogListing
         $filtered = $this->tiles->applyUserFilters($base, $params->filters);
         [$products, $total] = $this->tiles->paginateGroupedCards(
             $filtered, $params->filters['sort'], $params->page, $params->perPage, $prefix,
-            shareRows: $landing && ! $params->hasConstraints() && $params->filters['sort'] === 'relevance'
+            shareRows: $landing && $params->filters['sort'] === 'relevance'
+                && array_diff_key($this->tiles->normalizeFiltersForCache($params->filters), ['brands' => true]) === []
         );
 
         return new CatalogPage($products, $total, $params);

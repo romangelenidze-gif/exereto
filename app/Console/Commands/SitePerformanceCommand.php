@@ -1,0 +1,110 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Services\ServerActivity;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
+
+class SitePerformanceCommand extends Command
+{
+    protected $signature = 'site:performance {--hours=24 : Report the last 1-168 hours}';
+
+    protected $description = 'Summarize storefront probes, slow operations, database memory and search indexing without running a sync';
+
+    public function handle(): int
+    {
+        $hours = filter_var($this->option('hours'), FILTER_VALIDATE_INT);
+        if ($hours < 1 || $hours > 168) {
+            $this->error('Expected 1-168 hours.');
+
+            return self::INVALID;
+        }
+
+        $this->infrastructure();
+        foreach (['system_health_snapshots', 'system_slow_events', 'system_task_runs'] as $table) {
+            if (! Schema::hasTable($table)) {
+                $this->warn("Monitoring history unavailable. Missing table {$table}.");
+
+                return self::FAILURE;
+            }
+        }
+
+        $since = now()->subHours($hours);
+        $snapshots = DB::table('system_health_snapshots')->where('captured_at', '>=', $since)
+            ->orderBy('captured_at')->get(['captured_at', 'ram_used_pct', 'http_status', 'http_ms', 'cache_status', 'meta']);
+        $ok = $snapshots->where('http_status', 200);
+        $this->line("Since={$since} Probes=".$snapshots->count().' HTTP200='.$ok->count());
+        $times = $ok->pluck('http_ms')->filter(fn ($ms): bool => is_numeric($ms))->sort()->values();
+        if ($times->isNotEmpty()) {
+            $this->line(sprintf('Homepage HTTP200 p50=%dms p95=%dms max=%dms',
+                $times[(int) ceil($times->count() * 0.5) - 1], $times[(int) ceil($times->count() * 0.95) - 1], $times->last()));
+        }
+        $this->line('HomepageCacheHeaders='.$ok->countBy(fn (object $row): string => $row->cache_status ?: 'unknown')->toJson());
+        $this->line('Activity='.json_encode(ServerActivity::summarize($snapshots)));
+
+        $events = DB::table('system_slow_events')->where('created_at', '>=', $since)
+            ->get(['signature', 'type', 'duration_ms', 'context']);
+        $this->line('SlowEvents='.$events->countBy('type')->toJson());
+        foreach (['request', 'sql'] as $type) {
+            $groups = $events->where('type', $type)->groupBy(function (object $event) use ($type): string {
+                if ($type === 'request') {
+                    return $this->routeGroup($event->signature);
+                }
+                $scope = str_starts_with($event->signature, '[cli]') ? 'cli' : 'web';
+                preg_match('/\b(?:from|into|update)\s+["\x60]?([a-z0-9_]+)/i', $event->signature, $match);
+                $table = $match[1] ?? 'other';
+                $operation = str_contains($event->signature, 'variant_label') ? ' variants' : '';
+
+                return $scope.' '.$table.$operation.' '.$this->routeGroup((string) $event->context);
+            });
+            foreach ($groups->sortByDesc(fn ($rows) => $rows->sum('duration_ms'))->take(10) as $name => $rows) {
+                $this->line(sprintf('%s %s count=%d total=%.2fs max=%dms', $type, $name, $rows->count(),
+                    $rows->sum('duration_ms') / 1000, $rows->max('duration_ms')));
+            }
+        }
+
+        $sync = DB::table('system_task_runs')->where('command', 'feeds:sync-all')->where('status', 'ok')
+            ->where('started_at', '>=', $since)->latest('started_at')->first(['started_at', 'duration_ms', 'meta']);
+        if ($sync) {
+            $stages = collect(json_decode($sync->meta ?? '{}', true)['stages'] ?? [])->where('stage', 'meilisearch');
+            $this->line(sprintf('Sync=%s Total=%.1fs Meili=%.1fs SwapInPages=%d SwapOutPages=%d', $sync->started_at,
+                $sync->duration_ms / 1000, $stages->sum('duration_ms') / 1000, $stages->sum('swap_in'), $stages->sum('swap_out')));
+        }
+
+        return self::SUCCESS;
+    }
+
+    private function routeGroup(string $path): string
+    {
+        $path = explode('?', $path, 2)[0];
+
+        return preg_replace('~/(product|category|brand)/.*$~', '/$1/*', $path) ?? 'other';
+    }
+
+    private function infrastructure(): void
+    {
+        $this->line('Cache='.config('cache.default').' Search='.config('scout.driver').' FeedSync='.config('scout.meilisearch.feed_sync'));
+        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $pool = DB::selectOne('SELECT @@innodb_buffer_pool_size AS bytes');
+            $this->line('InnoDBBufferMiB='.round($pool->bytes / 1048576));
+        }
+        if (config('cache.stores.'.config('cache.default').'.driver') !== 'redis') {
+            return;
+        }
+        try {
+            $redis = Redis::connection(config('cache.stores.'.config('cache.default').'.connection', 'cache'));
+            $info = $redis->info('memory');
+            $stats = $redis->info('stats');
+            $memory = $info['Memory'] ?? $info;
+            $stats = $stats['Stats'] ?? $stats;
+            $this->line(sprintf('RedisMiB=%.1f LimitMiB=%.1f EvictedSinceStart=%s',
+                ($memory['used_memory'] ?? 0) / 1048576, ($memory['maxmemory'] ?? 0) / 1048576, $stats['evicted_keys'] ?? '-'));
+        } catch (Throwable) {
+            $this->warn('Redis INFO unavailable.');
+        }
+    }
+}

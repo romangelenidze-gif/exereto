@@ -6,6 +6,7 @@ use App\Jobs\TranslateFeedEntitiesJob;
 use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
 use App\Services\Feeds\FeedEntityLocalizer;
+use App\Services\Feeds\TranslationDictionary;
 use App\Services\GroqAiService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,28 @@ use Tests\TestCase;
 class FeedEntityLocalizerTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_dictionary_batches_types_and_caches_hits_and_misses_independently(): void
+    {
+        $hash = EntityTranslation::hash('Blue');
+        foreach (['color' => 'Синий', 'spec' => 'Голубой'] as $type => $value) {
+            EntityTranslation::create(['entity_type' => $type, 'source_hash' => $hash, 'source_text' => 'Blue', 'text_ru' => $value]);
+        }
+        DB::enableQueryLog();
+        $dictionary = TranslationDictionary::lookup([$hash, $hash], 'ru');
+        $this->assertSame('Синий', $dictionary['color'][$hash]);
+        $this->assertSame('Голубой', $dictionary['spec'][$hash]);
+        $this->assertSame([], $dictionary['title_prefix']);
+        $this->assertSame($dictionary, TranslationDictionary::lookup([$hash], 'ru'));
+        $this->assertCount(1, DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->travel(16)->minutes();
+        EntityTranslation::create(['entity_type' => 'title_prefix', 'source_hash' => $hash, 'source_text' => 'Blue', 'text_ru' => 'Лазурный']);
+        $updated = TranslationDictionary::lookup([$hash], 'ru');
+        $this->assertSame('Лазурный', $updated['title_prefix'][$hash]);
+        $this->assertSame($dictionary['color'], $updated['color']);
+    }
 
     public function test_georgian_store_uses_english_only_for_product_titles(): void
     {

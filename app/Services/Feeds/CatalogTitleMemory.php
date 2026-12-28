@@ -19,7 +19,12 @@ final class CatalogTitleMemory
     {
         $language = self::displayLocale($locale);
 
-        return $language.':'.Cache::get('titles:version:'.$language, '0');
+        return $language.':'.Cache::get(self::versionKey($language), '0');
+    }
+
+    private static function versionKey(string $language): string
+    {
+        return 'titles:version:'.$language;
     }
 
     public static function displayLocale(string $locale): string
@@ -67,6 +72,40 @@ final class CatalogTitleMemory
         }
 
         return $titles;
+    }
+
+    /**
+     * Overlay published titles without expiring the page, its prices or its variants.
+     * Keep one small entry per ordered selection even when the translator runs every few minutes.
+     *
+     * @param  array<int,array<string,mixed>>  $cards
+     * @return array<int,array<string,mixed>>
+     */
+    public function withPublishedTitles(array $cards, string $locale): array
+    {
+        if ($cards === [] || $locale === 'el') {
+            return $cards;
+        }
+
+        $language = self::displayLocale($locale);
+        $selection = array_map(static fn (array $card): array => [
+            $card['feed'], $card['sku'], $card['original_title'] ?? $card['title'],
+        ], $cards);
+        $key = 'catalog:published:'.$language.':'.hash('sha256', serialize($selection));
+        $versionKey = self::versionKey($language);
+        $values = Cache::many([$versionKey, $key]);
+        $version = $values[$versionKey] ?? '0';
+        $cached = $values[$key] ?? null;
+        if (($cached['version'] ?? null) !== $version) {
+            $cached = ['version' => $version, 'titles' => $this->cardTitles($cards, $language)];
+            Cache::put($key, $cached, now()->addHours(6));
+        }
+
+        foreach ($cached['titles'] as $index => $title) {
+            $cards[$index]['title'] = $title;
+        }
+
+        return $cards;
     }
 
     /** @param list<string> $reasons */
@@ -197,7 +236,7 @@ final class CatalogTitleMemory
     private function invalidateAfterCommit(string $locale): void
     {
         DB::afterCommit(static function () use ($locale): void {
-            Cache::forever('titles:version:'.$locale, bin2hex(random_bytes(8)));
+            Cache::forever(self::versionKey($locale), bin2hex(random_bytes(8)));
             Cache::forget(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale);
         });
     }

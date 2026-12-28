@@ -43,18 +43,18 @@ class RelatedProducts
         }
 
         $locale = app()->getLocale();
-        $fingerprint = hash('sha256', serialize([$selected->all(), CatalogTitleMemory::version($locale)]));
-        $cards = Cache::remember("product:related_cards:v5:{$version}:{$locale}:{$fingerprint}", now()->addHours(4),
+        $fingerprint = hash('sha256', serialize([$selected->all(), CatalogTitleMemory::displayLocale($locale)]));
+        $cards = Cache::remember("product:related_cards:v6:{$version}:{$locale}:{$fingerprint}", now()->addHours(4),
             function () use ($selected, $locale): array {
                 $products = FeedProduct::hydrate($selected->all());
 
                 return $this->localizer->storefrontCards(
-                    $products->map(fn (FeedProduct $item): array => $item->toCard())->all(), $locale
+                    $products->map(fn (FeedProduct $item): array => $item->toCard())->all(), $locale, includePublished: false
                 );
             }
         );
 
-        return collect($cards)->map(function (array $card): array {
+        return collect(app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale))->map(function (array $card): array {
             $url = route('feed-product.show', ['feed' => $card['feed'], 'sku' => $card['sku']]);
             $card['detail_url'] = $url;
             $card['url'] = $url;

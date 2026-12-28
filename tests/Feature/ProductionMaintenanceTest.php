@@ -34,6 +34,50 @@ class ProductionMaintenanceTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_performance_summary_groups_routes_and_keeps_queries_private(): void
+    {
+        DB::table('system_health_snapshots')->insert([
+            ['captured_at' => now()->subMinutes(10), 'http_status' => 200, 'http_ms' => 190],
+            ['captured_at' => now()->subMinutes(5), 'http_status' => 200, 'http_ms' => 430],
+            ['captured_at' => now(), 'http_status' => 0, 'http_ms' => 5000],
+        ]);
+        DB::table('system_task_runs')->insert([
+            'command' => 'feeds:sync-all', 'started_at' => now()->subMinutes(30), 'status' => 'ok', 'duration_ms' => 10000,
+            'meta' => json_encode(['stages' => [
+                ['stage' => 'feeds:import', 'duration_ms' => 6000, 'swap_in' => 100],
+                ['stage' => 'meilisearch', 'duration_ms' => 4000, 'swap_in' => 7, 'swap_out' => 3],
+            ]]),
+        ]);
+        DB::table('system_slow_events')->insert([
+            ['type' => 'sql', 'signature' => '[web] select variant_label from `feed_products` where sku = ?',
+                'context' => '/ka/brand/adidas?key=private', 'duration_ms' => 930, 'created_at' => now()],
+            ['type' => 'request', 'signature' => 'GET /product/adidas/ABC',
+                'context' => 'HTTP 200', 'duration_ms' => 1800, 'created_at' => now()],
+            ['type' => 'request', 'signature' => 'GET /old',
+                'context' => 'HTTP 200', 'duration_ms' => 9900, 'created_at' => now()->subHours(2)],
+        ]);
+        $this->artisan('site:performance', ['--hours' => 1])
+            ->expectsOutputToContain('Probes=3 HTTP200=2')
+            ->expectsOutputToContain('p50=190ms p95=430ms max=430ms')
+            ->expectsOutputToContain('Meili=4.0s SwapInPages=7 SwapOutPages=3')
+            ->expectsOutputToContain('web feed_products variants /ka/brand/* count=1')
+            ->expectsOutputToContain('GET /product/* count=1')
+            ->doesntExpectOutputToContain('private')
+            ->doesntExpectOutputToContain('/old')
+            ->assertSuccessful();
+    }
+
+    public function test_storefront_benchmark_uses_configured_host_and_returns_failure_on_http_errors(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        Http::fake(['shop.example/ka/brand/adidas' => Http::response('', 503), 'shop.example/*' => Http::response('ok')]);
+        $this->artisan('search:load-test', ['users' => 2, '--storefront' => true, '--concurrency' => 1])
+            ->expectsOutputToContain('HTTP 503')
+            ->expectsOutputToContain('Total=8 Failed=2')->assertFailed();
+        $this->artisan('search:load-test', ['--concurrency' => 0])->assertExitCode(2);
+        Http::assertSentCount(8);
+    }
+
     public function test_future_rate_waits_for_midnight_utc_and_survives_an_outage(): void
     {
         $this->travelTo('2026-12-14 18:00:00');
