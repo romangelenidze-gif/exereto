@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "scripts": {
+        "prebuild": "php artisan brands:resize --no-interaction",
         "build": "node vite.build.js",
         "dev": "vite"
     },

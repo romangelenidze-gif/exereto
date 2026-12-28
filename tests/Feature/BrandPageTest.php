@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
+use App\Services\HomeShowcaseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Meilisearch\Client;
@@ -29,6 +31,36 @@ class BrandPageTest extends TestCase
             'feed' => 'demo', 'brand' => $brand, 'sku' => $sku, 'name' => 'Sample '.$sku, 'price' => $price,
             'deep_link' => 'https://example.org/item', 'search_text' => 'sample',
         ]);
+    }
+
+    public function test_every_banner_links_to_a_populated_localized_brand_page(): void
+    {
+        $brands = [
+            'adidas', 'APPLE', 'Asics', 'Birkenstock', 'BOSS', 'CALVIN KLEIN', 'Converse',
+            'DIOR', 'GUCCI', 'GUESS', 'Jordan', 'LACOSTE', 'LEGO', 'Mayoral', 'MICHAEL KORS',
+            'New Balance', 'Nike', 'Polo Ralph Lauren', 'PRADA', 'PUMA', 'RAY BAN', 'Salomon',
+            'Stradivarius', 'THE NORTH FACE', 'TOMMY HILFIGER', 'UGG', 'United Colors Of Benetton',
+        ];
+        foreach ($brands as $index => $brand) {
+            $this->product($brand, 'BRAND'.$index);
+        }
+        Cache::put(HomeShowcaseService::BRANDS_INDEX_CACHE_KEY, array_map(
+            static fn (string $name): array => ['n' => $name, 'c' => 1, 'd' => 0], $brands
+        ));
+
+        foreach (['en', 'ru', 'ka', 'el'] as $locale) {
+            $prefix = $locale === 'en' ? '' : '/'.$locale;
+            Cache::put(HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale, []);
+            $banners = $this->get($prefix ?: '/')->assertOk()->viewData('popularBrands');
+            $this->assertCount(count($brands), $banners);
+            foreach ($banners as $banner) {
+                $file = pathinfo(parse_url($banner['image'], PHP_URL_PATH), PATHINFO_FILENAME);
+                $slug = $file === 'polo' ? 'polo-ralph-lauren' : $file;
+                $this->assertSame(url($prefix.'/brand/'.$slug), $banner['url']);
+                $this->get($banner['url'])->assertOk()->assertViewHas('categoryCanonical', $banner['url'])
+                    ->assertSee('data-total-items="1"', false);
+            }
+        }
     }
 
     public function test_brand_aliases_share_localized_canonical_pages_and_breadcrumbs(): void

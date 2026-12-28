@@ -9,6 +9,15 @@ final class BrandDirectory
     /** @var array<string, non-empty-list<string>> First name is the display label. */
     private const BRANDS = [
         'adidas' => ['Adidas', 'adidas'],
+        'apple' => ['Apple', 'APPLE'],
+        'gucci' => ['Gucci', 'GUCCI'],
+        'jordan' => ['Jordan'],
+        'lego' => ['LEGO', 'LEGO toys'],
+        'michael-kors' => ['Michael Kors', 'MICHAEL KORS'],
+        'prada' => ['Prada', 'PRADA'],
+        'salomon' => ['Salomon'],
+        'the-north-face' => ['The North Face', 'THE NORTH FACE'],
+        'ugg' => ['UGG'],
         'nike' => ['Nike'],
         'guess' => ['GUESS', 'Guess'],
         'guess-jeans' => ['GUESS JEANS'],

@@ -40,9 +40,11 @@ class HomeShowcaseBlocksTest extends TestCase
         $banners = $response->viewData('popularBrands');
         $this->assertSame(['Nike', 'BOSS', 'Apple', 'Polo Ralph Lauren', 'Ray-Ban'], array_column($banners, 'name'));
         $this->assertStringEndsWith('/ru/brand/nike', $banners[0]['url']);
-        $this->assertStringEndsWith('/ru/product-search?brands%5B0%5D=APPLE', $banners[2]['url']);
+        $this->assertStringEndsWith('/ru/brand/apple', $banners[2]['url']);
         $this->assertStringEndsWith('/ru/brand/polo-ralph-lauren', $banners[3]['url']);
         $boss = asset('images/brands/boss.webp?v='.filemtime(public_path('images/brands/boss.webp')));
+        $this->assertNotEmpty($banners[1]['srcset']);
+        $response->assertSee('data-brand-srcset="'.$banners[1]['srcset'].'"', false);
         $response->assertSee('data-brand-src="'.$boss.'"', false)->assertSee('<noscript><img src="'.$boss.'"', false);
         $response->assertSee('images/brands/apple.webp?v=', false)->assertDontSee('images/brands/prada.webp');
     }

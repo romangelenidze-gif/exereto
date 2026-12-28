@@ -4,6 +4,10 @@ function autoScrollBrands(track) {
     if (!cards.length) return;
 
     const loadImage = image => {
+        if (image.dataset.brandSrcset) {
+            image.srcset = image.dataset.brandSrcset;
+            delete image.dataset.brandSrcset;
+        }
         image.src = image.dataset.brandSrc;
         delete image.dataset.brandSrc;
     };

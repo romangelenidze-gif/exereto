@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Catalog\BrandBanner;
 use App\Services\Catalog\BrandDirectory;
 use App\Services\CurrencyService;
 use App\Services\HomeShowcaseBlocks;
@@ -142,7 +143,7 @@ class HomeController extends Controller
 
     /**
      * @param  array<int, array{n: string, c: int, d: int}>  $allBrandsIndex
-     * @return array<int, array{name: string, url: string, image: string}>
+     * @return array<int, array{name: string, url: string, image: string, srcset: string}>
      */
     private function buildPopularBrandPills(array $allBrandsIndex): array
     {
@@ -157,22 +158,27 @@ class HomeController extends Controller
             'the-north-face' => 'The North Face', 'tommy-hilfiger' => 'Tommy Hilfiger',
             'ugg' => 'UGG', 'united-colors-of-benetton' => 'United Colors of Benetton',
         ];
+        $slugs = BrandDirectory::slugsByName();
         $available = [];
         foreach ($allBrandsIndex as $brand) {
-            $available[mb_strtolower(trim($brand['n']))] = $brand['n'];
+            $slug = $slugs[mb_strtolower(trim($brand['n']))] ?? null;
+            if ($slug !== null) {
+                $available[$slug] = true;
+            }
         }
 
         $pills = [];
         foreach ($banners as $file => $name) {
-            $actual = $available[mb_strtolower($name)] ?? ($file === 'ray-ban' ? ($available['ray ban'] ?? null) : null);
+            $slug = $slugs[mb_strtolower($name)] ?? null;
             $image = 'images/brands/'.$file.'.webp';
-            if ($actual === null || ! is_file(public_path($image))) {
+            if (! isset($available[$slug]) || ! is_file(public_path($image))) {
                 continue;
             }
 
             $pills[] = [
                 'name' => $name,
-                'url' => BrandDirectory::urlFor($actual) ?? route('product-search', ['brands' => [$actual]]),
+                'url' => route('brand.show', ['slug' => $slug]),
+                'srcset' => BrandBanner::srcset(public_path($image)),
                 'image' => $image.'?v='.filemtime(public_path($image)),
             ];
         }
