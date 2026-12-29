@@ -72,12 +72,15 @@ class AdminPanelTest extends TestCase
         Livewire::test(ManageSiteContent::class)
             ->assertDontSee('Форвардинг')
             ->assertSet('data.forwarding', null)
+            ->assertSee('Messenger · KA')
+            ->set('data.messenger.buy', 'Approved answer')
             ->set('data.help.title', 'New help title')
             ->set('data.forwarding.rules', 'Unexpected change')
             ->call('save')
             ->assertHasNoFormErrors();
 
         $this->assertDatabaseHas('page_contents', ['key' => 'forwarding.rules', 'value' => 'Old rules']);
+        $this->assertDatabaseHas('page_contents', ['key' => 'messenger.buy', 'page_slug' => 'messenger', 'value' => 'Approved answer']);
         $this->assertDatabaseHas('page_contents', ['key' => 'help.title', 'value' => 'New help title']);
     }
 }

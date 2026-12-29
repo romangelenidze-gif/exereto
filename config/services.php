@@ -34,6 +34,13 @@ return [
 
     'messenger' => [
         'page' => env('FACEBOOK_SUPPORT_PAGE'),
+        'mode' => env('MESSENGER_MODE', 'off'),
+        'page_id' => env('MESSENGER_PAGE_ID'),
+        'test_sender' => env('MESSENGER_TEST_PSID'),
+        'verify_token' => env('MESSENGER_VERIFY_TOKEN'),
+        'secret' => env('MESSENGER_APP_SECRET'),
+        'token' => env('MESSENGER_PAGE_TOKEN'),
+        'version' => env('FACEBOOK_GRAPH_VERSION', 'v27.0'),
     ],
 
     'groq' => [

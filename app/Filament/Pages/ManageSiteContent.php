@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Models\PageContent;
+use App\Services\MessengerFaq;
 use BackedEnum;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -36,14 +37,28 @@ class ManageSiteContent extends Page implements HasForms
 
     public ?array $data = [];
 
+    /** @return list<string> */
+    private static function fields(): array
+    {
+        return [...self::FIELDS, ...array_map(static fn (string $key): string => 'messenger.'.$key, array_keys(MessengerFaq::TOPICS))];
+    }
+
     public function mount(): void
     {
-        $savedData = PageContent::whereIn('key', self::FIELDS)->pluck('value', 'key');
+        $savedData = PageContent::whereIn('key', self::fields())->pluck('value', 'key');
+        foreach (MessengerFaq::TOPICS as $key => $topic) {
+            $savedData['messenger.'.$key] ??= $topic[2];
+        }
         $this->form->fill(Arr::undot($savedData->all()));
     }
 
     public function form(Schema $schema): Schema
     {
+        $answers = [];
+        foreach (MessengerFaq::TOPICS as $key => $topic) {
+            $answers[] = Textarea::make('messenger.'.$key)->label($topic[1])->rows(4)->required()->maxLength(1500);
+        }
+
         return $schema
             ->components([
                 Tabs::make('PagesContent')->tabs([
@@ -72,6 +87,7 @@ class ManageSiteContent extends Page implements HasForms
                                 ->rows(2),
                         ]),
                     ]),
+                    Tab::make('Messenger · KA')->schema($answers),
                 ]),
             ])
             ->statePath('data');
@@ -79,7 +95,7 @@ class ManageSiteContent extends Page implements HasForms
 
     public function save(): void
     {
-        $fields = Arr::only(Arr::dot($this->form->getState()), self::FIELDS);
+        $fields = Arr::only(Arr::dot($this->form->getState()), self::fields());
 
         foreach ($fields as $key => $value) {
             $pageSlug = explode('.', $key, 2)[0];
