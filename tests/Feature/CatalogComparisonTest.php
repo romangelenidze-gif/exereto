@@ -94,7 +94,7 @@ class CatalogComparisonTest extends TestCase
                 return ['facetDistribution' => ['feed' => ['adidas' => 1]]];
             }
             $offsets[] = $params['offset'];
-            $ids = $params['offset'] === 0 ? range(1, 2000) : [2001];
+            $ids = array_slice(range(1, 2001), $params['offset'], $params['limit']);
 
             return ['hits' => array_map(static fn (int $id): array => ['id' => $id, 'feed' => 'adidas'], $ids)];
         });
@@ -104,11 +104,40 @@ class CatalogComparisonTest extends TestCase
         $second = $this->tiles->buildFacetsForSearch('', ['max_price' => 100]);
         $this->assertSame(['adidas' => 1], array_column($first['stores'], 'count', 'code'));
         $this->assertSame(['adidas' => 1, 'notos' => 1], array_column($second['stores'], 'count', 'code'));
-        $this->assertSame([0, 2000], $offsets);
+        $this->assertSame([0], $offsets);
 
         $this->tiles->buildFacetsForSearch('', ['max_price' => 100, 'brands' => ['Adidas']]);
         $this->tiles->buildFacetsForSearch('', ['max_price' => 100], targetVersion: $version + 1);
-        $this->assertSame([0, 2000, 0, 2000, 0, 2000], $offsets);
+        $this->assertSame([0, 0, 0], $offsets);
+    }
+
+    public function test_text_search_reuses_matching_prices_without_rereading_all_offers_or_mixing_queries(): void
+    {
+        $version = $this->tiles->catalogVersion();
+        Cache::put("catalog.offers.v1.{$version}", [
+            [1, 70.0, 'adidas', true, 2, 95.0, 'notos'],
+            [1, 70.0, 'adidas', true, 3, 99.0, 'notos'],
+            [4, 80.0, 'adidas', true, 5, 95.0, 'modivo'],
+        ]);
+        $searches = [];
+        $this->index->method('search')->willReturnCallback(static function (string $text, array $params) use (&$searches): array {
+            if (isset($params['facets'])) {
+                return ['facetDistribution' => ['feed' => ['adidas' => 1]]];
+            }
+            $searches[] = $text;
+
+            return ['hits' => [['id' => $text === 'running shoes' ? 1 : 4, 'feed' => 'adidas']]];
+        });
+
+        $first = $this->tiles->buildFacetsForSearch('running shoes', ['max_price' => 90]);
+        $this->assertSame(['adidas' => 1], array_column($first['stores'], 'count', 'code'));
+        request()->attributes->set('catalog_ms', []);
+        $second = $this->tiles->buildFacetsForSearch('running shoes', ['max_price' => 100]);
+        $this->assertSame(['adidas' => 1, 'notos' => 1], array_column($second['stores'], 'count', 'code'));
+        $this->assertArrayNotHasKey('offers_hit', request()->attributes->get('catalog_ms'));
+        $other = $this->tiles->buildFacetsForSearch('tennis shoes', ['max_price' => 100]);
+        $this->assertSame(['adidas' => 1, 'modivo' => 1], array_column($other['stores'], 'count', 'code'));
+        $this->assertSame(['running shoes', 'tennis shoes'], $searches);
     }
 
     public function test_price_changes_reuse_the_warmed_sales_histogram_but_not_other_filters_or_versions(): void
@@ -308,6 +337,31 @@ class CatalogComparisonTest extends TestCase
         );
         $facets = $this->tiles->buildFacetsForSearch('', ['size' => '42', 'min_price' => 90]);
         $this->assertSame(['notos' => 1], array_column($facets['stores'], 'count', 'code'));
+    }
+
+    public function test_cached_offers_recalculate_selected_store_prices_and_isolate_sizes(): void
+    {
+        $id = $this->sizeOffers();
+        $lookups = 0;
+        $this->index->method('search')->willReturnCallback(static function (string $text, array $params) use ($id, &$lookups): array {
+            if (isset($params['facets'])) {
+                return ['facetDistribution' => ['feed' => ['adidas' => 1], 'price' => [60 => 1, 70 => 1]],
+                    'facetStats' => ['price' => ['min' => 60, 'max' => 70]]];
+            }
+            $lookups++;
+
+            return ['hits' => [['id' => $id]]];
+        });
+
+        $secondary = $this->tiles->buildFacetsForSearch('', ['stores' => ['notos']]);
+        $primary = $this->tiles->buildFacetsForSearch('', ['stores' => ['adidas']]);
+        $large = $this->tiles->buildFacetsForSearch('', ['size' => '42']);
+        $small = $this->tiles->buildFacetsForSearch('', ['size' => '40']);
+        $this->assertSame(95, $secondary['price_range']['max']);
+        $this->assertSame(70, $primary['price_range']['max']);
+        $this->assertSame(['notos' => 1], array_column($large['stores'], 'count', 'code'));
+        $this->assertSame(['adidas' => 1], array_column($small['stores'], 'count', 'code'));
+        $this->assertSame(2, $lookups);
     }
 
     public function test_index_applies_store_exceptions_before_pagination(): void

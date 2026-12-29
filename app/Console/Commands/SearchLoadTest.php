@@ -15,6 +15,7 @@ class SearchLoadTest extends Command
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
+        {--vary-price : Raise the first price bound by one euro per catalog round}
         {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
         {--storefront : Include homepage, brand and category pages}';
 
@@ -26,6 +27,12 @@ class SearchLoadTest extends Command
         $limit = filter_var($this->option('concurrency'), FILTER_VALIDATE_INT);
         if ($runs < 1 || $runs > 1000 || $limit < 1 || $limit > 8) {
             $this->error('Expected 1-1000 repetitions and concurrency 1-8.');
+
+            return self::INVALID;
+        }
+
+        if ($this->option('vary-price') && ! $this->option('catalog-profile')) {
+            $this->error('Use --vary-price with --catalog-profile.');
 
             return self::INVALID;
         }
@@ -127,6 +134,10 @@ class SearchLoadTest extends Command
         for ($round = 1; $round <= $runs; $round++) {
             $probes = [];
             foreach ($paths as $path) {
+                if ($this->option('vary-price')) {
+                    $path = preg_replace_callback('/((?:min|max)_price=)(\d+)/',
+                        static fn (array $bound): string => $bound[1].((int) $bound[2] + $round), $path, 1);
+                }
                 $id = bin2hex(random_bytes(16));
                 Cache::put($scope.':pending:'.$id, parse_url($path, PHP_URL_PATH), 90);
                 $probes[$path] = $id;

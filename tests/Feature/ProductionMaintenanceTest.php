@@ -224,6 +224,26 @@ class ProductionMaintenanceTest extends TestCase
         Http::assertSentCount(4);
     }
 
+    public function test_price_profile_changes_one_bound_each_round_without_increasing_request_count(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        $ranges = [];
+        Http::fake(['shop.example/*' => static function (Request $request) use (&$ranges) {
+            $ranges[parse_url($request->url(), PHP_URL_PATH)][] = [$request['min_price'] ?? null, $request['max_price'] ?? null];
+            Cache::put('catalog:result:'.$request['_probe'], ['store_counts' => 3], 60);
+
+            return Http::response('ok');
+        }]);
+
+        $this->artisan('search:load-test', ['users' => 2, '--catalog-profile' => true, '--vary-price' => true])
+            ->expectsOutputToContain('Total=8 Failed=0 Profiles=8')->assertSuccessful();
+        $this->assertSame([['39', '160'], ['40', '160']], $ranges['/ka/category/sales-offers']);
+        $this->assertSame([[null, '126'], [null, '127']], $ranges['/el/brand/nike']);
+        $this->assertSame([['32', null], ['33', null]], $ranges['/product-search']);
+        $this->artisan('search:load-test', ['--vary-price' => true])->assertExitCode(2);
+        Http::assertSentCount(8);
+    }
+
     public function test_storefront_benchmark_uses_configured_host_and_returns_failure_on_http_errors(): void
     {
         config(['app.url' => 'https://shop.example']);

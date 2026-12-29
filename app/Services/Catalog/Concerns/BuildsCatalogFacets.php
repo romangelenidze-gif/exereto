@@ -312,16 +312,19 @@ trait BuildsCatalogFacets
     /** @return array{array<string,int>, array<int,float>} */
     private function sizeFacetChanges(CatalogIndexQuery $query, array $filters, int $version): array
     {
-        $groups = [];
-        foreach ($this->offersForSize($filters['size'] ?? '') as [$id, $base, $leader, $available, , $price, $feed]) {
-            if ($available) {
-                $groups[$id][$leader] = $base;
-            }
-            $groups[$id][$feed] = min($price, $groups[$id][$feed] ?? INF);
-        }
-        if ($groups === []) {
-            return [[], []];
-        }
+        $size = (string) ($filters['size'] ?? '');
+        $condition = $query->filter([...$filters, 'min_price' => null, 'max_price' => null, 'without_stores' => null], 'stores');
+        // Price and store changes reuse the selection, but must recalculate counts and the displayed price.
+        $key = hash('sha256', serialize([$query->text, $condition, $size]));
+        $ttl = match (true) {
+            $query->text !== '' || $size !== '' => 15 * 60,
+            $condition === $query->filter([]) => self::CACHE_HOURS * 3600,
+            default => 4 * 3600,
+        };
+        $groups = CatalogCache::remember(
+            "catalog.store_prices.v1.{$version}.{$key}", 'store_prices',
+            fn (): array => $this->matchingStorePrices($query->text, $condition, $size), $ttl
+        );
 
         $counts = [];
         $repriced = [];
@@ -329,31 +332,18 @@ trait BuildsCatalogFacets
         $min = (float) ($filters['min_price'] ?? 0);
         $max = (float) ($filters['max_price'] ?? 0);
         $matches = static fn (float $price): bool => $price >= $min && ($max <= 0 || $price <= $max);
-        $condition = $query->filter([...$filters, 'min_price' => null, 'max_price' => null, 'without_stores' => null], 'stores');
-        if (($filters['size'] ?? '') !== '') {
-            $leaders = $this->offerLeaders($query->text, $condition, array_keys($groups));
-        } elseif ($query->text !== '') {
-            $leaders = $this->offerLeaders($query->text, $condition);
-        } else {
-            // The index selection excludes price and store. Recalculate their counts on every range change.
-            $leaders = CatalogCache::remember(
-                "catalog.offer_leaders.v1.{$version}.".hash('sha256', $condition), 'leaders',
-                fn (): array => $this->offerLeaders('', $condition),
-                ($condition === $query->filter([]) ? self::CACHE_HOURS : 4) * 3600
-            );
-        }
 
-        foreach ($leaders as $id => $leader) {
-            if (! isset($groups[$id])) {
-                continue;
-            }
-            $prices = $groups[$id];
-            if ($matches(min($prices))) {
+        foreach ($groups as $id => [$leader, $prices]) {
+            $minimum = min($prices);
+            if ($matches($minimum)) {
                 $counts[$leader] = ($counts[$leader] ?? 0) - 1;
             }
-            $selected = $stores === [] ? $prices : array_intersect_key($prices, $stores);
-            if ($selected !== [] && min($selected) !== ($prices[$leader] ?? null)) {
-                $repriced[$id] = min($selected);
+            if ($stores !== []) {
+                $selected = array_intersect_key($prices, $stores);
+                $minimum = $selected === [] ? null : min($selected);
+            }
+            if ($minimum !== null && $minimum !== ($prices[$leader] ?? null)) {
+                $repriced[$id] = $minimum;
             }
             foreach ($prices as $feed => $price) {
                 if ($matches($price)) {
@@ -366,32 +356,43 @@ trait BuildsCatalogFacets
     }
 
     /**
-     * @param  list<int>|null  $ids
-     * @return array<int,string> Product ID to primary feed.
+     * @return array<int,array{string,array<string,float>}> Product ID to primary feed and cheapest price per available store.
      */
-    private function offerLeaders(string $text, string $condition, ?array $ids = null): array
+    private function matchingStorePrices(string $text, string $condition, string $size): array
     {
-        $index = $this->meiliIndex();
-        $leaders = [];
-        $batches = $ids === null ? [null] : array_chunk($ids, 500);
-        foreach ($batches as $batch) {
-            $offset = 0;
-            $limit = $batch === null ? 2000 : count($batch);
-            $filter = $condition.($batch === null ? ' AND has_multiple_offers = true' : ' AND id IN ['.implode(',', $batch).']');
-            do {
-                $result = $index->search($text, [
-                    'filter' => $filter, 'matchingStrategy' => 'all',
-                    'limit' => $limit, 'offset' => $offset, 'attributesToRetrieve' => ['id', 'feed'],
-                ]);
-                $hits = is_object($result) ? $result->getHits() : ($result['hits'] ?? []);
-                foreach ($hits as $hit) {
-                    $leaders[(int) $hit['id']] = $hit['feed'];
-                }
-                $offset += count($hits);
-            } while ($batch === null && count($hits) === $limit && $offset < 20000);
+        $offers = $this->offersForSize($size);
+        if ($offers === []) {
+            return [];
         }
 
-        return $leaders;
+        $start = hrtime(true);
+        $index = $this->meiliIndex();
+        $matched = [];
+        $batches = $size === '' ? [null] : array_chunk(array_unique(array_column($offers, 0)), 500);
+        foreach ($batches as $batch) {
+            $filter = $condition.($batch === null ? ' AND has_multiple_offers = true' : ' AND id IN ['.implode(',', $batch).']');
+            $result = $index->search($text, [
+                'filter' => $filter, 'matchingStrategy' => 'all',
+                'limit' => $batch === null ? 20000 : count($batch), 'offset' => 0, 'attributesToRetrieve' => ['id'],
+            ]);
+            $hits = is_object($result) ? $result->getHits() : ($result['hits'] ?? []);
+            foreach ($hits as $hit) {
+                $matched[(int) $hit['id']] = true;
+            }
+            unset($hits, $result);
+        }
+        CatalogCache::record('leaders_query', $start);
+
+        $groups = [];
+        foreach ($offers as [$id, $base, $leader, $available, , $price, $feed]) {
+            if (! isset($matched[$id])) {
+                continue;
+            }
+            $groups[$id] ??= [$leader, $available ? [$leader => $base] : []];
+            $groups[$id][1][$feed] = min($price, $groups[$id][1][$feed] ?? INF);
+        }
+
+        return $groups;
     }
 
     /**
