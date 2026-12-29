@@ -8,6 +8,7 @@ use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\ContextualFilterTaxonomy;
 use App\Services\Feeds\ColorNormalizer;
 use Closure;
+use Illuminate\Support\Facades\Cache;
 use Meilisearch\Contracts\SearchQuery;
 
 trait BuildsCatalogFacets
@@ -232,6 +233,16 @@ trait BuildsCatalogFacets
             $filters = $this->withSizePriceExceptions($filters);
             [$storeChanges, $filters['repriced']] = $this->sizeFacetChanges($query, $filters, $version);
             CatalogCache::record('store_counts', $start);
+            // Only the unfiltered section has a stable histogram across price changes.
+            $base = $query->filter([]);
+            $rangeKey = $query->text === '' && $filters['repriced'] === [] && $query->filter($filters, 'price') === $base
+                ? "catalog.price_range.v1.{$version}.".hash('sha256', $base) : null;
+            $start = hrtime(true);
+            $range = $rangeKey === null ? null : Cache::get($rangeKey);
+            if ($range !== null) {
+                CatalogCache::record('histogram_hit', $start);
+                unset($fields['price']);
+            }
             $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
@@ -285,11 +296,12 @@ trait BuildsCatalogFacets
                     (string) ($profile['root_slug'] ?? ''), (array) ($profile['chain_slugs'] ?? [])
                 )
                 : [];
-            $start = hrtime(true);
-            $formatted['price_range'] = $priceStats === null ? null
-                : $this->computePriceHistogram($query, $filters, $priceStats, $dist['price']);
-
-            CatalogCache::record('histogram', $start);
+            if ($range === null && $priceStats !== null) {
+                $start = hrtime(true);
+                $range = $this->computePriceHistogram($query, $filters, $priceStats, $dist['price'], $rangeKey);
+                CatalogCache::record('histogram', $start);
+            }
+            $formatted['price_range'] = $range;
 
             return $formatted;
         } catch (\Throwable) {
@@ -326,7 +338,8 @@ trait BuildsCatalogFacets
             // The index selection excludes price and store. Recalculate their counts on every range change.
             $leaders = CatalogCache::remember(
                 "catalog.offer_leaders.v1.{$version}.".hash('sha256', $condition), 'leaders',
-                fn (): array => $this->offerLeaders('', $condition), 4 * 3600
+                fn (): array => $this->offerLeaders('', $condition),
+                ($condition === $query->filter([]) ? self::CACHE_HOURS : 4) * 3600
             );
         }
 
@@ -388,7 +401,8 @@ trait BuildsCatalogFacets
         CatalogIndexQuery $query,
         array $filters,
         array $priceStats,
-        array $priceDist
+        array $priceDist,
+        ?string $rangeKey
     ): ?array {
         try {
             $baseFilter = $query->filter($filters, 'price');
@@ -517,13 +531,18 @@ trait BuildsCatalogFacets
                 }
             }
 
-            return [
+            $range = [
                 'min' => $floorMin,
                 'cap' => $visualCap,
                 'max' => $ceilMax,
                 'has_overflow' => $hasOverflow,
                 'buckets' => $buckets,
             ];
+            if ($usedMulti && $rangeKey !== null) {
+                Cache::put($rangeKey, $range, now()->addHours(self::CACHE_HOURS));
+            }
+
+            return $range;
         } catch (\Throwable) {
             return null;
         }

@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Services\Monitoring\NginxTraffic;
 use App\Services\ServerActivity;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +16,8 @@ use Throwable;
 class SitePerformanceCommand extends Command
 {
     protected $signature = 'site:performance {--hours=24 : Report the last 1-168 hours}
-        {--nginx : Read Nginx combined access logs from standard input instead of the database}';
+        {--nginx : Read Nginx combined access logs from standard input instead of the database}
+        {--minute= : Focus --nginx on one UTC minute (Y-m-d H:i) instead of --hours}';
 
     protected $description = 'Summarize storefront probes, slow operations, database memory and search indexing without running a sync';
 
@@ -25,6 +28,16 @@ class SitePerformanceCommand extends Command
             $this->error('Expected 1-168 hours.');
 
             return self::INVALID;
+        }
+
+        $minute = $this->option('minute');
+        if ($minute !== null) {
+            $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $minute, new DateTimeZone('UTC'));
+            if (! $this->option('nginx') || ! $time || $time->format('Y-m-d H:i') !== $minute) {
+                $this->error('Use --nginx --minute="YYYY-MM-DD HH:MM" (UTC).');
+
+                return self::INVALID;
+            }
         }
 
         if ($this->option('nginx')) {
@@ -39,8 +52,9 @@ class SitePerformanceCommand extends Command
                     yield $line;
                 }
             };
-            $until = now()->timestamp;
-            $report = app(NginxTraffic::class)->summarize($lines(), $until - $hours * 3600, $until);
+            $until = isset($time) ? $time->getTimestamp() + 59 : now()->timestamp;
+            $since = isset($time) ? $time->getTimestamp() : $until - $hours * 3600;
+            $report = app(NginxTraffic::class)->summarize($lines(), $since, $until);
             $this->line('Nginx='.json_encode($report));
 
             return $report['total']['requests'] > 0 ? self::SUCCESS : self::FAILURE;

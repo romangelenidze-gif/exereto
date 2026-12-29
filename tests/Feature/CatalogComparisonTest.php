@@ -100,6 +100,7 @@ class CatalogComparisonTest extends TestCase
         });
 
         $first = $this->tiles->buildFacetsForSearch('', ['max_price' => 80]);
+        $this->travel(7)->hours();
         $second = $this->tiles->buildFacetsForSearch('', ['max_price' => 100]);
         $this->assertSame(['adidas' => 1], array_column($first['stores'], 'count', 'code'));
         $this->assertSame(['adidas' => 1, 'notos' => 1], array_column($second['stores'], 'count', 'code'));
@@ -108,6 +109,38 @@ class CatalogComparisonTest extends TestCase
         $this->tiles->buildFacetsForSearch('', ['max_price' => 100, 'brands' => ['Adidas']]);
         $this->tiles->buildFacetsForSearch('', ['max_price' => 100], targetVersion: $version + 1);
         $this->assertSame([0, 2000, 0, 2000, 0, 2000], $offsets);
+    }
+
+    public function test_price_changes_reuse_the_warmed_sales_histogram_but_not_other_filters_or_versions(): void
+    {
+        $client = $this->createStub(Client::class);
+        $client->method('multiSearch')->willReturnCallback(static fn (array $queries): array => count($queries) === 12
+            ? ['results' => array_fill(0, 12, ['estimatedTotalHits' => 1])] : []);
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'meiliClient'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($this->index);
+        $tiles->method('meiliClient')->willReturn($client);
+        $tile = ['mode' => 'virtual', 'virtual_type' => 'sales', 'slug' => 'sales-offers'];
+        $version = $this->tiles->catalogVersion();
+        $priceRequests = 0;
+        $this->index->method('search')->willReturnCallback(static function (string $text, array $params) use (&$priceRequests): array {
+            if (! in_array('price', $params['facets'], true)) {
+                return ['facetDistribution' => []];
+            }
+            $max = 100 * ++$priceRequests;
+
+            return ['facetDistribution' => ['price' => [10 => 1, $max => 1]], 'facetStats' => ['price' => ['min' => 10, 'max' => $max]]];
+        });
+
+        $base = $tiles->buildFacets($tile, [], $version)['price_range'];
+        $this->assertSame(100, $base['max']);
+        $this->travel(7)->hours();
+        $this->assertSame($base, $tiles->buildFacets($tile, ['min_price' => 38], $version)['price_range']);
+        $this->assertSame(1, $priceRequests);
+        $this->assertSame(200, $tiles->buildFacets($tile, ['color' => 'blue'], $version)['price_range']['max']);
+        $this->assertSame(300, $tiles->buildFacets($tile, ['max_price' => 160], $version + 1)['price_range']['max']);
+        $this->tiles->buildFacets($tile, ['min_price' => 15], $version + 2);
+        $tiles->buildFacets($tile, ['min_price' => 25], $version + 2);
+        $this->assertSame(5, $priceRequests);
     }
 
     public function test_unfiltered_facets_use_the_published_offers_without_reading_the_size_matrix(): void

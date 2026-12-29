@@ -95,6 +95,30 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertStringNotContainsString('192.0.2.1', json_encode($report));
     }
 
+    public function test_nginx_minute_distinguishes_product_repeats_from_different_locales_and_queries(): void
+    {
+        $start = strtotime('2026-12-29 08:32 UTC');
+        $report = app(NginxTraffic::class)->summarize([
+            '192.0.2.1 - - [29/Dec/2026:09:32:00 +0100] "GET /product/store/private HTTP/2.0" 499 0 "-" "browser"',
+            '192.0.2.1 - - [29/Dec/2026:09:32:01 +0100] "GET /ka/product/store/private?a=b HTTP/2.0" 502 0 "-" "browser"',
+            '2001:db8::1 - - [29/Dec/2026:09:32:59 +0100] "GET /el/product/store/second HTTP/2.0" 503 0 "private" "different"',
+            '192.0.2.2 - - [29/Dec/2026:09:32:10 +0100] "GET /product-search?q=private HTTP/2.0" 200 1 "-" "other"',
+            '192.0.2.3 - - [29/Dec/2026:09:33:00 +0100] "GET /product/store/third HTTP/2.0" 200 1 "-" "other"',
+        ], $start, $start + 59);
+
+        $this->assertSame(4, $report['total']['requests']);
+        $this->assertSame(1, $report['total'][503]);
+        $this->assertSame([
+            'logged_addresses' => 2, 'top_address_requests' => 2, 'top_10_addresses_requests' => 3,
+            'distinct_agents' => 2, 'distinct_targets' => 3, 'distinct_product_paths_without_locale' => 2,
+            'top_product_requests' => 2, 'with_query' => 1, 'without_referrer' => 2,
+        ], $report['product_traffic']);
+        foreach (['192.0.2', '2001:db8', 'private', 'browser', 'a=b'] as $sensitive) {
+            $this->assertStringNotContainsString($sensitive, json_encode($report));
+        }
+        $this->artisan('site:performance', ['--nginx' => true, '--minute' => '2026-12-29 08:62'])->assertExitCode(2);
+    }
+
     public function test_replay_only_uses_product_routes_and_collects_each_profile(): void
     {
         config(['app.url' => 'https://shop.example']);
