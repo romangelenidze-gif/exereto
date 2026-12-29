@@ -49,12 +49,14 @@ trait BuildsCategoryTree
             fn () => $this->build()
         );
 
+        $covers = $raw ? $this->customCovers($v) : [];
+
         return collect($raw)->map(fn (array $tile) => [
             'slug' => $tile['slug'],
             'label' => $this->pickLocalizedLabel($tile, $locale),
             'subtitle' => $tile['subtitle'] ?? '',
             'img' => $tile['img'],
-            'image' => $this->resolveCustomCover((string) ($tile['slug'] ?? '')) ?? ($tile['image'] ?? (! empty($tile['img']) && is_file(public_path('images/categories/'.$tile['img'])) ? '/images/categories/'.$tile['img'] : null)),
+            'image' => $covers[$tile['slug'] ?? ''] ?? ($tile['image'] ?? (! empty($tile['img']) && is_file(public_path('images/categories/'.$tile['img'])) ? '/images/categories/'.$tile['img'] : null)),
             'count' => $tile['count'],
             'url' => route('feed-category.show', ['slug' => $tile['slug']]),
         ]);
@@ -76,6 +78,7 @@ trait BuildsCategoryTree
             fn () => $this->buildTreeByGenderRaw()
         );
 
+        $covers = null;
         $out = [];
         foreach (['all', 'women', 'men', 'kids'] as $tab) {
             $departments = [];
@@ -92,13 +95,16 @@ trait BuildsCategoryTree
                     ];
                 }
 
+                if (empty($dept['specific_image'])) {
+                    $covers ??= $this->customCovers($v);
+                }
                 $departments[] = [
                     'slug' => $dept['slug'],
                     'label' => $this->pickLocalizedLabel($dept, $locale),
                     'count' => (int) $dept['count'],
                     'img' => $dept['img'],
                     'specific_image' => $dept['specific_image'] ?? false,
-                    'image' => ! empty($dept['specific_image']) ? $dept['image'] : ($this->resolveCustomCover($dept['slug']) ?? $dept['image'] ?? null),
+                    'image' => ! empty($dept['specific_image']) ? $dept['image'] : ($covers[$dept['slug']] ?? $dept['image'] ?? null),
                     'url' => $this->departmentUrl($dept['slug'], $genderQuery),
                     'children' => $children,
                 ];
@@ -594,12 +600,14 @@ trait BuildsCategoryTree
                 $queryParams['genders'] = $genders;
             }
 
+            $covers = ! $specific && $raw ? $this->customCovers($v) : [];
+
             return array_map(fn (array $item) => [
                 'index' => $item['index'],
                 'slug' => $item['slug'],
                 'label' => $this->pickLocalizedLabel($item, $locale),
                 'count' => (int) $item['count'],
-                'image' => $specific ? $item['image'] : ($this->resolveCustomCover((string) ($item['slug'] ?? '')) ?? $item['image']),
+                'image' => $specific ? $item['image'] : ($covers[$item['slug'] ?? ''] ?? $item['image']),
                 'url' => $this->departmentUrl($item['slug'], $queryParams),
             ], $raw);
         }
@@ -1112,22 +1120,25 @@ trait BuildsCategoryTree
         return $chosen;
     }
 
+    /** @return array<string, string> */
+    private function customCovers(int $version): array
+    {
+        $covers = [];
+        foreach ($this->loadCategoriesMap($version)['by_slug'] as $slug => $category) {
+            $cover = trim((string) ($category['custom_image_url'] ?? ''));
+            if ($cover !== '') {
+                $covers[$slug] = $cover;
+            }
+        }
+
+        return $covers;
+    }
+
     /**
      * Загружает всю таблицу categories в компактную карту (строго чистые массивы).
      *
      * @return array{by_id:array<int,array<string,mixed>>, by_slug:array<string,array<string,mixed>>, roots:int[], children:array<int,int[]>, descendants:array<int,int[]>}
      */
-    private function resolveCustomCover(string $slug): ?string
-    {
-        if ($slug === '') {
-            return null;
-        }
-        $catMap = $this->loadCategoriesMap();
-        $custom = trim((string) ($catMap['by_slug'][$slug]['custom_image_url'] ?? ''));
-
-        return $custom !== '' ? $custom : null;
-    }
-
     private function loadCategoriesMap(?int $version = null): array
     {
         return $this->warmingCategories ?? Cache::remember(

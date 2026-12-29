@@ -6,9 +6,11 @@ use App\Services\CategoryMatcher;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\HomeShowcaseService;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Meilisearch\Endpoints\Indexes;
@@ -80,6 +82,32 @@ class CatalogListingTest extends TestCase
             $this->getJson($path.'?genders[]=men')->assertOk()->assertJsonPath('pagination.total', 1)
                 ->assertSee('child-'.$slug);
         }
+    }
+
+    public function test_menu_reads_the_category_map_once_and_picks_up_new_covers(): void
+    {
+        $tiles = app(FeedCategoryTiles::class);
+        $version = $tiles->catalogVersion();
+        $key = "catalog.categories_map.v2.{$version}";
+        $department = ['slug' => 'shoes', 'name_en' => 'Shoes', 'count' => 3, 'img' => '', 'image' => 'default.jpg'];
+        Cache::put("catalog.tree_by_gender.v{$version}", [
+            'all' => [$department], 'women' => [$department], 'men' => [$department],
+            'kids' => [['specific_image' => true, 'image' => 'kids.jpg'] + $department],
+        ]);
+        Cache::put($key, ['by_slug' => ['shoes' => ['custom_image_url' => 'custom.jpg']]]);
+        $reads = 0;
+        Event::listen(CacheHit::class, static function (CacheHit $event) use (&$reads, $key): void {
+            if ($event->key === $key) {
+                $reads++;
+            }
+        });
+
+        $tree = $tiles->getTreeByGender();
+        $this->assertSame(1, $reads);
+        $this->assertSame('custom.jpg', $tree['women'][0]['image']);
+        $this->assertSame('kids.jpg', $tree['kids'][0]['image']);
+        Cache::put($key, ['by_slug' => ['shoes' => ['custom_image_url' => 'new.jpg']]]);
+        $this->assertSame('new.jpg', $tiles->getTreeByGender()['all'][0]['image']);
     }
 
     public function test_gender_departments_link_to_localized_pages_and_use_matching_menu_photos(): void
