@@ -11,6 +11,7 @@ use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\LlmStatistics;
+use App\Services\Monitoring\NginxTraffic;
 use App\Services\ServerActivity;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Events\CommandFinished;
@@ -73,6 +74,27 @@ class ProductionMaintenanceTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function test_nginx_report_correlates_errors_in_utc_without_exposing_visitors_or_search_terms(): void
+    {
+        $row = static fn (string $time, int $status, string $agent): string => '192.0.2.1 - - [29/Dec/2026:'.$time.' +0100] "GET /ka/product-search?q=private HTTP/2.0" '.$status.' 1 "-" "'.$agent.'"';
+        $report = app(NginxTraffic::class)->summarize([
+            $row('09:20:00', 504, 'private'),
+            $row('09:29:00', 499, 'private'),
+            $row('09:30:01', 502, 'SERankingBacklinksBot/1.0'),
+            $row('09:30:02', 504, 'private'),
+            $row('09:30:03', 200, 'ExeretoPerformanceBot/1.0'),
+            'malformed',
+        ], strtotime('2026-12-29 08:29 UTC'), strtotime('2026-12-29 08:31 UTC'));
+        $this->assertSame(4, $report['total']['requests']);
+        $this->assertSame(1, $report['total'][499]);
+        $this->assertSame(1, $report['unparsed']);
+        $this->assertSame('2026-12-29 08:30', $report['worst_minute_utc']);
+        $this->assertSame(2, $report['breakdown']['routes']['product-search']['5xx']);
+        $this->assertSame(1, $report['breakdown']['agents']['SERankingBacklinksBot'][502]);
+        $this->assertStringNotContainsString('private', json_encode($report));
+        $this->assertStringNotContainsString('192.0.2.1', json_encode($report));
+    }
+
     public function test_replay_only_uses_product_routes_and_collects_each_profile(): void
     {
         config(['app.url' => 'https://shop.example']);
@@ -91,6 +113,28 @@ class ProductionMaintenanceTest extends TestCase
         $this->artisan('search:load-test', ['users' => 2, '--pdp-at' => $at])
             ->expectsOutputToContain('Total=4 Failed=0 Profiles=4')->assertSuccessful();
         $this->artisan('search:load-test', ['users' => 6, '--pdp-at' => $at])->assertExitCode(2);
+        Http::assertSentCount(4);
+    }
+
+    public function test_catalog_profiles_keep_filters_and_stop_after_an_unsuccessful_round(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        Http::fake(function (Request $request) {
+            $id = $request->header('X-Exereto-Probe')[0];
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            $this->assertSame($path, Cache::pull('catalog:pending:'.$id));
+            $this->assertSame($id, $request['_probe']);
+            if (str_contains($path, '/category/')) {
+                $this->assertSame('price_asc', $request['sort']);
+                $this->assertSame('38', $request['min_price']);
+            }
+            Cache::put('catalog:result:'.$id, ['card_sql' => 28], 60);
+
+            return Http::response('ok', $path === '/product-search' ? 503 : 200);
+        });
+        $this->artisan('search:load-test', ['users' => 2, '--catalog-profile' => true])
+            ->expectsOutputToContain('StagesMs={"card_sql":28}')->expectsOutputToContain('Stopping after')->assertFailed();
+        $this->artisan('search:load-test', ['users' => 6, '--catalog-profile' => true])->assertExitCode(2);
         Http::assertSentCount(4);
     }
 

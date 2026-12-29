@@ -3,10 +3,10 @@
 namespace App\Services\Feeds;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use App\Services\FeedCategoryTiles;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 
 class RelatedProducts
 {
@@ -44,14 +44,14 @@ class RelatedProducts
 
         $locale = app()->getLocale();
         $fingerprint = hash('sha256', serialize([$selected->all(), CatalogTitleMemory::displayLocale($locale)]));
-        $cards = Cache::remember("product:related_cards:v6:{$version}:{$locale}:{$fingerprint}", now()->addHours(4),
+        $cards = CatalogCache::remember("product:related_cards:v6:{$version}:{$locale}:{$fingerprint}", 'related_cards',
             function () use ($selected, $locale): array {
                 $products = FeedProduct::hydrate($selected->all());
 
                 return $this->localizer->storefrontCards(
                     $products->map(fn (FeedProduct $item): array => $item->toCard(localize: false))->all(), $locale, includePublished: false
                 );
-            }
+            }, 4 * 3600, []
         );
 
         return collect(app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale))->map(function (array $card): array {
@@ -66,7 +66,7 @@ class RelatedProducts
     /** @return Collection<int, array<string, mixed>> */
     private function loadPool(FeedProduct $product, string $key, ?string $excludeModel = null): Collection
     {
-        $rows = Cache::remember($key, now()->addHours(4), function () use ($product, $excludeModel): array {
+        $rows = CatalogCache::remember($key, 'related_pool', function () use ($product, $excludeModel): array {
             $query = FeedProduct::query()->visible()
                 ->select(FeedProduct::CARD_COLUMNS)
                 ->where('feed', $product->feed)
@@ -85,7 +85,7 @@ class RelatedProducts
             return $query->limit(self::SAMPLE_SIZE + 1)->toBase()->get()
                 ->map(static fn (object $row): array => (array) $row)
                 ->all();
-        });
+        }, 4 * 3600, []);
 
         return collect($rows);
     }

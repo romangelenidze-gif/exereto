@@ -32,6 +32,7 @@ class FeedProductController extends Controller
         FeedCategoryTiles $catalog,
     ): View|RedirectResponse {
         $checkpoint = hrtime(true);
+        request()->attributes->set('product_controller_start', $checkpoint);
         $stages = [];
         $measure = static function (string $stage) use (&$checkpoint, &$stages): void {
             $now = hrtime(true);

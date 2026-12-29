@@ -14,6 +14,7 @@ class SearchLoadTest extends Command
 {
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
+        {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
         {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
         {--storefront : Include homepage, brand and category pages}';
 
@@ -30,6 +31,20 @@ class SearchLoadTest extends Command
         }
 
         $base = rtrim((string) config('app.url'), '/');
+        if ($this->option('catalog-profile')) {
+            if ($runs > 5 || $this->option('storefront') || $this->option('pdp-at') !== null) {
+                $this->error('Use --catalog-profile alone with 1-5 repetitions.');
+
+                return self::INVALID;
+            }
+
+            return $this->profilePages($base, $runs, $limit, 'catalog', [
+                '/ka/category/sales-offers?min_price=38&max_price=160&sort=price_asc',
+                '/category/shoes?min_price=38&max_price=160&sort=price_asc',
+                '/el/brand/nike?max_price=125',
+                '/product-search?q=adidas&min_price=31',
+            ]);
+        }
         if ($this->option('pdp-at') !== null) {
             return $this->replayProducts($base, $runs, $limit);
         }
@@ -98,20 +113,30 @@ class SearchLoadTest extends Command
 
             return self::FAILURE;
         }
+
+        return $this->profilePages($base, $runs, $limit, 'pdp', $paths);
+    }
+
+    /** @param list<string> $paths */
+    private function profilePages(string $base, int $runs, int $limit, string $scope, array $paths): int
+    {
         $failed = 0;
         $profiles = 0;
+        $stop = false;
         $this->line('Host='.parse_url($base, PHP_URL_HOST)." Runs={$runs} Concurrency={$limit}");
         for ($round = 1; $round <= $runs; $round++) {
             $probes = [];
             foreach ($paths as $path) {
                 $id = bin2hex(random_bytes(16));
-                Cache::put('pdp:pending:'.$id, $path, 90);
+                Cache::put($scope.':pending:'.$id, parse_url($path, PHP_URL_PATH), 90);
                 $probes[$path] = $id;
             }
             $responses = Http::pool(static function (Pool $pool) use ($base, $probes): void {
                 foreach ($probes as $path => $id) {
                     $pool->as($path)->connectTimeout(3)->timeout(12)->withoutRedirecting()
-                        ->withHeaders(['X-Exereto-Probe' => $id])->get($base.$path, ['_probe' => $id]);
+                        ->withUserAgent('ExeretoPerformanceBot/1.0')
+                        ->withHeaders(['X-Exereto-Probe' => $id])
+                        ->get($base.$path.(str_contains($path, '?') ? '&' : '?').'_probe='.$id);
                 }
             }, $limit);
             $deadline = hrtime(true) + 2_000_000_000;
@@ -124,7 +149,8 @@ class SearchLoadTest extends Command
                     continue;
                 }
                 $stats = $response->handlerStats();
-                $result = 'pdp:result:'.$id;
+                $stop = $stop || ($stats['total_time'] ?? 0) >= 5;
+                $result = $scope.':result:'.$id;
                 while (! Cache::has($result) && hrtime(true) < $deadline) {
                     Sleep::for(40)->milliseconds();
                 }
@@ -134,6 +160,11 @@ class SearchLoadTest extends Command
                     isset($stats['starttransfer_time']) ? round($stats['starttransfer_time'] * 1000).'ms' : '-',
                     isset($stats['total_time']) ? round($stats['total_time'] * 1000).'ms' : '-',
                     $profile ? json_encode($profile) : 'unavailable'));
+            }
+            if (($failed > 0 || $stop) && $round < $runs) {
+                $this->warn('Stopping after an error or a response of at least five seconds.');
+
+                return self::FAILURE;
             }
         }
         $total = $runs * count($paths);

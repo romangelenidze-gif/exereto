@@ -7,6 +7,7 @@ use App\Services\Feeds\RelatedProducts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class RelatedProductsTest extends TestCase
@@ -50,6 +51,28 @@ class RelatedProductsTest extends TestCase
         ]);
 
         return FeedProduct::findOrFail($id);
+    }
+
+    public function test_busy_recommendation_pool_does_not_repeat_the_selection_or_cache_an_empty_result(): void
+    {
+        $product = $this->product('A');
+        $this->product('B');
+        $group = hash('sha256', serialize([$product->feed, $product->category_top, $product->gender]));
+        $key = "product:related_pool:v4:7:{$group}";
+        $lock = Cache::lock('catalog:fill:'.hash('sha256', $key), 20);
+        $this->assertTrue($lock->get());
+        $service = app(RelatedProducts::class);
+        Sleep::fake();
+        try {
+            DB::enableQueryLog();
+            $this->assertTrue($service->forProduct($product, 7)->isEmpty());
+            $this->assertSame([], DB::getQueryLog());
+            $this->assertFalse(Cache::has($key));
+        } finally {
+            Sleep::fake(false);
+            $lock->release();
+        }
+        $this->assertSame('B', $service->forProduct($product, 7)->sole()['sku']);
     }
 
     public function test_same_group_reuses_one_selection_without_recommending_the_current_product_or_model(): void

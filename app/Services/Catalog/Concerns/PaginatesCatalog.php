@@ -180,9 +180,11 @@ trait PaginatesCatalog
             }
 
             $primaryIds = array_values(array_filter(array_map(fn ($h) => (int) ($h['id'] ?? 0), $hits)));
+            $start = hrtime(true);
             $products = FeedProduct::query()->visible()->where('in_stock', true)
                 ->when($ctx['compare_only'] ?? false, static fn (Builder $builder) => $builder->comparable())
                 ->whereIn('id', $primaryIds)->select(FeedProduct::CARD_COLUMNS)->toBase()->get()->keyBy('id');
+            CatalogCache::record('card_sql', $start);
 
             $rows = [];
             foreach ($primaryIds as $id) {
@@ -219,7 +221,12 @@ trait PaginatesCatalog
     /** @return array{list<array<string,mixed>>, int} */
     private function indexPage(string $query, array $params): array
     {
-        $res = $this->meiliIndex()->search($query, $params);
+        $start = hrtime(true);
+        try {
+            $res = $this->meiliIndex()->search($query, $params);
+        } finally {
+            CatalogCache::record('meili_search', $start);
+        }
         $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
         $total = is_object($res)
             ? (int) ((method_exists($res, 'getTotalHits') ? $res->getTotalHits() : null) ?? $res->getEstimatedTotalHits() ?? count($hits))

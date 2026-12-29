@@ -14,6 +14,9 @@ class SyncAuthCookie
 
     public function handle(Request $request, Closure $next): Response
     {
+        if ($request->attributes->has('storefront_matched')) {
+            $request->attributes->set('storefront_web', hrtime(true));
+        }
         $response = $next($request);
 
         $isAuth = Auth::check();

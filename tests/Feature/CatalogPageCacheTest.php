@@ -10,6 +10,7 @@ use App\Services\Catalog\CatalogListing;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\CatalogTitleMemory;
+use App\Services\SystemMonitorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -85,6 +86,26 @@ class CatalogPageCacheTest extends TestCase
 
         $this->assertSame([12], CatalogCache::remember('test.rows', 'rows', static fn (): array => [12], 60));
         $this->assertSame([12], Cache::get('test.rows'));
+    }
+
+    public function test_catalog_profile_separates_search_from_sql_and_the_second_request_reuses_the_page(): void
+    {
+        $id = $this->product('PROFILE');
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturn(['hits' => [['id' => $id]], 'totalHits' => 1]);
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        foreach (['page_build', 'page_hit'] as $stage) {
+            $token = bin2hex(random_bytes(16));
+            Cache::put('catalog:pending:'.$token, '/product-search', 60);
+            $this->get('/product-search?q=sport&min_price=31&_probe='.$token, ['X-Exereto-Probe' => $token])->assertOk();
+            SystemMonitorService::recordSlowRequest(request(), 200, 1900);
+            $profile = Cache::pull('catalog:result:'.$token);
+            foreach ([$stage, 'bootstrap_route', 'web_middleware', 'action', 'render', 'after_render'] as $key) {
+                $this->assertArrayHasKey($key, $profile);
+            }
+            $this->assertSame($stage === 'page_build', isset($profile['meili_search'], $profile['card_sql']));
+        }
+        $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
     }
 
     public function test_search_warmup_prepares_both_modes_once_for_four_locales_without_publishing_early(): void

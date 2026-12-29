@@ -15,7 +15,9 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Events\Terminating;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Events\PreparingResponse;
 use Illuminate\Routing\Events\ResponsePrepared;
+use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -60,10 +62,24 @@ class SystemMonitorService
 
     public static function registerHooks(Application $app): void
     {
+        Event::listen(RouteMatched::class, static function (RouteMatched $event): void {
+            if ($event->route->named('feed-product.show', '*.feed-product.show', 'feed-category.show', '*.feed-category.show',
+                'brand.show', '*.brand.show', 'product-search', '*.product-search')) {
+                $event->request->attributes->set('storefront_matched', hrtime(true));
+            }
+        });
+        Event::listen(PreparingResponse::class, static function (PreparingResponse $event): void {
+            $attributes = $event->request->attributes;
+            if ($attributes->has('storefront_web') && $attributes->has('catalog_ms') && ! $attributes->has('product_stage_ms') && ! $attributes->has('catalog_render_start')) {
+                $attributes->set('catalog_render_start', hrtime(true));
+            }
+        });
         Event::listen(ResponsePrepared::class, static function (ResponsePrepared $event): void {
             $attributes = $event->request->attributes;
             if ($attributes->has('product_controller_end') && ! $attributes->has('product_render_end')) {
                 $attributes->set('product_render_end', hrtime(true));
+            } elseif ($attributes->has('catalog_render_start') && ! $attributes->has('catalog_render_end')) {
+                $attributes->set('catalog_render_end', hrtime(true));
             }
         });
         Event::listen(RequestHandled::class, static function (RequestHandled $event): void {
@@ -230,15 +246,36 @@ class SystemMonitorService
                     $stages[$stage] = (int) round(($end - $last) / 1e6);
                     $last = $end;
                 }
-                $stages['before_controller'] = max(0, $durationMs - array_sum($stages));
+                if ($marks->has('storefront_web') && $marks->has('product_controller_start')) {
+                    $stages['web_middleware'] = (int) round(($marks->get('storefront_web') - $marks->get('storefront_matched')) / 1e6);
+                    $stages['dispatch'] = (int) round(($marks->get('product_controller_start') - $marks->get('storefront_web')) / 1e6);
+                    $stages['bootstrap_route'] = max(0, $durationMs - array_sum($stages));
+                } else {
+                    $stages['before_controller'] = max(0, $durationMs - array_sum($stages));
+                }
             } else {
                 $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
             }
+            $profile = 'pdp';
+        } elseif ($request->attributes->has('catalog_ms')) {
+            $profile = 'catalog';
+            $marks = $request->attributes;
+            $stages = $marks->get('catalog_ms');
+            if ($marks->has('catalog_render_end')) {
+                $end = hrtime(true);
+                $stages['bootstrap_route'] = max(0, $durationMs - (int) round(($end - $marks->get('storefront_matched')) / 1e6));
+                $stages['web_middleware'] = (int) round(($marks->get('storefront_web') - $marks->get('storefront_matched')) / 1e6);
+                $stages['action'] = (int) round(($marks->get('catalog_render_start') - $marks->get('storefront_web')) / 1e6);
+                $stages['render'] = (int) round(($marks->get('catalog_render_end') - $marks->get('catalog_render_start')) / 1e6);
+                $stages['after_render'] = (int) round(($end - $marks->get('catalog_render_end')) / 1e6);
+            }
+        }
+        if (isset($profile)) {
             $probe = $request->headers->get('X-Exereto-Probe', '');
             if (preg_match('/^[a-f0-9]{32}$/D', $probe)) {
                 try {
-                    if (Cache::pull('pdp:pending:'.$probe) === $path) {
-                        Cache::put('pdp:result:'.$probe, $stages, 60);
+                    if (Cache::pull($profile.':pending:'.$probe) === $request->getPathInfo()) {
+                        Cache::put($profile.':result:'.$probe, $stages, 60);
 
                         return;
                     }
@@ -246,9 +283,7 @@ class SystemMonitorService
                     // A missing probe result is reported by the benchmark client.
                 }
             }
-            $context .= ' pdp_ms='.json_encode($stages);
-        } elseif ($request->attributes->has('catalog_ms')) {
-            $context .= ' catalog_ms='.json_encode($request->attributes->get('catalog_ms'));
+            $context .= ' '.$profile.'_ms='.json_encode($stages);
         }
         if ($durationMs >= self::SLOW_HTTP_MS) {
             self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);

@@ -76,7 +76,7 @@ class ProductPageTest extends TestCase
         SystemMonitorService::recordSlowRequest(request(), 200, array_sum($stages) + 1800);
         $context = DB::table('system_slow_events')->where('type', 'request')->value('context');
         $recorded = json_decode(explode(' pdp_ms=', $context)[1], true);
-        foreach (['before_controller', 'render', 'middleware_out', 'send', 'termination'] as $stage) {
+        foreach (['bootstrap_route', 'web_middleware', 'dispatch', 'render', 'middleware_out', 'send', 'termination'] as $stage) {
             $this->assertGreaterThanOrEqual(0, $recorded[$stage]);
         }
         $this->assertSame(array_sum($stages) + 1800, array_sum($recorded));

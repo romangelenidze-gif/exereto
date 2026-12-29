@@ -84,6 +84,32 @@ class CatalogComparisonTest extends TestCase
         $this->assertSame(70.0, $both[0]['price']);
     }
 
+    public function test_changing_price_reuses_index_pages_but_recalculates_store_counts(): void
+    {
+        $version = $this->tiles->catalogVersion();
+        Cache::put("catalog.offers.v1.{$version}", [[2001, 70.0, 'adidas', true, 2002, 95.0, 'notos']]);
+        $offsets = [];
+        $this->index->method('search')->willReturnCallback(static function (string $text, array $params) use (&$offsets): array {
+            if (isset($params['facets'])) {
+                return ['facetDistribution' => ['feed' => ['adidas' => 1]]];
+            }
+            $offsets[] = $params['offset'];
+            $ids = $params['offset'] === 0 ? range(1, 2000) : [2001];
+
+            return ['hits' => array_map(static fn (int $id): array => ['id' => $id, 'feed' => 'adidas'], $ids)];
+        });
+
+        $first = $this->tiles->buildFacetsForSearch('', ['max_price' => 80]);
+        $second = $this->tiles->buildFacetsForSearch('', ['max_price' => 100]);
+        $this->assertSame(['adidas' => 1], array_column($first['stores'], 'count', 'code'));
+        $this->assertSame(['adidas' => 1, 'notos' => 1], array_column($second['stores'], 'count', 'code'));
+        $this->assertSame([0, 2000], $offsets);
+
+        $this->tiles->buildFacetsForSearch('', ['max_price' => 100, 'brands' => ['Adidas']]);
+        $this->tiles->buildFacetsForSearch('', ['max_price' => 100], targetVersion: $version + 1);
+        $this->assertSame([0, 2000, 0, 2000, 0, 2000], $offsets);
+    }
+
     public function test_unfiltered_facets_use_the_published_offers_without_reading_the_size_matrix(): void
     {
         $version = $this->tiles->catalogVersion();
