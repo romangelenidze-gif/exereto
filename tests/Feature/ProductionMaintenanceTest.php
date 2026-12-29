@@ -261,9 +261,9 @@ class ProductionMaintenanceTest extends TestCase
             return Http::response('ok', 200, isset($request['_catalog']) ? ['X-Catalog-Partial' => '1'] : []);
         }]);
 
-        $this->artisan('search:load-test 3 --catalog-profile --vary-sort')
-            ->expectsOutputToContain('Total=6 Failed=0 Profiles=6')->assertSuccessful();
-        $expected = [['40', '159', 'price_asc', '1'], ['40', '159', 'price_desc', '1'], ['40', '159', 'price_desc', '2']];
+        $this->artisan('search:load-test 3 --catalog-profile --vary-sort --sort-min=41')
+            ->expectsOutputToContain('Setup=')->expectsOutputToContain('Total=6 Failed=0 Profiles=6')->assertSuccessful();
+        $expected = [['41', '159', 'price_asc', '1'], ['41', '159', 'price_desc', '1'], ['41', '159', 'price_desc', '2']];
         $this->assertSame($expected, $paths['/ka/category/sales-offers']);
         $this->assertSame($expected, $paths['/category/shoes']);
         Http::assertSent(static fn (Request $request): bool => $request->hasHeader('X-Catalog-Partial', '1')
@@ -272,6 +272,8 @@ class ProductionMaintenanceTest extends TestCase
             && $request['page'] === '2' && ! isset($request['_catalog']));
         $this->artisan('search:load-test 3 --catalog-profile --vary-price --vary-sort')->assertExitCode(2);
         $this->artisan('search:load-test 4 --catalog-profile --vary-sort')->assertExitCode(2);
+        $this->artisan('search:load-test 3 --catalog-profile --vary-sort --sort-min=159')->assertExitCode(2);
+        $this->artisan('search:load-test 3 --catalog-profile --sort-min=41')->assertExitCode(2);
         Http::assertSentCount(6);
     }
 

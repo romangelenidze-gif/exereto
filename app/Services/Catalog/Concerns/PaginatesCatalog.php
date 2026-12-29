@@ -39,34 +39,34 @@ trait PaginatesCatalog
     /**
      * Возвращает переведённые карточки страницы и $total из Redis (строго чистые массивы).
      *
-     * @return array{0: array<int, array<string, mixed>>, 1: int}
+     * @return array{0: array<int, array<string, mixed>>, 1: ?int} A null total means the index returned a lookahead hit.
      */
-    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null, bool $shareRows = false): array
+    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null, bool $shareRows = false, bool $probeNext = false): array
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
-        $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
+        $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}".($probeNext ? ':probe' : '');
         $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
         [$cards, $total] = CatalogCache::remember(
             $pageCacheKey, 'page',
-            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v),
+            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext),
             static fn (array $data): int => $data[2] - now()->timestamp
         );
 
         return [app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale), $total];
     }
 
-    /** @return array{0: array<int, array<string, mixed>>, 1: int, 2: int} */
-    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version): array
+    /** @return array{0: array<int, array<string, mixed>>, 1: ?int, 2: int} */
+    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version, bool $probeNext): array
     {
         // Original rows and colour options are shared. Links and titles depend on the locale.
-        $select = function () use ($filteredBase, $sort, $page, $perPage, $version): array {
+        $select = function () use ($filteredBase, $sort, $page, $perPage, $version, $probeNext): array {
             $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
                 && empty($this->meiliContexts[$filteredBase]['sql_only']);
             $start = hrtime(true);
             $result = $useMeili
-                ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage, $version)
+                ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage, $version, $probeNext)
                 : null;
             if ($useMeili) {
                 CatalogCache::record($result === null ? 'index_failed' : 'index_page', $start);
@@ -74,6 +74,9 @@ trait PaginatesCatalog
             if ($result === null) {
                 $start = hrtime(true);
                 [$rows, $total] = $this->paginateFallbackSql($filteredBase, $sort, $page, $perPage);
+                if ($probeNext && $total > $page * $perPage) {
+                    $total = null;
+                }
                 CatalogCache::record('sql_page', $start);
             } else {
                 [$rows, $total] = $result;
@@ -146,9 +149,9 @@ trait PaginatesCatalog
 
     /**
      * @param  array<string, mixed>  $ctx
-     * @return array{0: array<int, array<string, mixed>>, 1: int}|null
+     * @return array{0: array<int, array<string, mixed>>, 1: ?int}|null
      */
-    private function paginateViaMeilisearch(array $ctx, string $sort, int $page, int $perPage, int $version): ?array
+    private function paginateViaMeilisearch(array $ctx, string $sort, int $page, int $perPage, int $version, bool $probeNext): ?array
     {
         try {
             $query = $ctx['index_query'] ?? CatalogIndexQuery::category($ctx['tile'], $ctx['sub_key']);
@@ -161,7 +164,7 @@ trait PaginatesCatalog
                 : null;
             $prices = $this->sizeSortPrices($ctx, $sort);
             [$hits, $total] = $prices === []
-                ? $this->indexPage($searchQuery, $meiliParams, $totalKey)
+                ? $this->indexPage($searchQuery, $meiliParams, $totalKey, $probeNext)
                 : $this->sizeSortedPage($searchQuery, $meiliParams, $prices, $sort);
 
             if ($hits === []) {
@@ -216,7 +219,7 @@ trait PaginatesCatalog
      * Compare the same ordered IDs and exact count directly on the index, bypassing page caches.
      *
      * @param  array{slug:string, mode:string, virtual_type?:string}  $tile
-     * @return array{total:?int, hits:int, ids_match:bool, total_match:bool, wall_ms:array<string,int>, engine_ms:array<string,?int>}
+     * @return array{total:?int, hits:int, ids_match:bool, total_match:bool, more_match:bool, wall_ms:array<string,int>, engine_ms:array<string,?int>}
      */
     public function comparePriceSort(array $tile, int $page, bool $windowFirst): array
     {
@@ -229,7 +232,7 @@ trait PaginatesCatalog
         $params = $this->numberedPageParams('', $filter, $page === 1 ? 'price_asc' : 'price_desc', $page, $size);
         $count = [...$params, 'page' => 1, 'hitsPerPage' => 0];
         unset($count['sort']);
-        $queries = ['numbered' => $params, 'window' => $this->windowParams($params), 'count' => $count];
+        $queries = ['numbered' => $params, 'window' => $this->windowParams($params, lookahead: true), 'count' => $count];
         $results = [];
         foreach ($windowFirst ? ['window', 'count', 'numbered'] : ['numbered', 'window', 'count'] as $name) {
             $results[$name] = $this->searchIndexPage('', $queries[$name]);
@@ -237,12 +240,14 @@ trait PaginatesCatalog
 
         $numbered = $results['numbered'];
         $ids = array_column($numbered['hits'], 'id');
-        $window = $results['window']['hits'];
+        $window = array_slice($results['window']['hits'], 0, $size);
+        $hasMore = count($results['window']['hits']) > $size;
 
         return [
             'total' => $numbered['exact'], 'hits' => count($ids),
             'ids_match' => $ids !== [] && count($ids) === count($numbered['hits']) && count($ids) === count($window)
                 && $ids === array_column($window, 'id'),
+            'more_match' => $hasMore === ($numbered['exact'] > $page * $size),
             'total_match' => $numbered['exact'] !== null && $numbered['exact'] === $results['count']['exact'],
             'wall_ms' => array_map(static fn (array $result): int => $result['ms'], $results),
             'engine_ms' => array_map(static fn (array $result): ?int => $result['engine_ms'], $results),
@@ -268,18 +273,27 @@ trait PaginatesCatalog
         return $prices;
     }
 
-    /** @return array{list<array<string,mixed>>, int} */
-    private function indexPage(string $query, array $params, ?string $totalKey = null): array
+    /** @return array{list<array<string,mixed>>, ?int} */
+    private function indexPage(string $query, array $params, ?string $totalKey = null, bool $probeNext = false): array
     {
-        if ($totalKey !== null && str_starts_with($params['sort'][0] ?? '', 'price:')) {
+        if ($totalKey !== null && ($probeNext || str_starts_with($params['sort'][0] ?? '', 'price:'))) {
             $total = (int) Cache::get($totalKey, 0);
-            $offset = ($params['page'] - 1) * $params['hitsPerPage'];
-            if ($offset < $total) {
+            $limit = $params['hitsPerPage'];
+            $offset = ($params['page'] - 1) * $limit;
+            if ($probeNext || $offset < $total) {
                 $start = hrtime(true);
-                $window = $this->searchIndexPage($query, $this->windowParams($params));
-                CatalogCache::record('meili_window', $start);
-                if (count($window['hits']) === min($params['hitsPerPage'], $total - $offset)) {
-                    return [$window['hits'], $total];
+                $window = $this->searchIndexPage($query, $this->windowParams($params, $probeNext));
+                CatalogCache::record($probeNext ? 'meili_lookahead' : 'meili_window', $start);
+                $hits = $window['hits'];
+                if ($probeNext) {
+                    if (count($hits) > $limit) {
+                        return [array_slice($hits, 0, $limit), $total > $offset + $limit ? $total : null];
+                    }
+
+                    return [$hits, $hits === [] ? 0 : $offset + count($hits)];
+                }
+                if (count($hits) === min($limit, $total - $offset)) {
+                    return [$hits, $total];
                 }
                 // The live index can change during a feed sync before the catalog version advances.
                 Cache::forget($totalKey);
@@ -295,10 +309,10 @@ trait PaginatesCatalog
     }
 
     /** @return array<string, mixed> */
-    private function windowParams(array $params): array
+    private function windowParams(array $params, bool $lookahead = false): array
     {
         $params['offset'] = ($params['page'] - 1) * $params['hitsPerPage'];
-        $params['limit'] = $params['hitsPerPage'];
+        $params['limit'] = $params['hitsPerPage'] + (int) $lookahead;
         unset($params['page'], $params['hitsPerPage']);
 
         return $params;

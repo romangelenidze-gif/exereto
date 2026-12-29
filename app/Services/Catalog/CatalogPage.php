@@ -8,13 +8,14 @@ final readonly class CatalogPage
 {
     public array $pagination;
 
-    public function __construct(public array $products, int $total, CatalogFilters $params)
+    public function __construct(public array $products, ?int $total, CatalogFilters $params)
     {
         $this->pagination = [
             'total' => $total,
             'per_page' => $params->perPage,
             'current_page' => $params->page,
-            'last_page' => max(1, (int) ceil($total / $params->perPage)),
+            'last_page' => $total === null ? null : max(1, (int) ceil($total / $params->perPage)),
+            'has_more' => $total === null || $params->page * $params->perPage < $total,
         ];
     }
 

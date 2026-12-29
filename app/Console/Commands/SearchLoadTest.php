@@ -17,6 +17,7 @@ class SearchLoadTest extends Command
         {--concurrency=2 : Maximum requests in flight (1-8)}
         {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
+        {--sort-min= : Fixed lower EUR bound for --vary-sort (1-158, default 40)}
         {--vary-sort : Profile a full page, a browser sort change and JSON pagination at fixed prices}
         {--vary-price : Raise the first price bound by one euro per catalog round}
         {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
@@ -46,6 +47,13 @@ class SearchLoadTest extends Command
             return self::INVALID;
         }
 
+        $minimum = filter_var($this->option('sort-min') ?? 40, FILTER_VALIDATE_INT);
+        if ($minimum < 1 || $minimum >= 159 || ($this->option('sort-min') !== null && ! $this->option('vary-sort'))) {
+            $this->error('Use --sort-min=1..158 with --vary-sort.');
+
+            return self::INVALID;
+        }
+
         if ($this->option('compare-price-sort')) {
             if ($runs > 4 || $this->option('catalog-profile') || $this->option('storefront') || $this->option('pdp-at') !== null) {
                 $this->error('Use --compare-price-sort alone with 1-4 repetitions.');
@@ -66,8 +74,8 @@ class SearchLoadTest extends Command
 
             if ($this->option('vary-sort')) {
                 return $this->profilePages($base, $runs, $limit, 'catalog', [
-                    '/ka/category/sales-offers?min_price=40&max_price=159',
-                    '/category/shoes?min_price=40&max_price=159',
+                    "/ka/category/sales-offers?min_price={$minimum}&max_price=159",
+                    "/category/shoes?min_price={$minimum}&max_price=159",
                 ]);
             }
 
@@ -150,7 +158,7 @@ class SearchLoadTest extends Command
                 $result['split_ms'] = $times['window'] + $times['count'];
                 $this->line(sprintf('Run=%d Category=%s Page=%d Sort=%s Result=%s',
                     $round, $tile['slug'], $page, $page === 1 ? 'price_asc' : 'price_desc', json_encode($result)));
-                if (! $result['ids_match'] || ! $result['total_match'] || max($times) > 3000) {
+                if (! $result['ids_match'] || ! $result['total_match'] || ! $result['more_match'] || max($times) > 3000) {
                     $this->error('Stopped on empty results, different IDs/counts or a query over 3s.');
 
                     return self::FAILURE;
@@ -244,7 +252,8 @@ class SearchLoadTest extends Command
                 }
                 $profile = Cache::pull($result);
                 $profiles += (int) is_array($profile);
-                $this->line(sprintf('Run=%d %s Mode=%s Bytes=%d TTFB=%s Total=%s StagesMs=%s', $round, $path, $mode, strlen($response->body()),
+                $this->line(sprintf('Run=%d %s Mode=%s Bytes=%d Setup=%s TTFB=%s Total=%s StagesMs=%s', $round, $path, $mode, strlen($response->body()),
+                    isset($stats['pretransfer_time']) ? round($stats['pretransfer_time'] * 1000).'ms' : '-',
                     isset($stats['starttransfer_time']) ? round($stats['starttransfer_time'] * 1000).'ms' : '-',
                     isset($stats['total_time']) ? round($stats['total_time'] * 1000).'ms' : '-',
                     $profile ? json_encode($profile) : 'unavailable'));

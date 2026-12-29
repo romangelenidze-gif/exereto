@@ -79,8 +79,8 @@ async function swapCatalog(ctx, targetUrl, pushHistory) {
         Object.assign(curGrid.dataset, newGrid.dataset);
         curGrid.innerHTML = newGrid.innerHTML;
         ctx.currentPage = Number(newGrid.dataset.currentPage || 1);
-        ctx.lastPage = Number(newGrid.dataset.lastPage || 1);
-        ctx.totalItems = Number(newGrid.dataset.totalItems || 0);
+        ctx.hasMore = newGrid.dataset.hasMore === '1';
+        ctx.totalItems = newGrid.dataset.totalItems ? Number(newGrid.dataset.totalItems) : null;
         ctx.shownCount = Number(newGrid.dataset.shownCount || 0);
         ctx.autoLoadsLeft = 3;
         ctx.loadingMore = false;
@@ -117,7 +117,7 @@ export function catalogListing(initial) {
         expandedTagGroups: {},
         loadingMore: false,
         currentPage: initial.currentPage,
-        lastPage: initial.lastPage,
+        hasMore: initial.hasMore,
         totalItems: initial.totalItems,
         shownCount: initial.shownCount,
         autoLoadsLeft: 3,
@@ -137,7 +137,7 @@ export function catalogListing(initial) {
             if (typeof IntersectionObserver === 'undefined' || !this.$refs.loadMoreTrigger) return;
             if (this.loadMoreObserver) this.loadMoreObserver.disconnect();
             this.loadMoreObserver = new IntersectionObserver((entries) => {
-                if (entries.some(e => e.isIntersecting) && this.autoLoadsLeft > 0 && !this.loadingMore && this.currentPage < this.lastPage) {
+                if (entries.some(e => e.isIntersecting) && this.autoLoadsLeft > 0 && !this.loadingMore && this.hasMore) {
                     this.loadMore(true);
                 }
             }, { rootMargin: '450px 0px' });
@@ -243,7 +243,7 @@ export function catalogListing(initial) {
             this.submitFilters();
         },
         async loadMore(isAuto = false) {
-            if (this.filtering || this.loadingMore || this.currentPage >= this.lastPage) return;
+            if (this.filtering || this.loadingMore || !this.hasMore) return;
 
             const ctrl = new AbortController();
             this.pageAbortCtrl = ctrl;
@@ -269,10 +269,10 @@ export function catalogListing(initial) {
                 }
                 grid.insertAdjacentHTML('beforeend', data.html);
                 this.currentPage = nextPage;
-                this.lastPage = Number(data.pagination.last_page);
-                this.totalItems = Number(data.pagination.total);
+                this.hasMore = data.pagination.has_more;
+                this.totalItems = data.pagination.total;
                 this.shownCount = grid.children.length;
-                if (this.currentPage >= this.lastPage) {
+                if (!this.hasMore) {
                     this.loadMoreObserver?.disconnect();
                     this.loadMoreObserver = null;
                 }

@@ -68,7 +68,9 @@ final readonly class CatalogListing
         [$products, $total] = $this->tiles->paginateGroupedCards(
             $filtered, $params->filters['sort'], $params->page, $params->perPage, $prefix,
             shareRows: $landing && $params->filters['sort'] === 'relevance'
-                && array_diff_key($this->tiles->normalizeFiltersForCache($params->filters), ['brands' => true]) === []
+                && array_diff_key($this->tiles->normalizeFiltersForCache($params->filters), ['brands' => true]) === [],
+            probeNext: in_array($params->filters['sort'], ['price_asc', 'price_desc'], true)
+                || $params->filters['min_price'] !== null || $params->filters['max_price'] !== null
         );
 
         return new CatalogPage($products, $total, $params);

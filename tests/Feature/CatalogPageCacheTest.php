@@ -109,6 +109,74 @@ class CatalogPageCacheTest extends TestCase
         $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
     }
 
+    public function test_price_pages_probe_one_extra_id_without_counting_or_skipping_it_on_the_next_page(): void
+    {
+        config(['feeds.search_limit' => 2]);
+        $rows = [];
+        foreach (['AAA', 'BBB', 'CCC', 'DDD'] as $sku) {
+            $rows[] = ['id' => $this->product($sku, ['discount_percent' => 10])];
+        }
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls, $rows): array {
+                if (($params['limit'] ?? null) === 0) {
+                    return ['hits' => [], 'facetDistribution' => [], 'estimatedTotalHits' => count($rows)];
+                }
+                $calls[] = $params;
+
+                return ['hits' => array_slice($rows, $params['offset'], $params['limit']), 'estimatedTotalHits' => 99999];
+            }
+        );
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'buildFacets'])->getMock();
+        $tiles->method('meiliIndex')->willReturn($index);
+        $tiles->method('buildFacets')->willReturn([]);
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $path = '/category/sales-offers?min_price=40&sort=price_asc';
+        $this->get($path)->assertOk()->assertSee('rel="next"', false)->assertSee('data-has-more="1"', false)
+            ->assertSee('data-total-items=""', false)->assertDontSee('x-text="totalItems"', false)
+            ->assertSee('/product/adidas/BBB')->assertDontSee('/product/adidas/CCC');
+        $this->getJson($path)->assertOk()->assertJsonPath('pagination.total', null)
+            ->assertJsonPath('pagination.last_page', null)->assertJsonPath('pagination.has_more', true);
+        $next = $this->getJson($path.'&page=2')->assertOk()->assertJsonPath('pagination.has_more', false)
+            ->assertJsonPath('pagination.total', 4)->assertJsonPath('pagination.last_page', 2);
+        $this->assertStringContainsString('/product/adidas/CCC', $next->json('html'));
+        $this->assertStringContainsString('/product/adidas/DDD', $next->json('html'));
+        $this->get($path.'&page=2')->assertOk()->assertDontSee('rel="next"', false)->assertSee('rel="prev"', false);
+        $this->get($path.'&page=3')->assertNotFound();
+        $this->assertSame([0, 2, 4], array_column($calls, 'offset'));
+        $this->assertSame([3, 3, 3], array_column($calls, 'limit'));
+        $this->assertSame([], array_column($calls, 'hitsPerPage'));
+    }
+
+    public function test_price_filter_uses_an_existing_total_but_keeps_numbered_queries_isolated(): void
+    {
+        config(['feeds.search_limit' => 1]);
+        $a = $this->product('FIRST');
+        $b = $this->product('SECOND');
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(3))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls, $a, $b): array {
+                $calls[] = $params;
+                if (isset($params['offset'])) {
+                    return ['hits' => [['id' => $a], ['id' => $b]], 'estimatedTotalHits' => 12345];
+                }
+
+                return ['hits' => [['id' => $a]], 'totalHits' => 88];
+            }
+        );
+        $tiles = $this->tiles($index);
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $this->getJson('/product-search')->assertOk()->assertJsonPath('pagination.total', 88);
+        $this->getJson('/product-search?sort=price_desc')->assertOk()->assertJsonPath('pagination.total', 88);
+        $this->getJson('/product-search?max_price=100')->assertOk()
+            ->assertJsonPath('pagination.total', null)->assertJsonPath('pagination.has_more', true);
+        $this->assertSame([1], array_column($calls, 'hitsPerPage'));
+        $this->assertSame([2, 2], array_column($calls, 'limit'));
+        $this->assertSame(['price:desc', 'catalog_score:desc'], $calls[1]['sort']);
+    }
+
     public function test_price_sort_reuses_only_an_exact_total_for_the_same_filters_and_catalog_version(): void
     {
         $a = $this->product('A');
@@ -196,6 +264,7 @@ class CatalogPageCacheTest extends TestCase
             ->expectsOutputToContain('Category=sales-offers')->expectsOutputToContain('Category=shoes')->assertSuccessful();
         $this->assertStringContainsString('discount_percent > 0', $calls[0]['filter']);
         $this->assertSame($calls[0]['filter'], $calls[2]['filter']);
+        $this->assertSame($calls[0]['hitsPerPage'] + 1, $calls[1]['limit']);
         $this->assertSame(0, $calls[2]['hitsPerPage']);
         $this->assertArrayNotHasKey('sort', $calls[2]);
         $this->artisan('search:load-test 1 --compare-price-sort')

@@ -51,7 +51,7 @@ class FeedCategoryController extends Controller
             return $page->json();
         }
 
-        abort_if($params->page > $page->pagination['last_page'] && $page->products === [], 404);
+        abort_if($page->pagination['last_page'] !== null && $params->page > $page->pagination['last_page'] && $page->products === [], 404);
 
         $filters = $params->filters;
         $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;

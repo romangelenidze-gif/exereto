@@ -110,8 +110,8 @@
      x-data="catalogListing({
         desktopFiltersOpen: @js($desktopFiltersOpen),
         currentPage: {{ (int) $pagination['current_page'] }},
-        lastPage: {{ (int) $pagination['last_page'] }},
-        totalItems: {{ (int) $pagination['total'] }},
+        hasMore: @js($pagination['has_more']),
+        totalItems: @js($pagination['total']),
         shownCount: {{ count($products) }},
      })"
      @pageshow.window="filtering = false"
@@ -199,8 +199,8 @@
                 <!-- Сетка карточек товаров (только она приглушается на время подгрузки) -->
                 <div id="catalog-grid-slot"
                      data-current-page="{{ (int) $pagination['current_page'] }}"
-                     data-last-page="{{ (int) $pagination['last_page'] }}"
-                     data-total-items="{{ (int) $pagination['total'] }}"
+                     data-has-more="{{ (int) $pagination['has_more'] }}"
+                     data-total-items="{{ $pagination['total'] }}"
                      data-shown-count="{{ count($products) }}"
                      :style="filtering ? 'opacity:0.55;pointer-events:none;transition:opacity 120ms ease;' : 'opacity:1;transition:opacity 140ms ease;'">
                 @if(!empty($products))
@@ -219,8 +219,8 @@
                     </div>
 
                     <!-- Кнопка «Показать ещё» (реальная ссылка ?page=N для Googlebot + AJAX для пользователей) -->
-                    @if($pagination['current_page'] < $pagination['last_page'])
-                        <div x-ref="loadMoreTrigger" x-show="currentPage < lastPage" class="flex flex-col items-center justify-center pt-6 space-y-2">
+                    @if($pagination['has_more'])
+                        <div x-ref="loadMoreTrigger" x-show="hasMore" class="flex flex-col items-center justify-center pt-6 space-y-2">
                             <a href="{{ $nextPageUrl ?? request()->fullUrlWithQuery(['page' => $pagination['current_page'] + 1]) }}"
                                :href="(() => { const url = new URL($el.href); url.searchParams.set('page', String(currentPage + 1)); return url.href; })()"
                                @click.prevent="loadMore(false)"
@@ -234,7 +234,10 @@
                                 <span x-text="loadingMore ? '{{ __('Загружаем...') }}' : '{{ __('Показать ещё') }}'">{{ __('Показать ещё') }}</span>
                             </a>
                             <span class="app-text-xs text-[#6e6e73]">
-                                {{ __('Показано') }} <span x-text="shownCount">{{ count($products) }}</span> {{ __('из') }} <span x-text="totalItems">{{ (int) $pagination['total'] }}</span>
+                                {{ __('Показано') }} <span x-text="shownCount">{{ count($products) }}</span>
+                                @if($pagination['total'] !== null)
+                                    <span x-show="totalItems !== null">{{ __('из') }} <span x-text="totalItems">{{ $pagination['total'] }}</span></span>
+                                @endif
                             </span>
                         </div>
                     @endif

@@ -4,7 +4,7 @@ import { catalogListing } from '../../resources/js/alpine/catalogListing.js';
 
 function listing() {
     globalThis.window = { location: new URL('https://example.test/ru/brand/adidas?size=42') };
-    return catalogListing({ desktopFiltersOpen: false, currentPage: 1, lastPage: 3, totalItems: 3, shownCount: 1 });
+    return catalogListing({ desktopFiltersOpen: false, currentPage: 1, hasMore: true, totalItems: 3, shownCount: 1 });
 }
 
 test('removing an absent facet preserves other filters and drops pagination', () => {
@@ -55,7 +55,7 @@ test('only the latest brand department updates the grid, sidebar and browser his
     window.history = { pushState: (_, __, url) => history.push(url) };
     const page = department => {
         const grid = {
-            dataset: { currentPage: '1', lastPage: '2', totalItems: '4', shownCount: '2' },
+            dataset: { currentPage: '1', hasMore: '1', totalItems: '4', shownCount: '2' },
             innerHTML: department || 'all',
             querySelectorAll: () => [{ getAttribute: () => '/img-cache/product.webp' }],
             getBoundingClientRect: () => ({ top: 0 }),
@@ -109,11 +109,34 @@ test('page retry keeps size and inserts the requested page exactly once', async 
     const requests = [];
     globalThis.fetch = async url => {
         requests.push(url);
-        return { ok: true, json: async () => ({ html: 'second', pagination: { current_page: 2, last_page: 2, total: 2 } }) };
+        return { ok: true, json: async () => ({ html: 'second', pagination: { current_page: 2, last_page: 2, has_more: false, total: 2 } }) };
     };
     await Promise.all([catalog.loadMore(), catalog.loadMore()]);
     assert.deepEqual(requests, ['/ru/brand/adidas?size=42&page=2']);
     assert.deepEqual(grid.children, ['first', 'second']);
     assert.equal(catalog.shownCount, 2);
     assert.equal(catalog.currentPage, 2);
+});
+
+test('load more follows the extra hit without requiring a total or an empty final request', async () => {
+    const catalog = listing();
+    const grid = { children: ['one'], insertAdjacentHTML(where, html) { this.children.push(html); } };
+    globalThis.document = { getElementById: () => grid };
+    const pages = [];
+    globalThis.fetch = async url => {
+        const page = Number(new URL(url, window.location).searchParams.get('page'));
+        pages.push(page);
+        return { ok: true, json: async () => ({
+            html: 'page' + page,
+            pagination: { current_page: page, total: page === 2 ? null : 3, has_more: page === 2 },
+        }) };
+    };
+    await catalog.loadMore();
+    assert.equal(catalog.totalItems, null);
+    assert.equal(catalog.hasMore, true);
+    await catalog.loadMore();
+    await catalog.loadMore();
+    assert.deepEqual(pages, [2, 3]);
+    assert.equal(catalog.hasMore, false);
+    assert.equal(catalog.shownCount, 3);
 });
