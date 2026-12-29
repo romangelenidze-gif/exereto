@@ -254,7 +254,11 @@ class ProductionMaintenanceTest extends TestCase
             ];
             Cache::put('catalog:result:'.$request['_probe'], ['meili_engine' => 9], 60);
 
-            return Http::response('ok');
+            if ($request['page'] ?? false) {
+                return Http::response(['pagination' => ['current_page' => 2]]);
+            }
+
+            return Http::response('ok', 200, isset($request['_catalog']) ? ['X-Catalog-Partial' => '1'] : []);
         }]);
 
         $this->artisan('search:load-test 3 --catalog-profile --vary-sort')
@@ -262,6 +266,10 @@ class ProductionMaintenanceTest extends TestCase
         $expected = [['40', '159', 'price_asc', '1'], ['40', '159', 'price_desc', '1'], ['40', '159', 'price_desc', '2']];
         $this->assertSame($expected, $paths['/ka/category/sales-offers']);
         $this->assertSame($expected, $paths['/category/shoes']);
+        Http::assertSent(static fn (Request $request): bool => $request->hasHeader('X-Catalog-Partial', '1')
+            && $request->hasHeader('X-Requested-With', 'XMLHttpRequest') && $request['_catalog'] === '1' && $request['sort'] === 'price_desc');
+        Http::assertSent(static fn (Request $request): bool => $request->hasHeader('Accept', 'application/json')
+            && $request['page'] === '2' && ! isset($request['_catalog']));
         $this->artisan('search:load-test 3 --catalog-profile --vary-price --vary-sort')->assertExitCode(2);
         $this->artisan('search:load-test 4 --catalog-profile --vary-sort')->assertExitCode(2);
         Http::assertSentCount(6);

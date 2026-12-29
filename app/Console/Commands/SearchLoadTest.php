@@ -17,7 +17,7 @@ class SearchLoadTest extends Command
         {--concurrency=2 : Maximum requests in flight (1-8)}
         {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
-        {--vary-sort : Profile ascending and descending prices, then page two at fixed bounds}
+        {--vary-sort : Profile a full page, a browser sort change and JSON pagination at fixed prices}
         {--vary-price : Raise the first price bound by one euro per catalog round}
         {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
         {--storefront : Include homepage, brand and category pages}';
@@ -190,12 +190,18 @@ class SearchLoadTest extends Command
         $stop = false;
         $this->line('Host='.parse_url($base, PHP_URL_HOST)." Runs={$runs} Concurrency={$limit}");
         for ($round = 1; $round <= $runs; $round++) {
+            $mode = $this->option('vary-sort') ? [1 => 'full', 2 => 'partial', 3 => 'json'][$round] : 'full';
+            $headers = match ($mode) {
+                'partial' => ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'],
+                'json' => ['Accept' => 'application/json', 'X-Requested-With' => 'XMLHttpRequest'],
+                default => [],
+            };
             $probes = [];
             foreach ($paths as $path) {
                 if ($this->option('vary-sort')) {
                     $path .= match ($round) {
                         1 => '&sort=price_asc',
-                        2 => '&sort=price_desc',
+                        2 => '&sort=price_desc&_catalog=1',
                         3 => '&sort=price_desc&page=2',
                     };
                 }
@@ -207,11 +213,11 @@ class SearchLoadTest extends Command
                 Cache::put($scope.':pending:'.$id, parse_url($path, PHP_URL_PATH), 90);
                 $probes[$path] = $id;
             }
-            $responses = Http::pool(static function (Pool $pool) use ($base, $probes): void {
+            $responses = Http::pool(static function (Pool $pool) use ($base, $probes, $headers): void {
                 foreach ($probes as $path => $id) {
                     $pool->as($path)->connectTimeout(3)->timeout(12)->withoutRedirecting()
                         ->withUserAgent('ExeretoPerformanceBot/1.0')
-                        ->withHeaders(['X-Exereto-Probe' => $id])
+                        ->withHeaders(['X-Exereto-Probe' => $id, ...$headers])
                         ->get($base.$path.(str_contains($path, '?') ? '&' : '?').'_probe='.$id);
                 }
             }, $limit);
@@ -224,6 +230,12 @@ class SearchLoadTest extends Command
 
                     continue;
                 }
+                if (($mode === 'partial' && $response->header('X-Catalog-Partial') !== '1')
+                    || ($mode === 'json' && $response->json('pagination.current_page') !== 2)) {
+                    $this->error($path.' Unexpected response for '.$mode);
+
+                    return self::FAILURE;
+                }
                 $stats = $response->handlerStats();
                 $stop = $stop || ($stats['total_time'] ?? 0) >= 5;
                 $result = $scope.':result:'.$id;
@@ -232,7 +244,7 @@ class SearchLoadTest extends Command
                 }
                 $profile = Cache::pull($result);
                 $profiles += (int) is_array($profile);
-                $this->line(sprintf('Run=%d %s TTFB=%s Total=%s StagesMs=%s', $round, $path,
+                $this->line(sprintf('Run=%d %s Mode=%s Bytes=%d TTFB=%s Total=%s StagesMs=%s', $round, $path, $mode, strlen($response->body()),
                     isset($stats['starttransfer_time']) ? round($stats['starttransfer_time'] * 1000).'ms' : '-',
                     isset($stats['total_time']) ? round($stats['total_time'] * 1000).'ms' : '-',
                     $profile ? json_encode($profile) : 'unavailable'));

@@ -1,3 +1,10 @@
+@if($catalogPartial ?? false)
+<!doctype html>
+<html lang="{{ app()->getLocale() }}">
+<head><meta charset="utf-8"><title>{{ $title }}</title></head>
+<body>{{ $slot }}</body>
+</html>
+@else
 @php
     $appUrl = rtrim((string) config('app.url', 'https://exereto.com'), '/');
     $locale = app()->getLocale();
@@ -131,3 +138,4 @@
     @endif
 </body>
 </html>
+@endif

@@ -57,7 +57,7 @@ test('only the latest brand department updates the grid, sidebar and browser his
         const grid = {
             dataset: { currentPage: '1', lastPage: '2', totalItems: '4', shownCount: '2' },
             innerHTML: department || 'all',
-            querySelectorAll: () => [],
+            querySelectorAll: () => [{ getAttribute: () => '/img-cache/product.webp' }],
             getBoundingClientRect: () => ({ top: 0 }),
         };
         const brand = { dataset: { department }, getAttribute: () => department, setAttribute() {} };
@@ -72,7 +72,11 @@ test('only the latest brand department updates the grid, sidebar and browser his
     let finishFirst;
     globalThis.fetch = () => new Promise(resolve => { finishFirst = resolve; });
     const first = catalog.fetchAndSwap('shoes');
-    globalThis.fetch = async url => ({ ok: true, text: async () => url });
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+        requests.push([url, options.headers['X-Catalog-Partial']]);
+        return { ok: true, url, text: async () => url.split('?')[0] };
+    };
     await catalog.fetchAndSwap('clothing');
     finishFirst({ ok: true, text: async () => 'shoes' });
     await first;
@@ -82,6 +86,16 @@ test('only the latest brand department updates the grid, sidebar and browser his
     await catalog.fetchAndSwap('', false);
     assert.equal(catalog.desktopFiltersOpen, false);
     assert.deepEqual(history, ['clothing']);
+    assert.deepEqual(requests[0], ['clothing?_catalog=1', '1']);
+    await catalog.fetchAndSwap('/ru/brand/adidas?sort=price_desc');
+    assert.deepEqual(requests.at(-1), ['/ru/brand/adidas?sort=price_desc&_catalog=1', '1']);
+    assert.equal(history.at(-1), '/ru/brand/adidas?sort=price_desc');
+    globalThis.fetch = async () => ({
+        ok: true, redirected: true, url: 'https://example.test/ru/category/shoes?sort=price_asc&_catalog=1',
+        text: async () => 'shoes',
+    });
+    await catalog.fetchAndSwap('/ru/product-search?q=shoes');
+    assert.equal(history.at(-1), '/ru/category/shoes?sort=price_asc');
 });
 
 test('page retry keeps size and inserts the requested page exactly once', async () => {

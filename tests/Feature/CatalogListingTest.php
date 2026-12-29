@@ -62,6 +62,30 @@ class CatalogListingTest extends TestCase
         }
     }
 
+    public function test_catalog_swaps_return_only_the_listing_and_keep_full_html_for_direct_visits(): void
+    {
+        $category = DB::table('categories')->insertGetId(['slug' => 'shoes', 'name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი']);
+        foreach (['ONE', 'TWO', 'THREE', 'FOUR'] as $sku) {
+            $this->product($sku, 20, ['category_id' => $category]);
+        }
+        $headers = ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'];
+        foreach (['/ka/category/shoes', '/ru/brand/adidas', '/product-search?q=sport'] as $url) {
+            $path = $url.(str_contains($url, '?') ? '&' : '?').'sort=price_asc';
+            $this->get($path.'&_catalog=1', $headers)->assertOk()
+                ->assertHeader('X-Accel-Expires', '0')->assertHeader('X-Catalog-Partial', '1')
+                ->assertHeader('Cache-Control', 'no-store, private')
+                ->assertSee('<title>', false)->assertSee('id="catalog-grid-slot"', false)
+                ->assertSee('id="catalog-facets-slot"', false)->assertSee('id="catalog-toolbar-slot"', false)
+                ->assertSee('rel="next"', false)->assertSee('data-shown-count="3"', false)
+                ->assertDontSee('_catalog=1', false)->assertDontSee('search-sheet-backdrop', false)
+                ->assertDontSee('<script type="module"', false);
+        }
+        $this->get('/category/shoes?_catalog=1')->assertOk()->assertHeaderMissing('X-Catalog-Partial')
+            ->assertSee('search-sheet-backdrop', false)->assertSee('rel="canonical"', false);
+        $this->get('/category/shoes', $headers)->assertOk()->assertHeaderMissing('X-Catalog-Partial')
+            ->assertSee('search-sheet-backdrop', false);
+    }
+
     public function test_kids_departments_exclude_toys_and_adult_products_even_with_a_conflicting_filter(): void
     {
         foreach (['clothing', 'shoes', 'toys'] as $slug) {

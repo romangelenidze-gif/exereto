@@ -17,12 +17,24 @@ class SyncAuthCookie
         if ($request->attributes->has('storefront_matched')) {
             $request->attributes->set('storefront_web', hrtime(true));
         }
+        $partial = $request->header('X-Catalog-Partial') === '1' && $request->ajax()
+            && $request->query('_catalog') === '1' && ! $request->expectsJson()
+            && $request->routeIs('feed-category.show', '*.feed-category.show', 'brand.show', '*.brand.show', 'product-search', '*.product-search');
+        if ($partial) {
+            $request->query->remove('_catalog');
+            $request->attributes->set('catalog_partial', true);
+        }
+
         $response = $next($request);
+        if ($partial) {
+            $response->headers->set('Cache-Control', 'private, no-store');
+            $response->headers->set('X-Catalog-Partial', '1');
+        }
 
         $isAuth = Auth::check();
         $hasCookie = $request->cookies->get(self::COOKIE_NAME) === '1';
 
-        if ($isAuth || $hasCookie || $request->headers->has('Authorization')
+        if ($partial || $isAuth || $hasCookie || $request->headers->has('Authorization')
             || $request->cookies->has(config('session.cookie'))
             || $request->cookies->has(Auth::guard('web')->getRecallerName())) {
             $response->headers->set('X-Accel-Expires', '0');

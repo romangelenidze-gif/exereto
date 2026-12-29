@@ -63,6 +63,7 @@
 
 <x-layouts.public
     :title="$catalogTitle"
+    :catalogPartial="request()->attributes->get('catalog_partial', false)"
     :canonical="$categoryCanonical ?? null"
     :robots="$categoryRobots ?? 'noindex, follow'"
     :description="$catalogDescription"
@@ -171,7 +172,7 @@
                                 {{ number_format($pagination['total']) }} {{ __('товаров') }}
                             @endif
                         </span>
-                        @if(!$isSearchMode && !empty($categorySlug))
+                        @if(!$isSearchMode && !empty($categorySlug) && !request()->attributes->get('catalog_partial'))
                             <x-public-ui.category-alert-modal
                                 :category-slug="$categorySlug"
                                 :category-title="$pageTitle"

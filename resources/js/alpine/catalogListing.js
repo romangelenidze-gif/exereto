@@ -1,32 +1,3 @@
-function preloadGridImages(container, maxCount, timeoutMs) {
-    if (!container) return Promise.resolve();
-    const imgs = Array.from(container.querySelectorAll('img[src]')).slice(0, maxCount || 10);
-    if (!imgs.length) return Promise.resolve();
-
-    const loaders = imgs.map(imgEl => new Promise(resolve => {
-        const src = imgEl.getAttribute('src');
-        if (!src) return resolve();
-        const pre = new Image();
-        let done = false;
-        const finish = () => { if (!done) { done = true; resolve(); } };
-        pre.onload = () => {
-            if (typeof pre.decode === 'function') {
-                pre.decode().then(finish).catch(finish);
-            } else {
-                finish();
-            }
-        };
-        pre.onerror = finish;
-        pre.src = src;
-        if (pre.complete) finish();
-    }));
-
-    return Promise.race([
-        Promise.all(loaders),
-        new Promise(resolve => setTimeout(resolve, timeoutMs || 380)),
-    ]);
-}
-
 async function swapCatalog(ctx, targetUrl, pushHistory) {
     ctx.filterAbortCtrl?.abort();
     ctx.pageAbortCtrl?.abort();
@@ -48,7 +19,8 @@ async function swapCatalog(ctx, targetUrl, pushHistory) {
     });
 
     try {
-        const resp = await fetch(targetUrl, {
+        const partialUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + '_catalog=1';
+        const resp = await fetch(partialUrl, {
             signal: ctrl.signal,
             headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
             credentials: 'same-origin',
@@ -65,15 +37,17 @@ async function swapCatalog(ctx, targetUrl, pushHistory) {
             return;
         }
 
-        // Preload first screen images while current grid stays calmly dimmed
-        await preloadGridImages(newGrid, 10, 380);
-        if (ctrl.signal.aborted) return;
-
+        // Let the browser load visible images as soon as the cards are inserted.
         await new Promise(resolve => requestAnimationFrame(resolve));
         if (ctrl.signal.aborted) return;
 
-        const finalUrl = resp.url || targetUrl;
         if (pushHistory) {
+            let finalUrl = targetUrl;
+            if (resp.redirected) {
+                const redirected = new URL(resp.url);
+                redirected.searchParams.delete('_catalog');
+                finalUrl = redirected.pathname + redirected.search;
+            }
             window.history.pushState({ catalogSwap: true }, '', finalUrl);
         }
         if (doc.title) document.title = doc.title;

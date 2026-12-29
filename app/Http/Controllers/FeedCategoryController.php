@@ -61,8 +61,9 @@ class FeedCategoryController extends Controller
         if ($indexable && $params->page > 1) {
             $canonical .= '?page='.$params->page;
         }
+        $partial = $request->attributes->get('catalog_partial', false);
         $activeCategoryAlert = null;
-        if ($department === null && auth()->check()) {
+        if (! $partial && $department === null && auth()->check()) {
             try {
                 if (Schema::hasTable('user_category_alerts')) {
                     $activeCategoryAlert = UserCategoryAlert::query()
@@ -90,8 +91,8 @@ class FeedCategoryController extends Controller
         return view('public.catalog', [
             'isSearchMode' => false,
             'categoryCanonical' => $canonical,
-            'categoryBrands' => $this->visibleBrands($page->products),
-            'relatedCategories' => $department === null ? $tiles->relatedCategories($tile) : [],
+            'categoryBrands' => $partial ? '' : $this->visibleBrands($page->products),
+            'relatedCategories' => ! $partial && $department === null ? $tiles->relatedCategories($tile) : [],
             'discountToggleUrl' => url()->query($categoryUrl, [
                 ...$filterQuery,
                 'discount' => $filters['discount'] ? null : 1,
