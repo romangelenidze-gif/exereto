@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\EntityTranslation;
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use App\Services\Catalog\CatalogFilters;
 use App\Services\Catalog\CatalogListing;
 use App\Services\CurrencyService;
@@ -12,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
 use Tests\TestCase;
@@ -48,6 +51,40 @@ class CatalogPageCacheTest extends TestCase
         $tiles->method('meiliIndex')->willReturn($index);
 
         return $tiles;
+    }
+
+    public function test_concurrent_reader_uses_published_facets_and_does_not_cache_a_timeout(): void
+    {
+        $key = 'test.facets';
+        $lock = Cache::lock('catalog:fill:'.hash('sha256', $key), 20);
+        $this->assertTrue($lock->get());
+        $load = static fn (): array => throw new \LogicException('A second calculation was started.');
+        Sleep::fake();
+        try {
+            $this->assertSame([], CatalogCache::remember($key, 'facets', $load, 60, []));
+            $this->assertFalse(Cache::has($key));
+            Sleep::whenFakingSleep(static function () use ($key): void {
+                Cache::put($key, ['count' => 28], 60);
+            });
+            $this->assertSame(['count' => 28], CatalogCache::remember($key, 'facets', $load, 60, []));
+            $this->assertArrayHasKey('facets_wait', request()->attributes->get('catalog_ms'));
+        } finally {
+            Sleep::fake(false);
+            $lock->release();
+        }
+    }
+
+    public function test_failed_producer_releases_the_key_for_a_retry(): void
+    {
+        try {
+            CatalogCache::remember('test.rows', 'rows', static fn (): array => throw new \RuntimeException('failed'), 60);
+            $this->fail('Expected loader failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('failed', $exception->getMessage());
+        }
+
+        $this->assertSame([12], CatalogCache::remember('test.rows', 'rows', static fn (): array => [12], 60));
+        $this->assertSame([12], Cache::get('test.rows'));
     }
 
     public function test_search_warmup_prepares_both_modes_once_for_four_locales_without_publishing_early(): void
@@ -90,6 +127,28 @@ class CatalogPageCacheTest extends TestCase
         $reads = collect(DB::getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'feed_products'));
         $this->assertCount(1, $reads->filter(fn ($row) => str_contains($row['query'], 'leader')));
         $this->assertCount(2, $reads->reject(fn ($row) => str_contains($row['query'], 'leader')));
+    }
+
+    public function test_greek_cards_translate_subphrases_in_one_scoped_dictionary_query(): void
+    {
+        $source = 'ΑΒΓ ΔΕΖ';
+        EntityTranslation::create(['entity_type' => 'title_prefix', 'source_text' => $source,
+            'source_hash' => EntityTranslation::hash($source), 'text_ru' => 'Куртка']);
+        $id = $this->product('BATCH', ['name' => $source.' ΜΑΥΡΟ Sport', 'colour' => 'ΜΑΥΡΟ']);
+        $mixed = $this->product('MIXED', ['name' => 'OVERSIZE ΠΑΝΤΕΛΟΝΙ KOTΛE SST']);
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturn(['hits' => [['id' => $id], ['id' => $mixed]], 'totalHits' => 2]);
+        $tiles = $this->tiles($index);
+        app()->setLocale('ru');
+        DB::enableQueryLog();
+        [$cards] = $tiles->paginateGroupedCards($tiles->searchBaseQuery(''), 'relevance', 1, 24, 'cat:batch');
+        $this->assertStringContainsString('KΟΤΛΕ SST', $cards[1]['title']);
+        $this->assertStringContainsString('Куртка', $cards[0]['title']);
+        $this->assertSame('ΜΑΥΡΟ', $cards[0]['raw_colour']);
+        $this->assertNotSame('ΜΑΥΡΟ', $cards[0]['colour']);
+        $queries = collect(DB::getQueryLog())->pluck('query')->filter(fn (string $sql): bool => str_contains($sql, 'entity_translations'));
+        $this->assertCount(1, $queries);
+        $this->assertStringContainsString('"source_hash" in', $queries->first());
     }
 
     public function test_first_category_page_shares_one_selection_but_preserves_locale_ranking_and_visibility(): void

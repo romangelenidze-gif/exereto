@@ -247,6 +247,8 @@ class SystemMonitorService
                 }
             }
             $context .= ' pdp_ms='.json_encode($stages);
+        } elseif ($request->attributes->has('catalog_ms')) {
+            $context .= ' catalog_ms='.json_encode($request->attributes->get('catalog_ms'));
         }
         if ($durationMs >= self::SLOW_HTTP_MS) {
             self::recordSlowEvent('request', $request->method().' '.$path, $durationMs, $context);

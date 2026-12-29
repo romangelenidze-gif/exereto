@@ -3,10 +3,11 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\ContextualFilterTaxonomy;
 use App\Services\Feeds\ColorNormalizer;
-use Illuminate\Support\Facades\Cache;
+use Closure;
 use Meilisearch\Contracts\SearchQuery;
 
 trait BuildsCatalogFacets
@@ -46,19 +47,11 @@ trait BuildsCatalogFacets
         });
     }
 
-    private function cachedFacets(string $key, int $hours, callable $load): array
+    private function cachedFacets(string $key, int $hours, Closure $load): array
     {
-        $cached = Cache::get($key);
-        if ($cached !== null) {
-            return $cached;
-        }
-
-        $result = $load();
         $empty = ['brands' => [], 'stores' => [], 'genders' => [], 'sizes' => [], 'colors' => [], 'price_range' => null, 'context_groups' => []];
-        // An unavailable index should not hide filters for the full cache lifetime.
-        Cache::put($key, $result ?? $empty, $result === null ? now()->addMinute() : now()->addHours($hours));
 
-        return $result ?? $empty;
+        return CatalogCache::remember($key, 'facets', $load, $hours * 3600, $empty);
     }
 
     /**
@@ -235,8 +228,10 @@ trait BuildsCatalogFacets
             if ($filters !== []) {
                 $fields['tiles'] = 'category_slugs';
             }
+            $start = hrtime(true);
             $filters = $this->withSizePriceExceptions($filters);
             [$storeChanges, $filters['repriced']] = $this->sizeFacetChanges($query, $filters);
+            CatalogCache::record('store_counts', $start);
             $groups = $query->facetGroups($fields, $filters);
             $dist = [];
             $priceStats = null;
@@ -290,8 +285,11 @@ trait BuildsCatalogFacets
                     (string) ($profile['root_slug'] ?? ''), (array) ($profile['chain_slugs'] ?? [])
                 )
                 : [];
+            $start = hrtime(true);
             $formatted['price_range'] = $priceStats === null ? null
                 : $this->computePriceHistogram($query, $filters, $priceStats, $dist['price']);
+
+            CatalogCache::record('histogram', $start);
 
             return $formatted;
         } catch (\Throwable) {

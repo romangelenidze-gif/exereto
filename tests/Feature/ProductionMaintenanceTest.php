@@ -57,7 +57,12 @@ class ProductionMaintenanceTest extends TestCase
             ['type' => 'request', 'signature' => 'GET /old',
                 'context' => 'HTTP 200', 'duration_ms' => 9900, 'created_at' => now()->subHours(2)],
         ]);
+        $request = \Illuminate\Http\Request::create('/ru/category/coats?q=private');
+        $request->attributes->set('catalog_ms', ['facets_wait' => 830, 'page_build' => 970]);
+        SystemMonitorService::recordSlowRequest($request, 200, 1900);
         $this->artisan('site:performance', ['--hours' => 1])
+            ->expectsOutputToContain('SlowCatalog Samples=1 TotalMs={"page_build":970,"facets_wait":830}')
+            ->expectsOutputToContain('InclusiveMaxMs=')
             ->expectsOutputToContain('Probes=3 HTTP200=2')
             ->expectsOutputToContain('p50=190ms p95=430ms max=430ms')
             ->expectsOutputToContain('Meili=4.0s SwapInPages=7 SwapOutPages=3')

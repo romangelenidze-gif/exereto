@@ -373,7 +373,7 @@ class FavoriteService
             $dropped = $savedPrice !== null && ($activePricing['price_eur'] ?? 0) > 0 && ($savedPrice - $activePricing['price_eur']) >= 0.50;
 
             $idx = count($rawCards);
-            $rawCards[] = $product->toCard();
+            $rawCards[] = $product->toCard(localize: false);
 
             $meta[$idx] = [
                 'price_key' => $pk,

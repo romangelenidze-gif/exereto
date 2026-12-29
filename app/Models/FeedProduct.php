@@ -484,7 +484,7 @@ class FeedProduct extends Model
         return self::makePriceKey($this->offer_group_key, (string) $this->feed, (string) $this->sku);
     }
 
-    public function toCard(): array
+    public function toCard(bool $localize = true): array
     {
         $locale = app()->getLocale();
         $title = (string) $this->name;
@@ -501,7 +501,7 @@ class FeedProduct extends Model
             $title = FeedVariantGrouper::cleanCardTitle($title, $this->variant_label, $colour);
         }
 
-        if ($locale !== 'el') {
+        if ($localize && $locale !== 'el') {
             $needsTitle = $title !== '' && FeedEntityLocalizer::containsGreek($title);
             $needsColour = is_string($colour) && $colour !== '' && FeedEntityLocalizer::containsGreek($colour);
 

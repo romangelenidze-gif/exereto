@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\ServerActivity;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
@@ -49,22 +50,32 @@ class SitePerformanceCommand extends Command
         $events = DB::table('system_slow_events')->where('created_at', '>=', $since)
             ->get(['signature', 'type', 'duration_ms', 'context', 'created_at']);
         $this->line('SlowEvents='.$events->countBy('type')->toJson());
-        $stageTotals = [];
-        $samples = 0;
-        foreach ($events->where('type', 'request') as $event) {
-            $data = explode(' pdp_ms=', (string) $event->context, 2);
-            $stages = json_decode($data[1] ?? '', true);
-            if (! is_array($stages)) {
-                continue;
+        $requests = $events->where('type', 'request');
+        foreach (['pdp_ms' => 'SlowPDP', 'catalog_ms' => 'SlowCatalog'] as $field => $label) {
+            $stageTotals = [];
+            $stageMax = [];
+            $stageCounts = [];
+            $samples = 0;
+            foreach ($requests as $event) {
+                $data = explode(" {$field}=", (string) $event->context, 2);
+                $stages = json_decode($data[1] ?? '', true);
+                if (! is_array($stages)) {
+                    continue;
+                }
+                $samples++;
+                foreach ($stages as $stage => $ms) {
+                    $stageTotals[$stage] = ($stageTotals[$stage] ?? 0) + (int) $ms;
+                    $stageMax[$stage] = max($stageMax[$stage] ?? 0, (int) $ms);
+                    $stageCounts[$stage] = ($stageCounts[$stage] ?? 0) + 1;
+                }
             }
-            $samples++;
-            foreach ($stages as $stage => $ms) {
-                $stageTotals[$stage] = ($stageTotals[$stage] ?? 0) + (int) $ms;
+            if ($samples > 0) {
+                arsort($stageTotals);
+                $this->line("{$label} Samples={$samples} TotalMs=".json_encode($stageTotals));
+                if ($field === 'catalog_ms') {
+                    $this->line('CatalogStages InclusiveMaxMs='.json_encode($stageMax).' Requests='.json_encode($stageCounts));
+                }
             }
-        }
-        if ($samples > 0) {
-            arsort($stageTotals);
-            $this->line("SlowPDP Samples={$samples} TotalMs=".json_encode($stageTotals));
         }
         foreach (['request', 'sql'] as $type) {
             $groups = $events->where('type', $type)->groupBy(function (object $event) use ($type): string {
@@ -120,8 +131,15 @@ class SitePerformanceCommand extends Command
             $stats = $stats['Stats'] ?? $stats;
             $this->line(sprintf('RedisMiB=%.1f LimitMiB=%.1f EvictedSinceStart=%s',
                 ($memory['used_memory'] ?? 0) / 1048576, ($memory['maxmemory'] ?? 0) / 1048576, $stats['evicted_keys'] ?? '-'));
+            $prefix = Cache::getStore()->getPrefix();
+            $version = (int) Cache::get('catalog:version', 1);
+            $bytes = [];
+            foreach (['catalog.categories_map.v2', 'catalog.covers.v1', 'catalog.size_prices.v3', 'catalog.offers.v1'] as $name) {
+                $bytes[$name] = (int) $redis->strlen($prefix.$name.'.'.$version);
+            }
+            $this->line("CatalogVersion={$version} RedisBytes=".json_encode($bytes));
         } catch (Throwable) {
-            $this->warn('Redis INFO unavailable.');
+            $this->warn('Redis diagnostics unavailable.');
         }
     }
 }

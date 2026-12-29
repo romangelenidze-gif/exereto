@@ -106,6 +106,9 @@ class CatalogListingTest extends TestCase
         $this->assertSame(1, $reads);
         $this->assertSame('custom.jpg', $tree['women'][0]['image']);
         $this->assertSame('kids.jpg', $tree['kids'][0]['image']);
+        $this->assertSame($tree, $tiles->getTreeByGender());
+        $this->assertSame(1, $reads);
+        $tiles->forgetCategoriesMap();
         Cache::put($key, ['by_slug' => ['shoes' => ['custom_image_url' => 'new.jpg']]]);
         $this->assertSame('new.jpg', $tiles->getTreeByGender()['all'][0]['image']);
     }

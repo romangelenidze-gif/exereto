@@ -8,8 +8,6 @@ use Illuminate\Support\Facades\DB;
 
 final class TranslationDictionary
 {
-    private const CACHE_TTL = 86400;
-
     private const TYPES = ['title_prefix', 'color', 'spec', 'category_segment'];
 
     /**
@@ -19,27 +17,22 @@ final class TranslationDictionary
     public static function lookup(array $hashes, string $locale): array
     {
         $dictionary = array_fill_keys(self::TYPES, []);
-        foreach (array_chunk(array_unique($hashes), 400) as $batch) {
+        foreach (array_chunk(array_unique($hashes), 200) as $batch) {
             $keys = [];
-            foreach (self::TYPES as $type) {
-                foreach ($batch as $hash) {
-                    $keys[self::key($type, $locale, $hash)] = [$type, $hash];
-                }
+            foreach ($batch as $hash) {
+                $keys[self::key($locale, $hash)] = $hash;
             }
 
-            $missing = [];
-            $misses = [];
             $cached = Cache::many(array_keys($keys));
-            foreach ($keys as $key => [$type, $hash]) {
-                $value = $cached[$key] ?? null;
-                if ($value === '__MISS__') {
+            $missing = [];
+            foreach ($keys as $key => $hash) {
+                if (! isset($cached[$key])) {
+                    $missing[$hash] = [];
+
                     continue;
                 }
-                if (is_string($value) && $value !== '') {
+                foreach ($cached[$key] as $type => $value) {
                     $dictionary[$type][$hash] = $value;
-                } else {
-                    $missing[$hash] = true;
-                    $misses[$key] = '__MISS__';
                 }
             }
             if ($missing === []) {
@@ -49,25 +42,20 @@ final class TranslationDictionary
             $rows = DB::table('entity_translations')->whereIn('entity_type', self::TYPES)
                 ->whereIn('source_hash', array_keys($missing))
                 ->get(['entity_type', 'source_hash', 'source_text', 'text_en', 'text_ru', 'text_ka']);
-            $found = [];
             foreach ($rows as $row) {
-                $key = self::key($row->entity_type, $locale, $row->source_hash);
-                if (! isset($misses[$key])) {
-                    continue;
-                }
                 $value = EntityTranslation::resolveForLocale($row, $locale);
                 if ($value !== '') {
                     $dictionary[$row->entity_type][$row->source_hash] = $value;
-                    $found[$key] = $value;
-                    unset($misses[$key]);
+                    $missing[$row->source_hash][$row->entity_type] = $value;
                 }
             }
-            if ($found !== []) {
-                Cache::putMany($found, self::CACHE_TTL);
+
+            // One entry per phrase. Missing types must be checked again after 15 minutes.
+            $entries = [];
+            foreach ($missing as $hash => $translations) {
+                $entries[self::key($locale, $hash)] = $translations;
             }
-            if ($misses !== []) {
-                Cache::putMany($misses, now()->addMinutes(15));
-            }
+            Cache::putMany($entries, now()->addMinutes(15));
         }
 
         return $dictionary;
@@ -89,7 +77,7 @@ final class TranslationDictionary
         DB::afterCommit(static function () use ($rows): void {
             foreach ($rows as $row) {
                 foreach (['en', 'ru', 'ka'] as $locale) {
-                    Cache::forget(self::key($row['entity_type'], $locale, $row['source_hash']));
+                    Cache::forget(self::key($locale, $row['source_hash']));
                 }
             }
         });
@@ -97,8 +85,8 @@ final class TranslationDictionary
         return count($rows);
     }
 
-    private static function key(string $entityType, string $locale, string $hash): string
+    private static function key(string $locale, string $hash): string
     {
-        return "entity_tr:{$entityType}:{$locale}:{$hash}";
+        return "entity_tr:v2:{$locale}:{$hash}";
     }
 }

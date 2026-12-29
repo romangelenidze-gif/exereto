@@ -49,7 +49,7 @@ class RelatedProducts
                 $products = FeedProduct::hydrate($selected->all());
 
                 return $this->localizer->storefrontCards(
-                    $products->map(fn (FeedProduct $item): array => $item->toCard())->all(), $locale, includePublished: false
+                    $products->map(fn (FeedProduct $item): array => $item->toCard(localize: false))->all(), $locale, includePublished: false
                 );
             }
         );

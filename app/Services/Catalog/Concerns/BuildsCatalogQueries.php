@@ -3,6 +3,7 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Feeds\FeedText;
 use Illuminate\Database\Eloquent\Builder;
@@ -234,10 +235,19 @@ trait BuildsCatalogQueries
     /** @return list<array{int, float, string, bool, int, float, string}> */
     private function offersForSize(string $size): array
     {
-        $key = 'catalog.size_prices.v3.'.($this->warmingOfferVersion ?? $this->catalogVersion());
-        $prices = Cache::memo()->remember($key, now()->addHours(self::CACHE_HOURS), $this->buildSizePriceOverrides(...));
+        $version = $this->warmingOfferVersion ?? $this->catalogVersion();
+        $prices = fn (): array => Cache::memo()->remember(
+            "catalog.size_prices.v3.{$version}", now()->addHours(self::CACHE_HOURS), $this->buildSizePriceOverrides(...)
+        );
 
-        return $prices[$size] ?? [];
+        if ($size !== '') {
+            return $prices()[$size] ?? [];
+        }
+
+        // Reuse the published snapshot on rollout. No catalog scan or reimport is needed.
+        return CatalogCache::remember("catalog.offers.v1.{$version}", 'offers',
+            static fn (): array => $prices()[''] ?? [], self::CACHE_HOURS * 3600
+        );
     }
 
     /** @return array<string|int, list<array{int, float, string, bool, int, float, string}>> */

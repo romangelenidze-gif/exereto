@@ -179,7 +179,7 @@ class HomeShowcaseBlocks
         ];
 
         $cardsById = $this->localizer->storefrontCards(
-            $modelsById->map(fn (FeedProduct $product): array => $product->toCard())->all(), $locale, includePublished: false
+            $modelsById->map(fn (FeedProduct $product): array => $product->toCard(localize: false))->all(), $locale, includePublished: false
         );
         $blocks = [];
         foreach ($meta as $key => $cfg) {

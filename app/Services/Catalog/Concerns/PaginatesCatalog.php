@@ -3,13 +3,13 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use App\Services\Catalog\CatalogIndexQuery;
 use App\Services\Catalog\CatalogListing;
 use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\ProductVariants;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Cache;
 
 trait PaginatesCatalog
 {
@@ -46,27 +46,53 @@ trait PaginatesCatalog
         $locale = app()->getLocale();
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}";
         $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
-        $cached = Cache::get($pageCacheKey);
-        if ($cached !== null) {
-            return [app(CatalogTitleMemory::class)->withPublishedTitles($cached[0], $locale), $cached[1]];
-        }
-
-        // Original rows are language-independent. Never cache models or stdClass objects.
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
-        $shared = $rowsKey !== null ? Cache::get($rowsKey) : null;
-        if ($shared !== null) {
-            [$rows, $total, $expires, $colorways] = $shared;
-        } else {
+        [$cards, $total] = CatalogCache::remember(
+            $pageCacheKey, 'page',
+            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey),
+            static fn (array $data): int => $data[2] - now()->timestamp
+        );
+
+        return [app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale), $total];
+    }
+
+    /** @return array{0: array<int, array<string, mixed>>, 1: int, 2: int} */
+    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey): array
+    {
+        // Original rows and colour options are shared. Links and titles depend on the locale.
+        $select = function () use ($filteredBase, $sort, $page, $perPage): array {
             $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
                 && empty($this->meiliContexts[$filteredBase]['sql_only']);
+            $start = hrtime(true);
             $result = $useMeili
                 ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage)
                 : null;
-            [$rows, $total] = $result ?? $this->paginateFallbackSql($filteredBase, $sort, $page, $perPage);
+            if ($useMeili) {
+                CatalogCache::record($result === null ? 'index_failed' : 'index_page', $start);
+            }
+            if ($result === null) {
+                $start = hrtime(true);
+                [$rows, $total] = $this->paginateFallbackSql($filteredBase, $sort, $page, $perPage);
+                CatalogCache::record('sql_page', $start);
+            } else {
+                [$rows, $total] = $result;
+            }
 
             // Retry Meilisearch soon after an outage rather than caching fallback results for six hours.
             $expires = ($useMeili && $result === null ? now()->addMinute() : now()->addHours(6))->timestamp;
-        }
+            $start = hrtime(true);
+            $variants = app(ProductVariants::class)->withColorways(array_map(
+                static fn (array $row): array => $row + ['raw_colour' => $row['colour'] ?? null], $rows
+            ));
+
+            CatalogCache::record('variants', $start);
+
+            return [$rows, $total, $expires, array_column($variants, 'colorways')];
+        };
+
+        [$rows, $total, $expires, $colorways] = $rowsKey === null
+            ? $select()
+            : CatalogCache::remember($rowsKey, 'rows', $select, static fn (array $data): int => $data[2] - now()->timestamp);
 
         $size = (string) ($this->meiliContexts[$filteredBase]['user_filters']['size'] ?? '');
         $stores = $this->meiliContexts[$filteredBase]['user_filters']['stores'] ?? [];
@@ -92,7 +118,7 @@ trait PaginatesCatalog
                 $product->discount_percent = $offer->discount_percent;
             }
             $formatted = '€'.number_format($product->price, 2, '.', ' ');
-            $cards[] = ($offer ? ['product_url' => $offer->outboundUrl()] : []) + $product->toCard() + [
+            $cards[] = ($offer ? ['product_url' => $offer->outboundUrl()] : []) + $product->toCard(localize: false) + [
                 'catalog_selection' => $size === '' && $stores === [] ? [] : [
                     'size' => $size !== '' ? $size : null,
                     'store' => $stores !== [] ? ($offer ?? $product)->feed : null,
@@ -105,26 +131,16 @@ trait PaginatesCatalog
                 'formatted_price' => $formatted,
             ];
         }
-        if ($shared === null) {
-            $cards = app(ProductVariants::class)->withColorways($cards);
-            if ($rowsKey !== null && $expires > now()->timestamp) {
-                Cache::put($rowsKey, [$rows, $total, $expires, array_column($cards, 'colorways')], $expires - now()->timestamp);
-            }
-        } else {
-            foreach ($colorways as $index => $options) {
-                $cards[$index]['colorways'] = $options;
-                $cards[$index]['colorways_count'] = max(1, count($options));
-            }
+        foreach ($colorways as $index => $options) {
+            $cards[$index]['colorways'] = $options;
+            $cards[$index]['colorways_count'] = max(1, count($options));
         }
+        $start = hrtime(true);
         $cards = app(FeedEntityLocalizer::class)->localizeCardTitles($cards, $locale, includePublished: false);
 
-        // A later locale must not extend the lifetime of the underlying prices and stock.
-        $ttl = $expires - now()->timestamp;
-        if ($ttl > 0) {
-            Cache::put($pageCacheKey, [$cards, $total], $ttl);
-        }
+        CatalogCache::record('localization', $start);
 
-        return [app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale), $total];
+        return [$cards, $total, $expires];
     }
 
     /**

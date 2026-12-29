@@ -8,6 +8,8 @@ use App\Models\FeedProduct;
 
 class FeedEntityLocalizer
 {
+    private const MAX_PHRASE_WORDS = 6;
+
     private const GREEK_STOP_ONLY = [
         'με', 'για', 'σε', 'απο', 'και', 'τησ', 'του', 'των', 'το', 'τα', 'η', 'ο', 'οι', 'ενα',
     ];
@@ -517,7 +519,7 @@ class FeedEntityLocalizer
             $matchedPhrase = null;
             $matchedLen = 0;
 
-            $maxWindow = min(6, $count - $i);
+            $maxWindow = min(self::MAX_PHRASE_WORDS, $count - $i);
             for ($len = $maxWindow; $len >= 2; $len--) {
                 $subPhrase = implode(' ', array_slice($words, $i, $len));
                 $found = self::lookupInDict($subPhrase, $locale, $dict);
@@ -762,6 +764,35 @@ class FeedEntityLocalizer
         return app(ProductVariants::class)->withColorways($this->localizeCardTitles($cards, $locale, $includePublished));
     }
 
+    /**
+     * Include the same subphrases as translateSingleSpan without loading the entire dictionary.
+     *
+     * @return list<string>
+     */
+    private static function cardHashes(string $text, bool $colour = false): array
+    {
+        $hashes = $colour ? self::displayHashes('', $text) : self::displayHashes($text, '');
+        $decoded = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (! self::containsGreek($decoded)) {
+            return $hashes;
+        }
+
+        preg_match_all('/\p{Greek}+(?:\s+\p{Greek}+)*/u', self::normalizeGreekHomoglyphs($decoded), $matches);
+        foreach (array_unique($matches[0]) as $span) {
+            $hashes[] = EntityTranslation::hash($span);
+            $words = preg_split('/\s+/u', $span);
+            $count = count($words);
+            for ($i = 0; $i < $count; $i++) {
+                $window = min(self::MAX_PHRASE_WORDS, $count - $i, $count - 1);
+                for ($length = 1; $length <= $window; $length++) {
+                    $hashes[] = EntityTranslation::hash(implode(' ', array_slice($words, $i, $length)));
+                }
+            }
+        }
+
+        return array_values(array_unique($hashes));
+    }
+
     public function localizeCardTitles(array $cards, string $locale, bool $includePublished = true): array
     {
         if ($cards === [] || $locale === 'el') {
@@ -774,9 +805,9 @@ class FeedEntityLocalizer
         $colourHashes = [];
         foreach ($cards as $index => $card) {
             if (! isset($saved[$index])) {
-                array_push($titleHashes, ...self::displayHashes((string) ($card['title'] ?? ''), ''));
+                array_push($titleHashes, ...self::cardHashes((string) ($card['title'] ?? '')));
             }
-            array_push($colourHashes, ...self::displayHashes('', (string) ($card['colour'] ?? '')));
+            array_push($colourHashes, ...self::cardHashes((string) ($card['colour'] ?? ''), colour: true));
         }
 
         $dict = TranslationDictionary::lookup($language === $locale ? [...$titleHashes, ...$colourHashes] : $colourHashes, $locale);
@@ -788,7 +819,7 @@ class FeedEntityLocalizer
             } elseif ($rawTitle !== '') {
                 $decodedTitle = html_entity_decode($rawTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $cards[$i]['title'] = self::containsGreek($decodedTitle)
-                    ? self::translateTextWithDictionary($rawTitle, $language, $titleDict)
+                    ? self::normalizeGreekHomoglyphs(self::translateTextWithDictionary($rawTitle, $language, $titleDict))
                     : $decodedTitle;
             }
 

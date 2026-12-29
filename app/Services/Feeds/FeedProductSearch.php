@@ -190,7 +190,7 @@ class FeedProductSearch
                 $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
                 $formatted = '€'.number_format($p->price, 2, '.', ' ');
 
-                $cards[] = $p->toCard() + [
+                $cards[] = $p->toCard(localize: false) + [
                     'original_title' => $p->name,
                     'merchant' => $store,
                     'price_from' => $p->price,
@@ -396,7 +396,7 @@ class FeedProductSearch
             $store = (string) config("feeds.feeds.{$p->feed}.store_name", $p->brand ?: $p->feed);
             $formatted = '€'.number_format($p->price, 2, '.', ' ');
 
-            $cards[] = $p->toCard() + [
+            $cards[] = $p->toCard(localize: false) + [
                 'original_title' => $p->name,
                 'merchant' => $store,
                 'price_from' => $p->price,

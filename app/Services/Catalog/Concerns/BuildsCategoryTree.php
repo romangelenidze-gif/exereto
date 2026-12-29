@@ -3,6 +3,7 @@
 namespace App\Services\Catalog\Concerns;
 
 use App\Models\FeedProduct;
+use App\Services\Catalog\CatalogCache;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -43,10 +44,8 @@ trait BuildsCategoryTree
         $v = $this->catalogVersion();
         $locale = app()->getLocale();
 
-        $raw = Cache::remember(
-            "home.category_tiles.v{$v}.all",
-            now()->addHours(self::CACHE_HOURS),
-            fn () => $this->build()
+        $raw = CatalogCache::remember(
+            "home.category_tiles.v{$v}.all", 'departments', $this->build(...), self::CACHE_HOURS * 3600
         );
 
         $covers = $raw ? $this->customCovers($v) : [];
@@ -72,10 +71,8 @@ trait BuildsCategoryTree
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
 
-        $raw = Cache::remember(
-            "catalog.tree_by_gender.v{$v}",
-            now()->addHours(self::CACHE_HOURS),
-            fn () => $this->buildTreeByGenderRaw()
+        $raw = CatalogCache::remember(
+            "catalog.tree_by_gender.v{$v}", 'menu', $this->buildTreeByGenderRaw(...), self::CACHE_HOURS * 3600
         );
 
         $covers = null;
@@ -133,7 +130,7 @@ trait BuildsCategoryTree
         $locale = app()->getLocale();
         $cacheKey = "brand.category_tiles.v3.{$v}.".md5(json_encode([$normalized, $genders, $exactNames]));
 
-        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($brand, $genders, $exactNames) {
+        $raw = CatalogCache::remember($cacheKey, 'tiles', function () use ($brand, $genders, $exactNames): array {
             $matchedBrands = $exactNames ?? $this->resolveMatchingBrands($brand);
             if ($matchedBrands === [] || ! $this->isMeiliReady()) {
                 return [];
@@ -248,7 +245,7 @@ trait BuildsCategoryTree
             } catch (\Throwable) {
                 return [];
             }
-        });
+        }, self::CACHE_HOURS * 3600);
 
         return collect($raw)->map(fn (array $tile) => [
             'slug' => $tile['slug'],
@@ -472,7 +469,7 @@ trait BuildsCategoryTree
             $specific = $genders !== [] || ($tile['virtual_type'] ?? '') === 'kids';
             $cacheKey = "category.tree_subs.webp.v{$v}.{$slug}.{$genderSuffix}".($specific ? '.specific' : '');
 
-            $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($tile, $mode, $slug, $genders, $specific) {
+            $raw = CatalogCache::remember($cacheKey, 'tiles', function () use ($tile, $mode, $slug, $genders, $specific): array {
                 $catMap = $this->loadCategoriesMap();
                 $candidateNodes = [];
                 $extraClauses = [];
@@ -589,7 +586,7 @@ trait BuildsCategoryTree
                 } catch (\Throwable) {
                     return [];
                 }
-            });
+            }, self::CACHE_HOURS * 3600);
 
             $queryParams = $activeFilters;
             if (($tile['virtual_type'] ?? '') === 'sales') {
@@ -619,7 +616,7 @@ trait BuildsCategoryTree
         }
 
         $cacheKey = "category.subs.v{$v}.{$slug}";
-        $raw = Cache::remember($cacheKey, now()->addHours(self::CACHE_HOURS), function () use ($subs, $slug) {
+        $raw = CatalogCache::remember($cacheKey, 'tiles', function () use ($subs, $slug): array {
             $result = [];
             if (! $this->isMeiliReady()) {
                 return $result;
@@ -663,7 +660,7 @@ trait BuildsCategoryTree
             }
 
             return $result;
-        });
+        }, self::CACHE_HOURS * 3600);
 
         return array_map(fn (array $item) => [
             'index' => $item['index'],
@@ -695,9 +692,13 @@ trait BuildsCategoryTree
         try {
             $this->warmingCategories = $this->readCategoriesMap();
             $this->warmingOfferVersion = $nextVersion;
-            if (! Cache::memo()->put("catalog.size_prices.v3.{$nextVersion}", $this->buildSizePriceOverrides(), now()->addHours(self::CACHE_HOURS))) {
+            $prices = $this->buildSizePriceOverrides();
+            $expires = now()->addHours(self::CACHE_HOURS);
+            if (! Cache::memo()->put("catalog.size_prices.v3.{$nextVersion}", $prices, $expires)
+                || ! Cache::put("catalog.offers.v1.{$nextVersion}", $prices[''] ?? [], $expires)) {
                 throw new \RuntimeException('Could not cache catalog offers.');
             }
+            unset($prices);
             $this->warmCatalogVersion($nextVersion);
             if (! Cache::put($this->categoriesMapKey($nextVersion), $this->warmingCategories, now()->addHours(self::CACHE_HOURS))) {
                 throw new \RuntimeException('Не удалось сохранить дерево категорий.');
@@ -1123,15 +1124,17 @@ trait BuildsCategoryTree
     /** @return array<string, string> */
     private function customCovers(int $version): array
     {
-        $covers = [];
-        foreach ($this->loadCategoriesMap($version)['by_slug'] as $slug => $category) {
-            $cover = trim((string) ($category['custom_image_url'] ?? ''));
-            if ($cover !== '') {
-                $covers[$slug] = $cover;
+        return Cache::remember("catalog.covers.v1.{$version}", now()->addHours(self::CACHE_HOURS), function () use ($version): array {
+            $covers = [];
+            foreach ($this->loadCategoriesMap($version)['by_slug'] as $slug => $category) {
+                $cover = trim((string) ($category['custom_image_url'] ?? ''));
+                if ($cover !== '') {
+                    $covers[$slug] = $cover;
+                }
             }
-        }
 
-        return $covers;
+            return $covers;
+        });
     }
 
     /**
@@ -1150,7 +1153,9 @@ trait BuildsCategoryTree
 
     public function forgetCategoriesMap(): void
     {
-        Cache::forget($this->categoriesMapKey($this->catalogVersion()));
+        $version = $this->catalogVersion();
+        Cache::forget($this->categoriesMapKey($version));
+        Cache::forget("catalog.covers.v1.{$version}");
     }
 
     private function categoriesMapKey(int $version): string

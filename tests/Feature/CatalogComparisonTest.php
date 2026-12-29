@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\FeedProduct;
 use App\Services\FeedCategoryTiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
@@ -81,6 +82,18 @@ class CatalogComparisonTest extends TestCase
         $both = $this->get($path.'&stores[]=adidas')->assertOk()->viewData('products');
         $this->assertCount(1, $both);
         $this->assertSame(70.0, $both[0]['price']);
+    }
+
+    public function test_unfiltered_facets_use_the_published_offers_without_reading_the_size_matrix(): void
+    {
+        $version = $this->tiles->catalogVersion();
+        Cache::put("catalog.offers.v1.{$version}", [[1, 70.0, 'adidas', true, 2, 95.0, 'notos']]);
+        Cache::put("catalog.size_prices.v3.{$version}", ['' => [], '42' => []]);
+        $this->index->method('search')->willReturnCallback(static fn (string $text, array $params): array => isset($params['facets'])
+            ? ['facetDistribution' => ['feed' => ['adidas' => 1]]]
+            : ['hits' => [['id' => 1, 'feed' => 'adidas']]]);
+        $facets = $this->tiles->buildFacetsForSearch('');
+        $this->assertSame(['adidas' => 1, 'notos' => 1], array_column($facets['stores'], 'count', 'code'));
     }
 
     public function test_index_includes_secondary_store_and_uses_its_price_without_size(): void
