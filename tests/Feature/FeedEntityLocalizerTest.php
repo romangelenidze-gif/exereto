@@ -16,6 +16,37 @@ class FeedEntityLocalizerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_card_translations_share_one_database_read_across_languages_and_refresh_after_a_write(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $localizer = app(FeedEntityLocalizer::class);
+        $cards = [['title' => 'Model ΑΒΓ', 'colour' => 'Cloud White']];
+        $row = ['entity_type' => 'title_prefix', 'source_hash' => EntityTranslation::hash('ΑΒΓ'),
+            'source_text' => 'ΑΒΓ', 'text_en' => 'Wallet', 'text_ru' => 'Кошелёк', 'text_ka' => 'საფულე',
+            'created_at' => now(), 'updated_at' => now()];
+        TranslationDictionary::store([$row, [
+            'entity_type' => 'color', 'source_hash' => EntityTranslation::hash('Cloud White'),
+            'source_text' => 'Cloud White', 'text_en' => 'White', 'text_ru' => null, 'text_ka' => 'თეთრი',
+            'created_at' => now(), 'updated_at' => now(),
+        ]]);
+        DB::enableQueryLog();
+        $ka = $localizer->localizeCardTitles($cards, 'ka', false)[0];
+        $ru = $localizer->localizeCardTitles($cards, 'ru', false)[0];
+        $en = $localizer->localizeCardTitles($cards, 'en', false)[0];
+        DB::disableQueryLog();
+
+        $this->assertSame('Model Wallet', $ka['title']);
+        $this->assertSame('თეთრი', $ka['colour']);
+        $this->assertSame('Model Кошелёк', $ru['title']);
+        $this->assertSame('White', $ru['colour']);
+        $this->assertSame('Model Wallet', $en['title']);
+        $this->assertCount(1, DB::getQueryLog());
+
+        TranslationDictionary::store([array_replace($row, ['text_en' => 'Purse', 'text_ru' => 'Портмоне'])]);
+        $this->assertSame('Model Purse', $localizer->localizeCardTitles($cards, 'ka', false)[0]['title']);
+        $this->assertSame('Model Портмоне', $localizer->localizeCardTitles($cards, 'ru', false)[0]['title']);
+    }
+
     public function test_dictionary_batches_types_and_caches_hits_and_misses_independently(): void
     {
         $hash = EntityTranslation::hash('Blue');

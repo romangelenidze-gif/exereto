@@ -11,12 +11,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
+use Symfony\Component\Console\Input\StreamableInputInterface;
 use Throwable;
 
 class SitePerformanceCommand extends Command
 {
     protected $signature = 'site:performance {--hours=24 : Report the last 1-168 hours}
-        {--nginx : Read Nginx combined access logs from standard input instead of the database}
+        {--nginx : Read Nginx combined access logs from standard input}
+        {--nginx-zone= : Include error logs in the given time zone and correlate dry-run peaks with Laravel}
         {--minute= : Focus --nginx on one UTC minute (Y-m-d H:i) instead of --hours}';
 
     protected $description = 'Summarize storefront probes, slow operations, database memory and search indexing without running a sync';
@@ -40,22 +42,38 @@ class SitePerformanceCommand extends Command
             }
         }
 
+        $zone = null;
+        if ($this->option('nginx-zone') !== null) {
+            $name = $this->option('nginx-zone');
+            if (! $this->option('nginx') || ! in_array($name, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+                $this->error('Use --nginx --nginx-zone with the Nginx time zone, e.g. Europe/Berlin.');
+
+                return self::INVALID;
+            }
+            $zone = new DateTimeZone($name);
+        }
+
         if ($this->option('nginx')) {
-            if (! defined('STDIN') || stream_isatty(STDIN)) {
+            $input = $this->input instanceof StreamableInputInterface ? $this->input->getStream() : null;
+            $input ??= defined('STDIN') ? STDIN : null;
+            if (! is_resource($input) || stream_isatty($input)) {
                 $this->error('Pipe the Nginx combined access log into this command.');
 
                 return self::INVALID;
             }
 
-            $lines = static function (): \Generator {
-                while (($line = fgets(STDIN)) !== false) {
+            $lines = static function () use ($input): \Generator {
+                while (($line = fgets($input)) !== false) {
                     yield $line;
                 }
             };
             $until = isset($time) ? $time->getTimestamp() + 59 : now()->timestamp;
             $since = isset($time) ? $time->getTimestamp() : $until - $hours * 3600;
-            $report = app(NginxTraffic::class)->summarize($lines(), $since, $until);
+            $report = app(NginxTraffic::class)->summarize($lines(), $since, $until, $zone);
             $this->line('Nginx='.json_encode($report));
+            if ($peak = $report['pdp_dry_run']['peak_minute_utc'] ?? null) {
+                $this->slowProductsAtPeak($peak);
+            }
 
             return $report['total']['requests'] > 0 ? self::SUCCESS : self::FAILURE;
         }
@@ -139,6 +157,23 @@ class SitePerformanceCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function slowProductsAtPeak(string $minute): void
+    {
+        try {
+            $start = new DateTimeImmutable($minute, new DateTimeZone('UTC'));
+            $events = DB::table('system_slow_events')->where('type', 'request')
+                ->where('created_at', '>=', $start)->where('created_at', '<', $start->modify('+1 minute'))
+                ->where('signature', 'like', 'GET /%product/%')
+                ->get(['signature', 'duration_ms'])
+                ->filter(static fn (object $row): bool => (bool) preg_match('~^GET /(?:(?:el|ka|ru|en)/)?product/~', $row->signature));
+            $this->line('SlowPDPAtPeak='.json_encode([
+                'minute_utc' => $minute, 'samples' => $events->count(), 'max_ms' => $events->max('duration_ms'),
+            ]));
+        } catch (Throwable) {
+            $this->warn('Laravel slow request history unavailable.');
+        }
     }
 
     private function routeGroup(string $path): string

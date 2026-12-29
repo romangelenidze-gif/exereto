@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\SitePerformanceCommand;
 use App\Console\Commands\SyncNbgRates;
 use App\Filament\Pages\SystemCommandCenter;
 use App\Models\User;
@@ -117,6 +118,67 @@ class ProductionMaintenanceTest extends TestCase
             $this->assertStringNotContainsString($sensitive, json_encode($report));
         }
         $this->artisan('site:performance', ['--nginx' => true, '--minute' => '2026-12-29 08:62'])->assertExitCode(2);
+    }
+
+    public function test_nginx_observation_counts_only_the_product_zone_and_pairs_utc_minutes_without_claiming_identity(): void
+    {
+        $start = strtotime('2026-12-29 08:32 UTC');
+        $notice = '2026/12/29 09:32:10 [error] 943#943: *39 limiting connections, dry run, by zone "exereto_pdp", client: 192.0.2.1, request: "GET /product/store/private HTTP/1.1"';
+        $report = app(NginxTraffic::class)->summarize([
+            $notice, str_replace('*39', '*42', $notice), str_replace('exereto_pdp', 'other', $notice),
+            str_replace('09:32:10', '09:31:59', $notice),
+            '192.0.2.1 - - [29/Dec/2026:09:32:11 +0100] "GET /product/store/private HTTP/2.0" 200 1 "-" "Googlebot/2.1"',
+            '192.0.2.2 - - [29/Dec/2026:09:32:12 +0100] "GET /ka/product/store/second HTTP/2.0" 499 0 "-" "other"',
+            '192.0.2.3 - - [29/Dec/2026:09:33:01 +0100] "GET /robots.txt HTTP/2.0" 503 0 "-" "Googlebot/2.1"',
+        ], $start, $start + 119, new \DateTimeZone('Europe/Berlin'));
+
+        $this->assertSame(0, $report['unparsed']);
+        $this->assertSame(3, $report['total']['requests']);
+        $this->assertSame('2026-12-29 08:33', $report['worst_minute_utc']);
+        $this->assertSame(2, $report['pdp_dry_run']['events']);
+        $this->assertSame('2026-12-29 08:32', $report['pdp_dry_run']['peak_minute_utc']);
+        $this->assertSame(['requests' => 2, 499 => 1], $report['pdp_dry_run']['product_completions_at_peak']);
+        $this->assertSame(['requests' => 2, 503 => 1, '5xx' => 1], $report['googlebot_user_agent']);
+        $this->assertStringNotContainsString('private', json_encode($report));
+        $this->assertStringNotContainsString('192.0.2', json_encode($report));
+    }
+
+    public function test_nginx_observation_has_no_peak_without_product_dry_run_events(): void
+    {
+        $start = strtotime('2026-12-29 08:32 UTC');
+        $report = app(NginxTraffic::class)->summarize([
+            '192.0.2.1 - - [29/Dec/2026:09:32:11 +0100] "GET /product/store/private HTTP/2.0" 200 1 "-" "other"',
+        ], $start, $start + 60, new \DateTimeZone('UTC'));
+
+        $this->assertSame(0, $report['pdp_dry_run']['events']);
+        $this->assertNull($report['pdp_dry_run']['peak_minute_utc']);
+        $this->artisan('site:performance', ['--nginx' => true, '--nginx-zone' => 'Invalid/Zone'])->assertExitCode(2);
+    }
+
+    public function test_dry_run_peak_reports_only_slow_product_samples_in_the_same_utc_minute(): void
+    {
+        DB::table('system_slow_events')->insert([
+            ['type' => 'request', 'signature' => 'GET /el/product/demo/private', 'duration_ms' => 1670, 'created_at' => '2026-12-29 08:32:59'],
+            ['type' => 'request', 'signature' => 'GET /product/demo/private', 'duration_ms' => 9200, 'created_at' => '2026-12-29 08:33:00'],
+            ['type' => 'request', 'signature' => 'GET /category/shoes', 'duration_ms' => 8700, 'created_at' => '2026-12-29 08:32:18'],
+        ]);
+        $input = new ArrayInput(['--nginx' => true, '--nginx-zone' => 'Europe/Berlin', '--minute' => '2026-12-29 08:32']);
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, '2026/12/29 09:32:10 [error] 943#943: *39 limiting connections, dry run, by zone "exereto_pdp", client: private'."\n");
+        fwrite($stream, '192.0.2.1 - - [29/Dec/2026:09:32:11 +0100] "GET /el/product/demo/private HTTP/2.0" 200 1 "-" "other"');
+        rewind($stream);
+        $input->setStream($stream);
+        $output = new BufferedOutput;
+        $command = app(SitePerformanceCommand::class);
+        $command->setLaravel(app());
+
+        $exit = $command->run($input, $output);
+        fclose($stream);
+        $text = $output->fetch();
+
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString('SlowPDPAtPeak={"minute_utc":"2026-12-29 08:32","samples":1,"max_ms":1670}', $text);
+        $this->assertStringNotContainsString('private', $text);
     }
 
     public function test_replay_only_uses_product_routes_and_collects_each_profile(): void

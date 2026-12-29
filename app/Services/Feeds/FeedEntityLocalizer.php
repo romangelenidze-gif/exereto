@@ -637,10 +637,8 @@ class FeedEntityLocalizer
             ];
         }
 
-        $dict = $this->buildProductDictionary($rawTitle, $rawColour, $rawSpecs, $rawCategories, $locale, $dictionary);
-
         $language = CatalogTitleMemory::displayLocale($locale);
-        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup(self::displayHashes($rawTitle, ''), $language);
+        [$dict, $titleDict] = $this->buildProductDictionaries($rawTitle, $rawColour, $rawSpecs, $rawCategories, $locale, $language, $dictionary);
         $title = self::translateTextWithDictionary($rawTitle, $language, $titleDict);
 
         $colour = self::translateColour($rawColour, $locale, $dict);
@@ -664,9 +662,9 @@ class FeedEntityLocalizer
      * @param  string[]  $rawSpecs
      * @param  string[]  $rawCategories
      * @param  array<string, array<string, string>>|null  $dictionary
-     * @return array<string, array<string, string>>
+     * @return array{array<string,array<string,string>>,array<string,array<string,string>>}
      */
-    private function buildProductDictionary(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale, ?array $dictionary): array
+    private function buildProductDictionaries(string $rawTitle, string $rawColour, array $rawSpecs, array $rawCategories, string $locale, string $language, ?array $dictionary): array
     {
         $allHashes = self::displayHashes($rawTitle, $rawColour);
 
@@ -697,10 +695,16 @@ class FeedEntityLocalizer
                 }
             }
 
-            return $subset;
+            return [$subset, $language === $locale ? $subset : TranslationDictionary::lookup(self::displayHashes($rawTitle, ''), $language)];
         }
 
-        return TranslationDictionary::lookup($uniqueHashes, $locale);
+        $requested = [$locale => $uniqueHashes];
+        if ($language !== $locale) {
+            $requested[$language] = self::displayHashes($rawTitle, '');
+        }
+        $dictionaries = TranslationDictionary::lookupMany($requested);
+
+        return [$dictionaries[$locale], $dictionaries[$language]];
     }
 
     /** @return list<string> */
@@ -810,8 +814,11 @@ class FeedEntityLocalizer
             array_push($colourHashes, ...self::cardHashes((string) ($card['colour'] ?? ''), colour: true));
         }
 
-        $dict = TranslationDictionary::lookup($language === $locale ? [...$titleHashes, ...$colourHashes] : $colourHashes, $locale);
-        $titleDict = $language === $locale ? $dict : TranslationDictionary::lookup($titleHashes, $language);
+        $dictionaries = TranslationDictionary::lookupMany($language === $locale
+            ? [$locale => [...$titleHashes, ...$colourHashes]]
+            : [$locale => $colourHashes, $language => $titleHashes]);
+        $dict = $dictionaries[$locale];
+        $titleDict = $dictionaries[$language];
         foreach ($cards as $i => $card) {
             $rawTitle = (string) ($card['title'] ?? '');
             if (isset($saved[$i])) {

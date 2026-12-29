@@ -176,6 +176,7 @@ class CatalogTermDictionaryTest extends TestCase
 
     public function test_threshold_counts_products_and_prefills_existing_reviews_without_publishing(): void
     {
+        config(['services.gemini.georgian_titles' => true]);
         Storage::fake('local');
         Http::preventStrayRequests();
         $this->actingAs(User::factory()->create(['role' => 'manager']));

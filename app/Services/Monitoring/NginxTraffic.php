@@ -3,13 +3,17 @@
 namespace App\Services\Monitoring;
 
 use DateTimeImmutable;
+use DateTimeZone;
 
 final class NginxTraffic
 {
     /** Aggregate combined access logs by completion time. Never retain client addresses, URLs or raw agents. */
-    public function summarize(iterable $lines, int $since, int $until): array
+    public function summarize(iterable $lines, int $since, int $until, ?DateTimeZone $errorZone = null): array
     {
         $minutes = [];
+        $excess = [];
+        $googlebot = ['requests' => 0];
+        $errorLines = 0;
         $skipped = 0;
         $totals = ['requests' => 0, '499' => 0, '5xx' => 0, '502' => 0, '504' => 0];
         $pattern = '~^(?<peer>\S+) [^"]*?\[(?<time>\d{2}/[A-Za-z]{3}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\] "\S+ (?<target>[^\s"]+)[^"]*" (?<status>\d{3}) \S+ "(?<ref>[^"]*)" "(?<agent>[^"]*)"~';
@@ -17,6 +21,19 @@ final class NginxTraffic
         $addresses = $agents = $targets = $products = [];
         $withoutReferrer = $withQuery = 0;
         foreach ($lines as $line) {
+            if ($errorZone && preg_match('~^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[\w+\] \d+#\d+: ~', $line, $header)) {
+                $errorLines++;
+                if (! preg_match('~^\*\d+ limiting connections, dry run, by zone "exereto_pdp",~', substr($line, strlen($header[0])))) {
+                    continue;
+                }
+                $time = DateTimeImmutable::createFromFormat('Y/m/d H:i:s', $header[1], $errorZone);
+                if ($time && $time->getTimestamp() >= $since && $time->getTimestamp() <= $until) {
+                    $minute = gmdate('Y-m-d H:i', $time->getTimestamp());
+                    $excess[$minute] = ($excess[$minute] ?? 0) + 1;
+                }
+
+                continue;
+            }
             if (! preg_match($pattern, $line, $match)) {
                 $skipped++;
 
@@ -45,7 +62,7 @@ final class NginxTraffic
                 $withQuery += (int) ($path !== $match['target']);
             }
             $keys = ['requests'];
-            if (in_array($status, [429, 499, 502, 503, 504], true)) {
+            if (in_array($status, [403, 429, 499, 502, 503, 504], true)) {
                 $keys[] = $status;
                 $totals[$status] ??= 0;
             }
@@ -54,6 +71,9 @@ final class NginxTraffic
             }
             foreach ($keys as $key) {
                 $totals[$key]++;
+                if ($agent === 'Googlebot') {
+                    $googlebot[$key] = ($googlebot[$key] ?? 0) + 1;
+                }
                 $minutes[$minute][$key] = ($minutes[$minute][$key] ?? 0) + 1;
                 $minutes[$minute]['routes'][$route][$key] = ($minutes[$minute]['routes'][$route][$key] ?? 0) + 1;
                 $minutes[$minute]['agents'][$agent][$key] = ($minutes[$minute]['agents'][$agent][$key] ?? 0) + 1;
@@ -71,6 +91,19 @@ final class NginxTraffic
         }
 
         $report = ['total' => $totals, 'unparsed' => $skipped, 'worst_minute_utc' => $peak, 'breakdown' => $minutes[$peak] ?? []];
+        $report['googlebot_user_agent'] = $googlebot;
+        if ($errorZone) {
+            arsort($excess);
+            $minute = array_key_first($excess);
+            $report['pdp_dry_run'] = [
+                'error_lines_read' => $errorLines,
+                'events' => array_sum($excess),
+                'minutes' => count($excess),
+                'peak_minute_utc' => $minute,
+                'peak_events' => $excess[$minute] ?? 0,
+                'product_completions_at_peak' => $minutes[$minute]['routes']['product'] ?? [],
+            ];
+        }
         if ($addresses !== []) {
             rsort($addresses);
             $report['product_traffic'] = [
