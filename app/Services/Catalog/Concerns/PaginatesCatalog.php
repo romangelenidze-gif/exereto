@@ -10,6 +10,7 @@ use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\FeedEntityLocalizer;
 use App\Services\Feeds\ProductVariants;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 
 trait PaginatesCatalog
 {
@@ -49,7 +50,7 @@ trait PaginatesCatalog
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
         [$cards, $total] = CatalogCache::remember(
             $pageCacheKey, 'page',
-            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey),
+            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v),
             static fn (array $data): int => $data[2] - now()->timestamp
         );
 
@@ -57,15 +58,15 @@ trait PaginatesCatalog
     }
 
     /** @return array{0: array<int, array<string, mixed>>, 1: int, 2: int} */
-    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey): array
+    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version): array
     {
         // Original rows and colour options are shared. Links and titles depend on the locale.
-        $select = function () use ($filteredBase, $sort, $page, $perPage): array {
+        $select = function () use ($filteredBase, $sort, $page, $perPage, $version): array {
             $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
                 && empty($this->meiliContexts[$filteredBase]['sql_only']);
             $start = hrtime(true);
             $result = $useMeili
-                ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage)
+                ? $this->paginateViaMeilisearch($this->meiliContexts[$filteredBase], $sort, $page, $perPage, $version)
                 : null;
             if ($useMeili) {
                 CatalogCache::record($result === null ? 'index_failed' : 'index_page', $start);
@@ -147,32 +148,20 @@ trait PaginatesCatalog
      * @param  array<string, mixed>  $ctx
      * @return array{0: array<int, array<string, mixed>>, 1: int}|null
      */
-    private function paginateViaMeilisearch(array $ctx, string $sort, int $page, int $perPage): ?array
+    private function paginateViaMeilisearch(array $ctx, string $sort, int $page, int $perPage, int $version): ?array
     {
         try {
             $query = $ctx['index_query'] ?? CatalogIndexQuery::category($ctx['tile'], $ctx['sub_key']);
             $searchQuery = $query->text;
-            $meiliParams = [
-                'filter' => $query->filter($ctx['user_filters'], $ctx['except']),
-                'matchingStrategy' => 'all',
-                'page' => max(1, $page),
-                'hitsPerPage' => $perPage,
-                'attributesToRetrieve' => ['id'],
-            ];
-
-            if (in_array($sort, ['price_asc', 'price_desc', 'discount_desc'], true)) {
-                $meiliParams['sort'] = match ($sort) {
-                    'price_asc' => ['price:asc', 'catalog_score:desc'],
-                    'price_desc' => ['price:desc', 'catalog_score:desc'],
-                    'discount_desc' => ['discount_percent:desc', 'catalog_score:desc'],
-                };
-            } elseif ($searchQuery === '') {
-                $meiliParams['sort'] = ['catalog_score:desc', 'id:asc'];
-            }
-
+            $filters = $ctx['user_filters'];
+            $filter = $query->filter($filters, $ctx['except']);
+            $meiliParams = $this->numberedPageParams($searchQuery, $filter, $sort, $page, $perPage);
+            $totalKey = $searchQuery === '' && ($filters['size'] ?? '') === '' && empty($filters['stores']) && empty($filters['repriced'])
+                ? "catalog.index_total.v1.{$version}.".hash('sha256', $filter)
+                : null;
             $prices = $this->sizeSortPrices($ctx, $sort);
             [$hits, $total] = $prices === []
-                ? $this->indexPage($searchQuery, $meiliParams)
+                ? $this->indexPage($searchQuery, $meiliParams, $totalKey)
                 : $this->sizeSortedPage($searchQuery, $meiliParams, $prices, $sort);
 
             if ($hits === []) {
@@ -199,6 +188,67 @@ trait PaginatesCatalog
         }
     }
 
+    /** @return array<string, mixed> */
+    private function numberedPageParams(string $searchQuery, string $filter, string $sort, int $page, int $perPage): array
+    {
+        $params = [
+            'filter' => $filter,
+            'matchingStrategy' => 'all',
+            'page' => max(1, $page),
+            'hitsPerPage' => $perPage,
+            'attributesToRetrieve' => ['id'],
+        ];
+
+        if (in_array($sort, ['price_asc', 'price_desc', 'discount_desc'], true)) {
+            $params['sort'] = match ($sort) {
+                'price_asc' => ['price:asc', 'catalog_score:desc'],
+                'price_desc' => ['price:desc', 'catalog_score:desc'],
+                'discount_desc' => ['discount_percent:desc', 'catalog_score:desc'],
+            };
+        } elseif ($searchQuery === '') {
+            $params['sort'] = ['catalog_score:desc', 'id:asc'];
+        }
+
+        return $params;
+    }
+
+    /**
+     * Compare the same ordered IDs and exact count directly on the index, bypassing page caches.
+     *
+     * @param  array{slug:string, mode:string, virtual_type?:string}  $tile
+     * @return array{total:?int, hits:int, ids_match:bool, total_match:bool, wall_ms:array<string,int>, engine_ms:array<string,?int>}
+     */
+    public function comparePriceSort(array $tile, int $page, bool $windowFirst): array
+    {
+        if (! $this->isMeiliReady()) {
+            throw new \RuntimeException('Meilisearch is not configured.');
+        }
+
+        $filter = CatalogIndexQuery::category($tile, null)->filter(['min_price' => 40, 'max_price' => 159]);
+        $size = max(1, (int) config('feeds.search_limit', 24));
+        $params = $this->numberedPageParams('', $filter, $page === 1 ? 'price_asc' : 'price_desc', $page, $size);
+        $count = [...$params, 'page' => 1, 'hitsPerPage' => 0];
+        unset($count['sort']);
+        $queries = ['numbered' => $params, 'window' => $this->windowParams($params), 'count' => $count];
+        $results = [];
+        foreach ($windowFirst ? ['window', 'count', 'numbered'] : ['numbered', 'window', 'count'] as $name) {
+            $results[$name] = $this->searchIndexPage('', $queries[$name]);
+        }
+
+        $numbered = $results['numbered'];
+        $ids = array_column($numbered['hits'], 'id');
+        $window = $results['window']['hits'];
+
+        return [
+            'total' => $numbered['exact'], 'hits' => count($ids),
+            'ids_match' => $ids !== [] && count($ids) === count($numbered['hits']) && count($ids) === count($window)
+                && $ids === array_column($window, 'id'),
+            'total_match' => $numbered['exact'] !== null && $numbered['exact'] === $results['count']['exact'],
+            'wall_ms' => array_map(static fn (array $result): int => $result['ms'], $results),
+            'engine_ms' => array_map(static fn (array $result): ?int => $result['engine_ms'], $results),
+        ];
+    }
+
     /** @return array<int, float> */
     private function sizeSortPrices(array $context, string $sort): array
     {
@@ -219,20 +269,63 @@ trait PaginatesCatalog
     }
 
     /** @return array{list<array<string,mixed>>, int} */
-    private function indexPage(string $query, array $params): array
+    private function indexPage(string $query, array $params, ?string $totalKey = null): array
+    {
+        if ($totalKey !== null && str_starts_with($params['sort'][0] ?? '', 'price:')) {
+            $total = (int) Cache::get($totalKey, 0);
+            $offset = ($params['page'] - 1) * $params['hitsPerPage'];
+            if ($offset < $total) {
+                $start = hrtime(true);
+                $window = $this->searchIndexPage($query, $this->windowParams($params));
+                CatalogCache::record('meili_window', $start);
+                if (count($window['hits']) === min($params['hitsPerPage'], $total - $offset)) {
+                    return [$window['hits'], $total];
+                }
+                // The live index can change during a feed sync before the catalog version advances.
+                Cache::forget($totalKey);
+            }
+        }
+
+        $result = $this->searchIndexPage($query, $params);
+        if ($totalKey !== null && $result['exact'] !== null) {
+            Cache::put($totalKey, $result['exact'], 15 * 60);
+        }
+
+        return [$result['hits'], $result['exact'] ?? $result['estimate']];
+    }
+
+    /** @return array<string, mixed> */
+    private function windowParams(array $params): array
+    {
+        $params['offset'] = ($params['page'] - 1) * $params['hitsPerPage'];
+        $params['limit'] = $params['hitsPerPage'];
+        unset($params['page'], $params['hitsPerPage']);
+
+        return $params;
+    }
+
+    /** @return array{hits: list<array<string,mixed>>, exact: ?int, estimate: int, engine_ms: ?int, ms: int} */
+    private function searchIndexPage(string $query, array $params): array
     {
         $start = hrtime(true);
         try {
             $res = $this->meiliIndex()->search($query, $params);
         } finally {
-            CatalogCache::record('meili_search', $start);
+            $ms = (int) round((hrtime(true) - $start) / 1e6);
+            CatalogCache::recordMs('meili_search', $ms);
         }
         $hits = is_object($res) ? $res->getHits() : ($res['hits'] ?? []);
-        $total = is_object($res)
-            ? (int) ((method_exists($res, 'getTotalHits') ? $res->getTotalHits() : null) ?? $res->getEstimatedTotalHits() ?? count($hits))
-            : (int) ($res['totalHits'] ?? $res['estimatedTotalHits'] ?? $res['nbHits'] ?? count($hits));
+        $exact = is_object($res) ? $res->getTotalHits() : ($res['totalHits'] ?? null);
+        $estimate = is_object($res) ? $res->getEstimatedTotalHits() : ($res['estimatedTotalHits'] ?? $res['nbHits'] ?? null);
+        $engine = is_object($res) ? $res->getProcessingTimeMs() : ($res['processingTimeMs'] ?? null);
+        if ($engine !== null) {
+            CatalogCache::recordMs('meili_engine', $engine);
+        }
 
-        return [$hits, $total];
+        return [
+            'hits' => $hits, 'exact' => $exact, 'estimate' => (int) ($estimate ?? count($hits)),
+            'engine_ms' => $engine, 'ms' => $ms,
+        ];
     }
 
     /**

@@ -244,6 +244,29 @@ class ProductionMaintenanceTest extends TestCase
         Http::assertSentCount(8);
     }
 
+    public function test_sort_profile_keeps_the_same_range_when_switching_direction_and_page(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        $paths = [];
+        Http::fake(['shop.example/*' => static function (Request $request) use (&$paths) {
+            $paths[parse_url($request->url(), PHP_URL_PATH)][] = [
+                $request['min_price'], $request['max_price'], $request['sort'], $request['page'] ?? '1',
+            ];
+            Cache::put('catalog:result:'.$request['_probe'], ['meili_engine' => 9], 60);
+
+            return Http::response('ok');
+        }]);
+
+        $this->artisan('search:load-test 3 --catalog-profile --vary-sort')
+            ->expectsOutputToContain('Total=6 Failed=0 Profiles=6')->assertSuccessful();
+        $expected = [['40', '159', 'price_asc', '1'], ['40', '159', 'price_desc', '1'], ['40', '159', 'price_desc', '2']];
+        $this->assertSame($expected, $paths['/ka/category/sales-offers']);
+        $this->assertSame($expected, $paths['/category/shoes']);
+        $this->artisan('search:load-test 3 --catalog-profile --vary-price --vary-sort')->assertExitCode(2);
+        $this->artisan('search:load-test 4 --catalog-profile --vary-sort')->assertExitCode(2);
+        Http::assertSentCount(6);
+    }
+
     public function test_storefront_benchmark_uses_configured_host_and_returns_failure_on_http_errors(): void
     {
         config(['app.url' => 'https://shop.example']);

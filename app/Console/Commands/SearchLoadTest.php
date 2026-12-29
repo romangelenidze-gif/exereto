@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\FeedCategoryTiles;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
@@ -14,7 +15,9 @@ class SearchLoadTest extends Command
 {
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
+        {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
+        {--vary-sort : Profile ascending and descending prices, then page two at fixed bounds}
         {--vary-price : Raise the first price bound by one euro per catalog round}
         {--pdp-at= : Replay up to four slow product paths at a recorded timestamp}
         {--storefront : Include homepage, brand and category pages}';
@@ -37,12 +40,35 @@ class SearchLoadTest extends Command
             return self::INVALID;
         }
 
+        if ($this->option('vary-sort') && (! $this->option('catalog-profile') || $this->option('vary-price') || $runs > 3)) {
+            $this->error('Use --vary-sort with --catalog-profile and 1-3 repetitions at fixed prices.');
+
+            return self::INVALID;
+        }
+
+        if ($this->option('compare-price-sort')) {
+            if ($runs > 4 || $this->option('catalog-profile') || $this->option('storefront') || $this->option('pdp-at') !== null) {
+                $this->error('Use --compare-price-sort alone with 1-4 repetitions.');
+
+                return self::INVALID;
+            }
+
+            return $this->comparePriceSort($runs);
+        }
+
         $base = rtrim((string) config('app.url'), '/');
         if ($this->option('catalog-profile')) {
             if ($runs > 5 || $this->option('storefront') || $this->option('pdp-at') !== null) {
                 $this->error('Use --catalog-profile alone with 1-5 repetitions.');
 
                 return self::INVALID;
+            }
+
+            if ($this->option('vary-sort')) {
+                return $this->profilePages($base, $runs, $limit, 'catalog', [
+                    '/ka/category/sales-offers?min_price=40&max_price=159',
+                    '/category/shoes?min_price=40&max_price=159',
+                ]);
             }
 
             return $this->profilePages($base, $runs, $limit, 'catalog', [
@@ -103,6 +129,38 @@ class SearchLoadTest extends Command
         return array_sum($failures) === 0 ? self::SUCCESS : self::FAILURE;
     }
 
+    private function comparePriceSort(int $runs): int
+    {
+        $catalog = app(FeedCategoryTiles::class);
+        $tiles = [
+            ['slug' => 'sales-offers', 'mode' => 'virtual', 'virtual_type' => 'sales'],
+            ['slug' => 'shoes', 'mode' => 'category'],
+        ];
+        for ($round = 1; $round <= $runs; $round++) {
+            $page = $round <= 2 ? 1 : 2;
+            foreach ($tiles as $tile) {
+                try {
+                    $result = $catalog->comparePriceSort($tile, $page, $round % 2 === 0);
+                } catch (\Throwable $error) {
+                    $this->error('Index comparison failed for '.$tile['slug'].' ('.class_basename($error).').');
+
+                    return self::FAILURE;
+                }
+                $times = $result['wall_ms'];
+                $result['split_ms'] = $times['window'] + $times['count'];
+                $this->line(sprintf('Run=%d Category=%s Page=%d Sort=%s Result=%s',
+                    $round, $tile['slug'], $page, $page === 1 ? 'price_asc' : 'price_desc', json_encode($result)));
+                if (! $result['ids_match'] || ! $result['total_match'] || max($times) > 3000) {
+                    $this->error('Stopped on empty results, different IDs/counts or a query over 3s.');
+
+                    return self::FAILURE;
+                }
+            }
+        }
+
+        return self::SUCCESS;
+    }
+
     private function replayProducts(string $base, int $runs, int $limit): int
     {
         $at = (string) $this->option('pdp-at');
@@ -134,6 +192,13 @@ class SearchLoadTest extends Command
         for ($round = 1; $round <= $runs; $round++) {
             $probes = [];
             foreach ($paths as $path) {
+                if ($this->option('vary-sort')) {
+                    $path .= match ($round) {
+                        1 => '&sort=price_asc',
+                        2 => '&sort=price_desc',
+                        3 => '&sort=price_desc&page=2',
+                    };
+                }
                 if ($this->option('vary-price')) {
                     $path = preg_replace_callback('/((?:min|max)_price=)(\d+)/',
                         static fn (array $bound): string => $bound[1].((int) $bound[2] + $round), $path, 1);

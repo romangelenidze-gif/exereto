@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
 use Meilisearch\Client;
 use Meilisearch\Endpoints\Indexes;
+use Meilisearch\Search\SearchResult;
 use Tests\TestCase;
 
 class CatalogPageCacheTest extends TestCase
@@ -106,6 +107,100 @@ class CatalogPageCacheTest extends TestCase
             $this->assertSame($stage === 'page_build', isset($profile['meili_search'], $profile['card_sql']));
         }
         $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
+    }
+
+    public function test_price_sort_reuses_only_an_exact_total_for_the_same_filters_and_catalog_version(): void
+    {
+        $a = $this->product('A');
+        $b = $this->product('B');
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(5))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls, $a, $b): SearchResult {
+                $calls[] = $params;
+                $response = ['query' => $query, 'processingTimeMs' => 7];
+                if (isset($params['offset'])) {
+                    return new SearchResult($response + $params + [
+                        'estimatedTotalHits' => 100,
+                        'hits' => $params['offset'] === 0 ? [['id' => $b], ['id' => $a]] : [['id' => $b]],
+                    ]);
+                }
+
+                return new SearchResult($response + $params + [
+                    'totalHits' => 3, 'totalPages' => 2, 'hits' => [['id' => $a], ['id' => $b]],
+                ]);
+            }
+        );
+        $tiles = $this->tiles($index);
+        $base = $tiles->searchBaseQuery('');
+        $tiles->paginateGroupedCards($base, 'relevance', 1, 2, 'cat:all', 1);
+        [$cards, $total] = $tiles->paginateGroupedCards($base, 'price_asc', 1, 2, 'cat:all', 1);
+        $this->assertSame(3, $total);
+        $this->assertSame(['B', 'A'], array_column($cards, 'sku'));
+        [$cards, $total] = $tiles->paginateGroupedCards($base, 'price_desc', 2, 2, 'cat:all', 1);
+        $this->assertSame(3, $total);
+        $this->assertSame(['B'], array_column($cards, 'sku'));
+        $filtered = $tiles->applyUserFilters($base, ['min_price' => 40]);
+        $tiles->paginateGroupedCards($filtered, 'price_asc', 1, 2, 'cat:filtered', 1);
+        $tiles->paginateGroupedCards($base, 'price_asc', 1, 2, 'cat:all', 2);
+
+        $this->assertSame([0, 2], array_column($calls, 'offset'));
+        $this->assertSame([1, 1, 1], array_column($calls, 'page'));
+        $this->assertSame([2, 2], array_column($calls, 'limit'));
+        $this->assertSame(['price:asc', 'catalog_score:desc'], $calls[1]['sort']);
+        $this->assertSame(['price:desc', 'catalog_score:desc'], $calls[2]['sort']);
+        $this->assertSame(35, request()->attributes->get('catalog_ms')['meili_engine']);
+    }
+
+    public function test_price_sort_recounts_an_inconsistent_window_and_never_reuses_an_estimate(): void
+    {
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(4))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls): array {
+                $calls[] = $params;
+
+                return ['hits' => []] + match (count($calls)) {
+                    1, 3 => ['estimatedTotalHits' => 50],
+                    2 => ['totalHits' => 3],
+                    4 => ['totalHits' => 0],
+                };
+            }
+        );
+        $tiles = $this->tiles($index);
+        $base = $tiles->searchBaseQuery('');
+        $tiles->paginateGroupedCards($base, 'relevance', 1, 2, 'cat:all', 1);
+        $tiles->paginateGroupedCards($base, 'price_asc', 1, 2, 'cat:all', 1);
+        $this->assertSame([[], 0], $tiles->paginateGroupedCards($base, 'price_desc', 1, 2, 'cat:all', 1));
+        $this->assertSame([0], array_column($calls, 'offset'));
+        $this->assertSame([1, 1, 1], array_column($calls, 'page'));
+    }
+
+    public function test_price_comparison_checks_order_and_exact_counts_without_serving_catalog_pages(): void
+    {
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(9))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls): array {
+                $calls[] = $params;
+                $hits = [['id' => 2], ['id' => 1]];
+                if (isset($params['limit'])) {
+                    return ['hits' => count($calls) > 6 ? array_reverse($hits) : $hits, 'estimatedTotalHits' => 77];
+                }
+
+                return ['hits' => $params['hitsPerPage'] === 0 ? [] : $hits, 'totalHits' => 2];
+            }
+        );
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        $this->artisan('search:load-test 1 --compare-price-sort')
+            ->expectsOutputToContain('Category=sales-offers')->expectsOutputToContain('Category=shoes')->assertSuccessful();
+        $this->assertStringContainsString('discount_percent > 0', $calls[0]['filter']);
+        $this->assertSame($calls[0]['filter'], $calls[2]['filter']);
+        $this->assertSame(0, $calls[2]['hitsPerPage']);
+        $this->assertArrayNotHasKey('sort', $calls[2]);
+        $this->artisan('search:load-test 1 --compare-price-sort')
+            ->expectsOutputToContain('"ids_match":false')->assertFailed();
+        $this->artisan('search:load-test 5 --compare-price-sort')->assertExitCode(2);
     }
 
     public function test_search_warmup_prepares_both_modes_once_for_four_locales_without_publishing_early(): void

@@ -78,13 +78,18 @@ final class CatalogCache
 
     public static function record(string $stage, int $start): void
     {
+        self::recordMs($stage, (int) round((hrtime(true) - $start) / 1e6));
+    }
+
+    public static function recordMs(string $stage, int $milliseconds): void
+    {
         if (app()->runningInConsole() && ! app()->runningUnitTests()) {
             return;
         }
 
         $attributes = request()->attributes;
         $times = $attributes->get('catalog_ms', []);
-        $times[$stage] = ($times[$stage] ?? 0) + (int) round((hrtime(true) - $start) / 1e6);
+        $times[$stage] = ($times[$stage] ?? 0) + $milliseconds;
         $attributes->set('catalog_ms', $times);
     }
 }
