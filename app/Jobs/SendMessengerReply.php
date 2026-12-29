@@ -28,12 +28,18 @@ final class SendMessengerReply implements ShouldBeEncrypted, ShouldQueue
     public static function allowed(string $page, string $sender, int $time): bool
     {
         $config = config('services.messenger');
+
+        return self::validEvent($page, $sender, $time)
+            && ($config['mode'] === 'live' || ($config['mode'] === 'test' && $sender === (string) $config['test_sender']));
+    }
+
+    public static function validEvent(string $page, string $sender, int $time): bool
+    {
         $age = now()->getTimestampMs() - $time;
 
         return $age >= -60000 && $age <= 600000
             && preg_match('/^[1-9]\d{0,24}$/D', $page) && preg_match('/^[1-9]\d{0,24}$/D', $sender)
-            && $page !== $sender && $page === (string) $config['page_id']
-            && ($config['mode'] === 'live' || ($config['mode'] === 'test' && $sender === (string) $config['test_sender']));
+            && $page !== $sender && $page === (string) config('services.messenger.page_id');
     }
 
     public static function conversation(string $page, string $sender): string

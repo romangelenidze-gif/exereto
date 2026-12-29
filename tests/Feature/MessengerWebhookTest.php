@@ -6,6 +6,7 @@ use App\Jobs\SendMessengerReply;
 use App\Services\MessengerFaq;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -99,6 +100,31 @@ class MessengerWebhookTest extends TestCase
         $this->webhook(['text' => 'unknown'])->assertOk();
         $this->webhook(['mid' => 'two', 'text' => 'other'])->assertOk();
         Http::assertSentCount(1);
+    }
+
+    public function test_only_a_fresh_signed_code_can_identify_a_single_tester_without_sending(): void
+    {
+        Queue::fake();
+        $this->artisan('messenger:pair')->assertFailed();
+        config(['services.messenger.test_sender' => '']);
+        $this->assertSame(0, Artisan::call('messenger:pair'));
+        $this->assertSame(1, preg_match('/EX-[a-f0-9]{24}/', Artisan::output(), $matches));
+        $message = ['text' => $matches[0]];
+        $this->webhook($message, valid: false)->assertForbidden();
+        $this->webhook($message, ['recipient' => ['id' => '999']])->assertOk();
+        $this->webhook(['text' => 'hello'])->assertOk();
+        $this->artisan('messenger:pair --result')->assertFailed();
+        $this->webhook($message)->assertOk();
+        $this->webhook($message, ['sender' => ['id' => '789']])->assertOk();
+        $this->artisan('messenger:pair --result')->expectsOutput('MESSENGER_TEST_PSID=456')->assertSuccessful();
+        $this->webhook($message)->assertOk();
+        $this->artisan('messenger:pair --result')->assertFailed();
+        $this->assertSame(0, Artisan::call('messenger:pair'));
+        preg_match('/EX-[a-f0-9]{24}/', Artisan::output(), $matches);
+        $this->travel(6)->minutes();
+        $this->webhook(['text' => $matches[0]])->assertOk();
+        $this->artisan('messenger:pair --result')->assertFailed();
+        Queue::assertNothingPushed();
     }
 
     public function test_disabling_the_bot_also_stops_pending_jobs(): void

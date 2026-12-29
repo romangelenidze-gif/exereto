@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\SendMessengerReply;
 use App\Services\MessengerFaq;
+use App\Services\MessengerPairing;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
@@ -67,13 +68,24 @@ final class MessengerWebhookController extends Controller
         $time = $event['timestamp'] ?? null;
         if (! is_array($message) || ! is_string($sender) || ! is_int($time)
             || ! is_string($message['mid'] ?? null) || $message['mid'] === '' || ! empty($message['is_echo'])
-            || ($event['recipient']['id'] ?? null) !== $page || ! SendMessengerReply::allowed($page, $sender, $time)) {
+            || ($event['recipient']['id'] ?? null) !== $page) {
             return;
         }
 
         $text = $message['text'] ?? '';
         $payload = $message['quick_reply']['payload'] ?? null;
         if (! is_string($text) || ($payload !== null && ! is_string($payload))) {
+            return;
+        }
+        if (preg_match('/^EX-[a-f0-9]{24}$/D', trim($text))) {
+            if (config('services.messenger.mode') === 'test' && blank(config('services.messenger.test_sender'))
+                && SendMessengerReply::validEvent($page, $sender, $time)) {
+                MessengerPairing::capture($page, $sender, trim($text));
+            }
+
+            return;
+        }
+        if (! SendMessengerReply::allowed($page, $sender, $time)) {
             return;
         }
         $topic = MessengerFaq::topic($text, $payload);
