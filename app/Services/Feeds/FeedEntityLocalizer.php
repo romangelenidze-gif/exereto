@@ -804,12 +804,25 @@ class FeedEntityLocalizer
 
     public function localizeCardTitles(array $cards, string $locale, bool $includePublished = true): array
     {
+        $saved = $includePublished && $locale !== 'el' && $cards !== []
+            ? app(CatalogTitleMemory::class)->cardTitles($cards, CatalogTitleMemory::displayLocale($locale))
+            : [];
+
+        return $this->localizeWithTitles($cards, $locale, $saved);
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $cards
+     * @param  array<int,string>  $saved
+     * @return array<int,array<string,mixed>>
+     */
+    public function localizeWithTitles(array $cards, string $locale, array $saved): array
+    {
         if ($cards === [] || $locale === 'el') {
             return $cards;
         }
 
         $language = CatalogTitleMemory::displayLocale($locale);
-        $saved = $includePublished ? app(CatalogTitleMemory::class)->cardTitles($cards, $language) : [];
         $titleHashes = [];
         $colourHashes = [];
         $titleSpans = [];

@@ -3,6 +3,7 @@
 namespace App\Services\Feeds;
 
 use App\Models\EntityTranslation;
+use App\Services\Catalog\CatalogCache;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -25,6 +26,8 @@ final class TranslationDictionary
      */
     public static function lookupMany(array $byLocale): array
     {
+        $profile = app()->bound('request') && request()->attributes->has('catalog_ms')
+            && request()->headers->has('X-Exereto-Probe');
         $requested = [];
         $dictionaries = [];
         foreach ($byLocale as $locale => $hashes) {
@@ -39,7 +42,11 @@ final class TranslationDictionary
                 $keys[self::key($hash)] = $hash;
             }
 
+            $start = hrtime(true);
             $cached = Cache::many(array_keys($keys));
+            if ($profile) {
+                CatalogCache::record('dictionary_read', $start);
+            }
             $missing = [];
             foreach ($keys as $key => $hash) {
                 if (! isset($cached[$key])) {
@@ -47,16 +54,24 @@ final class TranslationDictionary
                 }
             }
             if ($missing !== []) {
+                $start = hrtime(true);
                 $rows = DB::table('entity_translations')->whereIn('entity_type', self::TYPES)
                     ->whereIn('source_hash', array_intersect_key($keys, $missing))
                     ->get(['entity_type', 'source_hash', 'source_text', 'text_en', 'text_ru', 'text_ka']);
+                if ($profile) {
+                    CatalogCache::record('dictionary_sql', $start);
+                }
                 foreach ($rows as $row) {
                     $missing[self::key($row->source_hash)][$row->entity_type] = [
                         'source_text' => $row->source_text, 'text_en' => $row->text_en,
                         'text_ru' => $row->text_ru, 'text_ka' => $row->text_ka,
                     ];
                 }
+                $start = hrtime(true);
                 Cache::putMany($missing, now()->addMinutes(15));
+                if ($profile) {
+                    CatalogCache::record('dictionary_write', $start);
+                }
             }
             foreach ($keys as $key => $hash) {
                 foreach ($cached[$key] ?? $missing[$key] as $type => $row) {

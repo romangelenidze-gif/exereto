@@ -203,6 +203,41 @@ class ProductionMaintenanceTest extends TestCase
         Http::assertSentCount(4);
     }
 
+    public function test_http_warmup_visits_only_two_unfiltered_categories_once(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        $paths = [];
+        Http::fake(['shop.example/*' => function (Request $request) use (&$paths) {
+            $id = $request->header('X-Exereto-Probe')[0];
+            $this->assertSame(['_probe' => $id], $request->data());
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            $this->assertSame($path, Cache::pull('catalog:pending:'.$id));
+            $paths[] = $path;
+            Cache::put('catalog:result:'.$id, ['kernel_total' => 101], 60);
+
+            return Http::response('ok');
+        }]);
+
+        $this->artisan('search:load-test', ['users' => 1, '--warm-http' => true])
+            ->expectsOutputToContain('Runs=1 Concurrency=1')
+            ->expectsOutputToContain('Total=2 Failed=0 Profiles=2')->assertSuccessful();
+        $this->assertSame(['/ka/category/sales-offers', '/category/shoes'], $paths);
+        $this->artisan('search:load-test', ['users' => 2, '--warm-http' => true])->assertExitCode(2);
+        $this->artisan('search:load-test', ['users' => 1, '--warm-http' => true, '--catalog-profile' => true])->assertExitCode(2);
+        Http::assertSentCount(2);
+    }
+
+    public function test_http_warmup_fails_when_http_200_does_not_reach_laravel(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        Http::fake(['shop.example/*' => Http::response('cached html')]);
+
+        $this->artisan('search:load-test', ['users' => 1, '--warm-http' => true])
+            ->expectsOutputToContain('StagesMs=unavailable')
+            ->expectsOutputToContain('Missing Laravel profiles')->assertFailed();
+        Http::assertSentCount(2);
+    }
+
     public function test_catalog_profiles_keep_filters_and_stop_after_an_unsuccessful_round(): void
     {
         config(['app.url' => 'https://shop.example']);

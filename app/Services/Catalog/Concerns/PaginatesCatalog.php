@@ -48,20 +48,28 @@ trait PaginatesCatalog
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}".($probeNext ? ':probe' : '');
         $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
-        [$cards, $total] = CatalogCache::remember(
+        $built = false;
+        $data = CatalogCache::remember(
             $pageCacheKey, 'page',
-            fn (): array => $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext),
+            function () use ($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext, &$built): array {
+                $built = true;
+
+                return $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext);
+            },
             static fn (array $data): int => $data[2] - now()->timestamp
         );
 
-        $start = hrtime(true);
-        $cards = app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale);
-        CatalogCache::record('published_titles', $start);
+        [$cards, $total] = $data;
+        if (! $built) {
+            $start = hrtime(true);
+            $cards = app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale, $data[3] ?? []);
+            CatalogCache::record('published_titles', $start);
+        }
 
         return [$cards, $total];
     }
 
-    /** @return array{0: array<int, array<string, mixed>>, 1: ?int, 2: int} */
+    /** @return array{0: array<int, array<string, mixed>>, 1: ?int, 2: int, 3: array<int,string>} */
     private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version, bool $probeNext): array
     {
         // Original rows and colour options are shared. Links and titles depend on the locale.
@@ -144,11 +152,16 @@ trait PaginatesCatalog
             $cards[$index]['colorways_count'] = max(1, count($options));
         }
         $start = hrtime(true);
-        $cards = app(FeedEntityLocalizer::class)->localizeCardTitles($cards, $locale, includePublished: false);
+        $published = app(CatalogTitleMemory::class)->publishedTitles($cards, $locale);
+        CatalogCache::record('published_titles', $start);
+
+        $start = hrtime(true);
+        $deferredTitles = array_map(static fn (array $card): string => $card['title'], array_intersect_key($cards, $published));
+        $cards = app(FeedEntityLocalizer::class)->localizeWithTitles($cards, $locale, $published);
 
         CatalogCache::record('localization', $start);
 
-        return [$cards, $total, $expires];
+        return [$cards, $total, $expires, $deferredTitles];
     }
 
     /**

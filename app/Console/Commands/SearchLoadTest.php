@@ -15,6 +15,7 @@ class SearchLoadTest extends Command
 {
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
+        {--warm-http : Warm two unfiltered categories sequentially through the web server after deployment}
         {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
         {--sort-min= : Fixed lower EUR bound for --vary-sort (1-158, default 40)}
@@ -54,6 +55,18 @@ class SearchLoadTest extends Command
             return self::INVALID;
         }
 
+        $base = rtrim((string) config('app.url'), '/');
+        if ($this->option('warm-http')) {
+            if ($runs !== 1 || $this->option('compare-price-sort') || $this->option('catalog-profile')
+                || $this->option('storefront') || $this->option('pdp-at') !== null) {
+                $this->error('Use search:load-test 1 --warm-http without other modes.');
+
+                return self::INVALID;
+            }
+
+            return $this->profilePages($base, 1, 1, 'catalog', ['/ka/category/sales-offers', '/category/shoes']);
+        }
+
         if ($this->option('compare-price-sort')) {
             if ($runs > 4 || $this->option('catalog-profile') || $this->option('storefront') || $this->option('pdp-at') !== null) {
                 $this->error('Use --compare-price-sort alone with 1-4 repetitions.');
@@ -64,7 +77,6 @@ class SearchLoadTest extends Command
             return $this->comparePriceSort($runs);
         }
 
-        $base = rtrim((string) config('app.url'), '/');
         if ($this->option('catalog-profile')) {
             if ($runs > 5 || $this->option('storefront') || $this->option('pdp-at') !== null) {
                 $this->error('Use --catalog-profile alone with 1-5 repetitions.');
@@ -278,6 +290,9 @@ class SearchLoadTest extends Command
         }
         $total = $runs * count($paths);
         $this->line("Total={$total} Failed={$failed} Profiles={$profiles}");
+        if ($profiles < $total - $failed) {
+            $this->error('Missing Laravel profiles for successful HTTP responses. Check the web cache and shared cache store.');
+        }
 
         return $profiles === $total ? self::SUCCESS : self::FAILURE;
     }

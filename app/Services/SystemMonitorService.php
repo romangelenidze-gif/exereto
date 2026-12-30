@@ -219,7 +219,7 @@ class SystemMonitorService
                         function ($startedAt, $request, $response): void {
                             $ms = (int) round($startedAt->diffInMilliseconds(now()));
                             $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 0;
-                            self::recordSlowRequest($request, $status, $ms);
+                            self::recordSlowRequest($request, $status, $ms, $startedAt);
                         }
                     );
                 }
@@ -228,7 +228,7 @@ class SystemMonitorService
         }
     }
 
-    public static function recordSlowRequest(Request $request, int $status, int $durationMs): void
+    public static function recordSlowRequest(Request $request, int $status, int $durationMs, ?\DateTimeInterface $kernelStartedAt = null): void
     {
         $path = DiagnosticPrivacy::requestPath($request);
         $context = "HTTP {$status}";
@@ -275,6 +275,12 @@ class SystemMonitorService
             if (preg_match('/^[a-f0-9]{32}$/D', $probe)) {
                 try {
                     if (Cache::pull($profile.':pending:'.$probe) === $request->getPathInfo()) {
+                        $stages['kernel_total'] = $durationMs;
+                        $requestTime = $request->server('REQUEST_TIME_FLOAT');
+                        if ($kernelStartedAt !== null && is_numeric($requestTime)) {
+                            $elapsed = (float) $kernelStartedAt->format('U.u') - (float) $requestTime;
+                            $stages['pre_kernel'] = max(0, (int) round($elapsed * 1000));
+                        }
                         Cache::put($profile.':result:'.$probe, $stages, 60);
 
                         return;

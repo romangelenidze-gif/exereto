@@ -99,8 +99,12 @@ class CatalogPageCacheTest extends TestCase
             $token = bin2hex(random_bytes(16));
             Cache::put('catalog:pending:'.$token, '/product-search', 60);
             $this->get('/product-search?q=sport&min_price=31&_probe='.$token, ['X-Exereto-Probe' => $token])->assertOk();
-            SystemMonitorService::recordSlowRequest(request(), 200, 1900);
+            request()->server->set('REQUEST_TIME_FLOAT', 1700000000.125);
+            SystemMonitorService::recordSlowRequest(request(), 200, 1900, new \DateTimeImmutable('@1700000000.165'));
             $profile = Cache::pull('catalog:result:'.$token);
+            $this->assertSame(40, $profile['pre_kernel']);
+            $this->assertSame(1900, $profile['kernel_total']);
+            $this->assertSame($stage === 'page_build', isset($profile['dictionary_read'], $profile['dictionary_sql'], $profile['dictionary_write']));
             foreach ([$stage, 'published_titles', 'bootstrap_route', 'web_middleware', 'action', 'render', 'after_render'] as $key) {
                 $this->assertArrayHasKey($key, $profile);
             }
@@ -443,6 +447,35 @@ class CatalogPageCacheTest extends TestCase
 
         $memory->propose($product, 'en', 'Pending title', ['uncertain']);
         $this->assertSame($initial, $load());
+    }
+
+    public function test_published_title_skips_dictionary_until_withdrawn_on_a_cached_page(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        app()->setLocale('ka');
+        $first = $this->product('FIRST', ['name' => 'Sport']);
+        $second = $this->product('SECOND', ['name' => 'ΑΒΓ ΔΕΖ Sport']);
+        EntityTranslation::create(['entity_type' => 'title_prefix', 'source_text' => 'ΑΒΓ ΔΕΖ',
+            'source_hash' => EntityTranslation::hash('ΑΒΓ ΔΕΖ'), 'text_en' => 'Jacket']);
+        $product = FeedProduct::findOrFail($second);
+        $memory = app(CatalogTitleMemory::class);
+        $memory->propose($product, 'en', 'Published Jacket');
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->once())->method('search')->willReturn(['hits' => [['id' => $first], ['id' => $second]], 'totalHits' => 2]);
+        $tiles = $this->tiles($index);
+        $base = $tiles->searchBaseQuery('sport');
+        $load = fn (): array => array_column($tiles->paginateGroupedCards($base, 'relevance', 1, 24, 'search:sport')[0], 'title');
+
+        DB::enableQueryLog();
+        $this->assertSame(['Sport', 'Published Jacket'], $load());
+        $this->assertSame(['Sport', 'Published Jacket'], $load());
+        $this->assertStringNotContainsString('entity_translations', implode(' ', array_column(DB::getQueryLog(), 'query')));
+        DB::disableQueryLog();
+
+        $memory->propose($product, 'en', 'New Jacket');
+        $this->assertSame(['Sport', 'New Jacket'], $load());
+        $memory->propose($product, 'en', 'Needs review', ['uncertain']);
+        $this->assertSame(['Sport', 'Jacket Sport'], $load());
     }
 
     public function test_sql_fallback_separates_page_sizes_and_expires_all_locales_together(): void

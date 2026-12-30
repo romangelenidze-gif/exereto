@@ -78,12 +78,35 @@ final class CatalogTitleMemory
      * Keep one small entry per ordered selection even when the translator runs every few minutes.
      *
      * @param  array<int,array<string,mixed>>  $cards
+     * @param  array<int,string>  $deferredTitles  Clean source titles whose dictionary translation was skipped.
      * @return array<int,array<string,mixed>>
      */
-    public function withPublishedTitles(array $cards, string $locale): array
+    public function withPublishedTitles(array $cards, string $locale, array $deferredTitles = []): array
+    {
+        $published = $this->publishedTitles($cards, $locale);
+        foreach ($published as $index => $title) {
+            $cards[$index]['title'] = $title;
+        }
+
+        $withdrawn = array_diff_key($deferredTitles, $published);
+        if ($withdrawn !== []) {
+            $inputs = array_map(static fn (string $title): array => ['title' => $title], $withdrawn);
+            foreach (app(FeedEntityLocalizer::class)->localizeCardTitles($inputs, $locale, includePublished: false) as $index => $card) {
+                $cards[$index]['title'] = $card['title'];
+            }
+        }
+
+        return $cards;
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $cards
+     * @return array<int,string>
+     */
+    public function publishedTitles(array $cards, string $locale): array
     {
         if ($cards === [] || $locale === 'el') {
-            return $cards;
+            return [];
         }
 
         $language = self::displayLocale($locale);
@@ -100,11 +123,7 @@ final class CatalogTitleMemory
             Cache::put($key, $cached, now()->addHours(6));
         }
 
-        foreach ($cached['titles'] as $index => $title) {
-            $cards[$index]['title'] = $title;
-        }
-
-        return $cards;
+        return $cached['titles'];
     }
 
     /** @param list<string> $reasons */
