@@ -22,10 +22,75 @@ class MonitoringServicesTest extends TestCase
         Http::preventStrayRequests();
         config([
             'app.url' => 'https://store.example',
+            'cache.stores.file' => ['driver' => 'array'],
             'scout.meilisearch.host' => 'https://search.example/',
             'services.telegram.bot_token' => 'fake-token',
             'services.telegram.admin_chat_id' => '123',
         ]);
+    }
+
+    public function test_monitor_alerts_before_other_probes_and_reuses_the_only_homepage_response(): void
+    {
+        Http::fake([
+            'store.example/*' => Http::response('', 503),
+            'search.example/health' => Http::response(['status' => 'available']),
+            'api.telegram.org/*' => Http::response(['ok' => true]),
+        ]);
+        Redis::shouldReceive('connection')->with('cache')->andThrow(new \RuntimeException('Offline'));
+
+        $this->artisan('site:monitor --no-alerts')->assertSuccessful();
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+        $this->artisan('site:monitor')->expectsOutputToContain('site_down')->assertSuccessful();
+
+        $requests = Http::recorded()->pluck(0);
+        $this->assertSame(2, $requests->filter(fn ($request) => $request->url() === 'https://store.example/')->count());
+        $this->assertStringContainsString('HTTP 503', $requests[3]['text']);
+        $this->assertSame('https://search.example/health', $requests[4]->url());
+        $this->assertSame(2, DB::table('system_health_snapshots')->where('http_status', 503)->count());
+    }
+
+    public function test_slow_homepage_escalates_to_timeout_and_recovers_once_per_incident(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
+        $monitor = app(SystemMonitorService::class);
+        $normal = ['status' => 200, 'ms' => 240, 'error' => null];
+        $slow = ['status' => 200, 'ms' => 5000, 'error' => null];
+        $timeout = ['status' => 0, 'ms' => 8000, 'error' => 'Timeout <failed>'];
+
+        $this->assertNull($monitor->evaluateHomepage($normal));
+        $this->assertSame('site_slow', $monitor->evaluateHomepage($slow));
+        $this->assertNull($monitor->evaluateHomepage($slow));
+        $this->assertSame('site_down', $monitor->evaluateHomepage($timeout));
+        $this->travel(10)->minutes();
+        $this->assertNull($monitor->evaluateHomepage($timeout));
+        $this->travel(5)->minutes();
+        $this->assertSame('site_down', $monitor->evaluateHomepage($timeout));
+        $this->assertSame('site_recovered', $monitor->evaluateHomepage($normal));
+        $this->assertNull($monitor->evaluateHomepage($normal));
+        $this->assertSame('site_down', $monitor->evaluateHomepage($timeout));
+
+        Http::assertSentCount(5);
+        Http::assertSent(fn ($request) => str_contains($request['text'], 'Timeout &lt;failed&gt;')
+            && ! str_contains($request['text'], 'HTTP 0'));
+    }
+
+    public function test_homepage_incident_changes_only_after_telegram_confirms_delivery(): void
+    {
+        Http::fakeSequence('api.telegram.org/*')
+            ->push(['ok' => false], 429)
+            ->push(['ok' => true])
+            ->push(['ok' => false])
+            ->push(['ok' => true]);
+        $monitor = app(SystemMonitorService::class);
+        $down = ['status' => 502, 'ms' => 10, 'error' => null];
+        $normal = ['status' => 200, 'ms' => 250, 'error' => null];
+
+        $this->assertNull($monitor->evaluateHomepage($down));
+        $this->assertNull($monitor->evaluateHomepage($normal));
+        $this->assertSame('site_down', $monitor->evaluateHomepage($down));
+        $this->assertNull($monitor->evaluateHomepage($normal));
+        $this->assertSame('site_recovered', $monitor->evaluateHomepage($normal));
+        Http::assertSentCount(4);
     }
 
     public function test_failed_telegram_send_allows_retry_and_success_blocks_duplicates_until_cooldown(): void

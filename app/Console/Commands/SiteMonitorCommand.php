@@ -2,17 +2,26 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Monitoring\InfrastructureMetrics;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
 
 class SiteMonitorCommand extends Command
 {
     protected $signature = 'site:monitor {--no-alerts : Capture snapshot without sending Telegram alerts}';
+
     protected $description = 'Capture site/VPS health snapshot and dispatch critical Telegram alerts on anomalies';
 
-    public function handle(SystemMonitorService $monitor): int
+    public function handle(SystemMonitorService $monitor, InfrastructureMetrics $infrastructure): int
     {
-        $m = $monitor->captureSnapshot();
+        $alerts = ! $this->option('no-alerts');
+        $http = $infrastructure->homepage(true);
+        $homepageAlert = $alerts ? $monitor->evaluateHomepage($http) : null;
+        if ($homepageAlert !== null) {
+            $this->warn('Alerts sent: '.$homepageAlert);
+        }
+
+        $m = $monitor->captureSnapshot($http);
 
         $this->line(sprintf(
             'Snapshot OK | HTTP=%s (%sms) | Load=%s | RAM=%s%% | Disk=%s%% | shm=%s%% | Meili=%s | Jobs=%d/%d | Err15m=%d',
@@ -28,10 +37,10 @@ class SiteMonitorCommand extends Command
             $m['logs']['errors_15m']
         ));
 
-        if (!$this->option('no-alerts')) {
+        if ($alerts) {
             $sent = $monitor->evaluateAlerts($m);
             if ($sent !== []) {
-                $this->warn('Alerts sent: ' . implode(', ', $sent));
+                $this->warn('Alerts sent: '.implode(', ', $sent));
             }
         }
 

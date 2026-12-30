@@ -44,6 +44,8 @@ class SystemMonitorService
 
     public const SLOW_HTTP_MS = 1500;
 
+    private const HOMEPAGE_ALERT_MS = 5000;
+
     /** @var array<string, array{id: int, started_at: float, audit?: array, error?: string, stages?: list<array>, import_timings?: array}> */
     private static array $activeCommands = [];
 
@@ -372,7 +374,7 @@ class SystemMonitorService
      */
     public function collectLiveMetrics(bool $includeHttpProbe = true): array
     {
-        $metrics = $this->collectHealthMetrics($includeHttpProbe);
+        $metrics = $this->collectHealthMetrics($this->infrastructure->homepage($includeHttpProbe));
         $translations = LlmStatistics::translations();
         $trends = LlmStatistics::trends();
         $metrics['llm'] += [
@@ -388,10 +390,9 @@ class SystemMonitorService
         return $metrics;
     }
 
-    /** Health probes and alerts do not need translation or trend aggregates. */
-    private function collectHealthMetrics(bool $includeHttpProbe): array
+    /** @param  array{status: ?int, ms: ?int, cache: ?string, error: ?string}  $http */
+    private function collectHealthMetrics(array $http): array
     {
-        $http = $this->infrastructure->homepage($includeHttpProbe);
         $infra = $this->infrastructure->collect();
         $queues = $this->infrastructure->queues();
         $slow = $this->slowEventCounts();
@@ -435,11 +436,12 @@ class SystemMonitorService
     /**
      * Записать снимок в system_health_snapshots и подчистить старые записи.
      *
+     * @param  array{status: ?int, ms: ?int, cache: ?string, error: ?string}|null  $http
      * @return array<string, mixed>
      */
-    public function captureSnapshot(): array
+    public function captureSnapshot(?array $http = null): array
     {
-        $m = $this->collectHealthMetrics(true);
+        $m = $this->collectHealthMetrics($http ?? $this->infrastructure->homepage(true));
 
         if (Schema::hasTable('system_health_snapshots')) {
             DB::table('system_health_snapshots')->insert([
@@ -482,7 +484,61 @@ class SystemMonitorService
     }
 
     /**
-     * Проверка критических порогов и отправка красных алертов в Telegram (с антиспамом).
+     * Run before collecting database metrics. Keep the incident local to this VPS
+     * so that a Redis outage cannot hide an HTTP failure or its recovery.
+     *
+     * @param  array{status: ?int, ms: ?int, error: ?string, cache?: ?string}  $http
+     */
+    public function evaluateHomepage(array $http): ?string
+    {
+        $status = $http['status'];
+        $ms = $http['ms'];
+        if ($status === null || $ms === null || ! $this->telegram->configured()) {
+            return null;
+        }
+
+        $store = Cache::store('file');
+        $key = 'sysmon:homepage:incident';
+        $last = rescue(fn () => $store->get($key), null, report: false);
+        if ($status === 200 && $ms < self::HOMEPAGE_ALERT_MS) {
+            if ($last === null) {
+                return null;
+            }
+
+            $message = "✅ <b>Exereto снова работает</b>\nГлавная страница ответила за {$ms} мс (HTTP 200).";
+            if (! $this->telegram->send($message)['ok']) {
+                return null;
+            }
+            rescue(fn () => $store->forget($key), false, report: false);
+
+            return 'site_recovered';
+        }
+
+        $event = $status === 200 ? 'site_slow' : 'site_down';
+        $escalated = ($last['event'] ?? null) === 'site_slow' && $event === 'site_down';
+        if ($last !== null && ! $escalated && $last['until'] > now()->timestamp) {
+            return null;
+        }
+
+        $title = match ($status) {
+            0 => 'Главная страница не отвечает',
+            200 => 'Главная страница отвечает медленно',
+            default => "Главная страница недоступна (HTTP {$status})",
+        };
+        $error = $http['error'] ? "\nОшибка: <code>".e($http['error']).'</code>' : '';
+        $message = "🚨 <b>Exereto: {$title}</b>\nВремя проверки: {$ms} мс.{$error}\n\n".TelegramNotifier::dashboardLink();
+        if (! $this->telegram->send($message)['ok']) {
+            return null;
+        }
+
+        $incident = ['event' => $event, 'until' => now()->addMinutes(15)->timestamp];
+        rescue(fn () => $store->put($key, $incident, now()->addDay()), false, report: false);
+
+        return $event;
+    }
+
+    /**
+     * Проверка остальных метрик после записи среза.
      *
      * @param  array<string, mixed>  $m
      * @return string[] Список отправленных алертов
@@ -490,20 +546,6 @@ class SystemMonitorService
     public function evaluateAlerts(array $m): array
     {
         $sent = [];
-
-        // 1. Доступность сайта
-        $status = $m['http']['status'];
-        if ($status !== null && $status !== 200) {
-            $err = $m['http']['error'] ? "\nОшибка: <code>".e($m['http']['error']).'</code>' : '';
-            if ($this->sendTelegramAlert(
-                'site_down',
-                "Сайт недоступен (HTTP {$status})",
-                "Проверка главной страницы вернула статус <b>{$status}</b> за {$m['http']['ms']} мс.{$err}",
-                15
-            )) {
-                $sent[] = 'site_down';
-            }
-        }
 
         // 2. Упавшие джобы очередей
         if (($m['queues']['failed'] ?? 0) > 0) {
@@ -788,7 +830,7 @@ class SystemMonitorService
 
     public function buildDailyDigestHtml(bool $withLiveLlm = true): string
     {
-        $metrics = $this->collectHealthMetrics(true);
+        $metrics = $this->collectHealthMetrics($this->infrastructure->homepage(true));
         $metrics['llm']['translations_24h'] = LlmStatistics::translations()['last_24h'] ?? 0;
         $metrics['llm']['title_counts'] = LlmStatistics::catalogTitles();
         $probe = $withLiveLlm ? $this->probeLlmLive() : null;
