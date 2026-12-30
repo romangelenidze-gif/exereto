@@ -271,16 +271,16 @@ class SystemMonitorService
             }
         }
         if (isset($profile)) {
+            $requestTime = $request->server('REQUEST_TIME_FLOAT');
+            if ($kernelStartedAt !== null && is_numeric($requestTime)) {
+                $elapsed = (float) $kernelStartedAt->format('U.u') - (float) $requestTime;
+                $stages['pre_kernel'] = max(0, (int) round($elapsed * 1000));
+            }
             $probe = $request->headers->get('X-Exereto-Probe', '');
             if (preg_match('/^[a-f0-9]{32}$/D', $probe)) {
                 try {
                     if (Cache::pull($profile.':pending:'.$probe) === $request->getPathInfo()) {
                         $stages['kernel_total'] = $durationMs;
-                        $requestTime = $request->server('REQUEST_TIME_FLOAT');
-                        if ($kernelStartedAt !== null && is_numeric($requestTime)) {
-                            $elapsed = (float) $kernelStartedAt->format('U.u') - (float) $requestTime;
-                            $stages['pre_kernel'] = max(0, (int) round($elapsed * 1000));
-                        }
                         Cache::put($profile.':result:'.$probe, $stages, 60);
 
                         return;

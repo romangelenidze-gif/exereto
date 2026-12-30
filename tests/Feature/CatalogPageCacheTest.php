@@ -108,7 +108,7 @@ class CatalogPageCacheTest extends TestCase
             foreach ([$stage, 'published_titles', 'bootstrap_route', 'web_middleware', 'action', 'render', 'after_render'] as $key) {
                 $this->assertArrayHasKey($key, $profile);
             }
-            $this->assertSame($stage === 'page_build', isset($profile['meili_search'], $profile['card_sql']));
+            $this->assertSame($stage === 'page_build', isset($profile['meili_search'], $profile['meili_setup'], $profile['card_sql']));
         }
         $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
     }

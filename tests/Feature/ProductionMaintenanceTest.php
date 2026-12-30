@@ -61,10 +61,14 @@ class ProductionMaintenanceTest extends TestCase
                 'context' => 'HTTP 200', 'duration_ms' => 9900, 'created_at' => now()->subHours(2)],
         ]);
         $request = \Illuminate\Http\Request::create('/ru/category/coats?q=private');
+        $route = app('router')->getRoutes()->match($request);
+        $request->setRouteResolver(static fn () => $route);
         $request->attributes->set('catalog_ms', ['facets_wait' => 830, 'page_build' => 970]);
         SystemMonitorService::recordSlowRequest($request, 200, 1900);
         $this->artisan('site:performance', ['--hours' => 1])
             ->expectsOutputToContain('SlowCatalog Samples=1 TotalMs={"page_build":970,"facets_wait":830}')
+            ->expectsOutputToContain('route=GET /ru/category/* kernel=1900ms StagesMs={"facets_wait":830,"page_build":970}')
+            ->expectsOutputToContain('status=0 duration=5000ms')
             ->expectsOutputToContain('InclusiveMaxMs=')
             ->expectsOutputToContain('Probes=3 HTTP200=2')
             ->expectsOutputToContain('p50=190ms p95=430ms max=430ms')
@@ -74,6 +78,24 @@ class ProductionMaintenanceTest extends TestCase
             ->doesntExpectOutputToContain('private')
             ->doesntExpectOutputToContain('/old')
             ->assertSuccessful();
+    }
+
+    public function test_performance_report_pairs_the_five_slowest_catalog_requests_with_their_own_stages(): void
+    {
+        foreach ([2, 6, 3, 5, 1, 4] as $seconds) {
+            DB::table('system_slow_events')->insert([
+                'type' => 'request', 'signature' => 'GET /ka/category/shoes?term=private',
+                'context' => 'HTTP 200 catalog_ms='.json_encode(['meili_search' => $seconds * 100]),
+                'duration_ms' => $seconds * 1000, 'created_at' => now(),
+            ]);
+        }
+
+        $this->assertSame(0, Artisan::call('site:performance', ['--hours' => 1]));
+        $report = Artisan::output();
+        preg_match_all('/SlowCatalogRequest .*kernel=(\d+)ms StagesMs=\{"meili_search":(\d+)\}/', $report, $matches);
+        $this->assertSame(['6000', '5000', '4000', '3000', '2000'], $matches[1]);
+        $this->assertSame(['600', '500', '400', '300', '200'], $matches[2]);
+        $this->assertStringNotContainsString('private', $report);
     }
 
     public function test_nginx_report_correlates_errors_in_utc_without_exposing_visitors_or_search_terms(): void

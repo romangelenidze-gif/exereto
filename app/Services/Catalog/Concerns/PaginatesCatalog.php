@@ -341,7 +341,9 @@ trait PaginatesCatalog
     {
         $start = hrtime(true);
         try {
-            $res = $this->meiliIndex()->search($query, $params);
+            $index = $this->meiliIndex();
+            CatalogCache::record('meili_setup', $start);
+            $res = $index->search($query, $params);
         } finally {
             $ms = (int) round((hrtime(true) - $start) / 1e6);
             CatalogCache::recordMs('meili_search', $ms);

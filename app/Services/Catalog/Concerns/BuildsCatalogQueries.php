@@ -14,6 +14,8 @@ use Meilisearch\Endpoints\Indexes;
 
 trait BuildsCatalogQueries
 {
+    private ?Client $catalogSearchClient = null;
+
     /** Базовый запрос активных товаров. */
     public function baseActiveQuery(): Builder
     {
@@ -404,7 +406,7 @@ trait BuildsCatalogQueries
 
     protected function meiliClient(): Client
     {
-        return new Client(
+        return $this->catalogSearchClient ??= new Client(
             (string) (config('scout.meilisearch.host') ?: config('scout.meilisearch.url')),
             config('scout.meilisearch.key') ?: null
         );

@@ -92,6 +92,10 @@ class SitePerformanceCommand extends Command
             ->orderBy('captured_at')->get(['captured_at', 'ram_used_pct', 'http_status', 'http_ms', 'cache_status', 'meta']);
         $ok = $snapshots->where('http_status', 200);
         $this->line("Since={$since} Probes=".$snapshots->count().' HTTP200='.$ok->count());
+        foreach ($snapshots->where('http_status', '!=', 200)->take(-10) as $snapshot) {
+            $this->line(sprintf('HomepageFailure at=%s status=%d duration=%dms',
+                $snapshot->captured_at, $snapshot->http_status, $snapshot->http_ms));
+        }
         $times = $ok->pluck('http_ms')->filter(fn ($ms): bool => is_numeric($ms))->sort()->values();
         if ($times->isNotEmpty()) {
             $this->line(sprintf('Homepage HTTP200 p50=%dms p95=%dms max=%dms',
@@ -103,7 +107,7 @@ class SitePerformanceCommand extends Command
         $events = DB::table('system_slow_events')->where('created_at', '>=', $since)
             ->get(['signature', 'type', 'duration_ms', 'context', 'created_at']);
         $this->line('SlowEvents='.$events->countBy('type')->toJson());
-        $requests = $events->where('type', 'request');
+        $requests = $events->where('type', 'request')->sortByDesc('duration_ms');
         foreach (['pdp_ms' => 'SlowPDP', 'catalog_ms' => 'SlowCatalog'] as $field => $label) {
             $stageTotals = [];
             $stageMax = [];
@@ -116,6 +120,11 @@ class SitePerformanceCommand extends Command
                     continue;
                 }
                 $samples++;
+                if ($field === 'catalog_ms' && $samples <= 5) {
+                    $this->line(sprintf('SlowCatalogRequest at=%s route=%s kernel=%dms StagesMs=%s',
+                        $event->created_at, $this->routeGroup($event->signature), $event->duration_ms,
+                        json_encode(array_filter($stages, 'is_int'))));
+                }
                 foreach ($stages as $stage => $ms) {
                     $stageTotals[$stage] = ($stageTotals[$stage] ?? 0) + (int) $ms;
                     $stageMax[$stage] = max($stageMax[$stage] ?? 0, (int) $ms);
