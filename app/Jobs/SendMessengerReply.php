@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Services\MessengerDiagnostics;
 use App\Services\MessengerFaq;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -52,25 +53,33 @@ final class SendMessengerReply implements ShouldBeEncrypted, ShouldQueue
         $config = config('services.messenger');
         $version = $config['version'];
         $key = self::conversation($this->page, $this->sender);
+        MessengerDiagnostics::record('worker', 'started');
         if (! self::allowed($this->page, $this->sender, $this->time) || empty($config['token'])
             || ! preg_match('/^v\d+\.\d+$/D', $version) || Cache::has($key.'.paused')) {
+            MessengerDiagnostics::record('worker', 'blocked_by_config_age_or_pause');
+
             return;
         }
 
         $message = MessengerFaq::message($this->topic);
         if (! Cache::add($key.'.'.$this->messageHash, true, 86400)) {
+            MessengerDiagnostics::record('worker', 'duplicate');
+
             return;
         }
         if ($this->topic === 'operator') {
             Cache::put($key.'.paused', true, 86400);
         }
         if ($this->topic === 'fallback' && ! Cache::add($key.'.fallback', true, 86400)) {
+            MessengerDiagnostics::record('worker', 'fallback_already_sent');
+
             return;
         }
         if ($this->topic !== 'fallback') {
             Cache::put($key.'.fallback', true, 86400);
         }
-        RateLimiter::attempt($key.'.replies', 8, function () use ($version, $config, $message): void {
+        $attempt = RateLimiter::attempt($key.'.replies', 8, function () use ($version, $config, $message): void {
+            MessengerDiagnostics::record('worker', 'sending');
             try {
                 $response = Http::withToken($config['token'])->withoutRedirecting()->connectTimeout(2)->timeout(5)
                     ->post("https://graph.facebook.com/{$version}/{$this->page}/messages", [
@@ -79,11 +88,20 @@ final class SendMessengerReply implements ShouldBeEncrypted, ShouldQueue
                         'message' => $message,
                     ]);
                 if (! $response->successful() || ! $response->json('message_id')) {
+                    $code = $response->json('error.code');
+                    $subcode = $response->json('error.error_subcode');
+                    MessengerDiagnostics::record('graph', sprintf('rejected HTTP=%d code=%d subcode=%d', $response->status(), is_int($code) ? $code : 0, is_int($subcode) ? $subcode : 0));
                     Log::warning('Messenger reply rejected', ['status' => $response->status()]);
+                } else {
+                    MessengerDiagnostics::record('graph', 'accepted');
                 }
             } catch (\Throwable) {
+                MessengerDiagnostics::record('graph', 'transport_failed');
                 Log::warning('Messenger reply transport failed');
             }
         });
+        if ($attempt === false) {
+            MessengerDiagnostics::record('worker', 'rate_limited');
+        }
     }
 }

@@ -2,12 +2,13 @@
 
 namespace App\Console\Commands;
 
+use App\Services\MessengerDiagnostics;
 use App\Services\MessengerPairing;
 use Illuminate\Console\Command;
 
 class IdentifyMessengerTester extends Command
 {
-    protected $signature = 'messenger:pair {--result : Read the matched sender ID}';
+    protected $signature = 'messenger:pair {--result : Read the matched sender ID} {--status : Show recent test stages without identifiers}';
 
     protected $description = 'Определить PSID тестировщика Messenger без отправки ответов';
 
@@ -15,6 +16,18 @@ class IdentifyMessengerTester extends Command
     {
         $config = config('services.messenger');
         $page = (string) $config['page_id'];
+        if ($this->option('status')) {
+            if ($config['mode'] !== 'test') {
+                $this->error('Requires MESSENGER_MODE=test');
+
+                return self::FAILURE;
+            }
+            foreach (MessengerDiagnostics::report() as $stage => $value) {
+                $this->line($stage.' '.$value);
+            }
+
+            return self::SUCCESS;
+        }
         if ($config['mode'] !== 'test' || filled($config['test_sender'])) {
             $this->error('Нужны MESSENGER_MODE=test и пустой MESSENGER_TEST_PSID.');
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\SendMessengerReply;
+use App\Services\MessengerDiagnostics;
 use App\Services\MessengerFaq;
 use App\Services\MessengerPairing;
 use Illuminate\Http\Request;
@@ -46,8 +47,11 @@ final class MessengerWebhookController extends Controller
         }
 
         $page = (string) $config['page_id'];
+        MessengerDiagnostics::record('webhook', 'signed');
         foreach ($payload['entry'] as $entry) {
             if (($entry['id'] ?? null) !== $page || ! is_array($entry['messaging'] ?? null)) {
+                MessengerDiagnostics::record('webhook', 'other_page_or_no_messaging');
+
                 continue;
             }
             foreach ($entry['messaging'] as $event) {
@@ -86,6 +90,8 @@ final class MessengerWebhookController extends Controller
             return;
         }
         if (! SendMessengerReply::allowed($page, $sender, $time)) {
+            MessengerDiagnostics::record('filter', SendMessengerReply::validEvent($page, $sender, $time) ? 'tester_mismatch' : 'invalid_id_or_timestamp');
+
             return;
         }
         $topic = MessengerFaq::topic($text, $payload);
@@ -97,9 +103,18 @@ final class MessengerWebhookController extends Controller
             $topic = 'fallback';
         }
         $hash = hash('sha256', $message['mid']);
-        if (Cache::has($key.'.paused') || Cache::has($key.'.'.$hash)) {
+        if (Cache::has($key.'.paused')) {
+            MessengerDiagnostics::record('filter', 'operator_pause');
+
             return;
         }
+        if (Cache::has($key.'.'.$hash)) {
+            MessengerDiagnostics::record('filter', 'duplicate');
+
+            return;
+        }
+        MessengerDiagnostics::record('filter', 'allowed');
         SendMessengerReply::dispatch($page, $sender, $time, $hash, $topic);
+        MessengerDiagnostics::record('dispatch', 'dispatched');
     }
 }

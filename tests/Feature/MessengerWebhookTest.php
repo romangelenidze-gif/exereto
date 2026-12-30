@@ -19,6 +19,8 @@ class MessengerWebhookTest extends TestCase
 
     private const URL = '/api/messenger/webhook';
 
+    private bool $rejectReply = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -27,7 +29,9 @@ class MessengerWebhookTest extends TestCase
             'secret' => str_repeat('s', 32), 'verify_token' => str_repeat('v', 32), 'token' => 'fake-token',
         ], 'queue.default' => 'sync', 'cache.default' => 'array']);
         Http::preventStrayRequests();
-        Http::fake(['https://graph.facebook.com/*' => Http::response(['message_id' => 'sent'])]);
+        Http::fake(['https://graph.facebook.com/*' => fn () => $this->rejectReply
+            ? Http::response(['error' => ['code' => 190, 'error_subcode' => 463, 'message' => 'private']], 400)
+            : Http::response(['message_id' => 'sent'])]);
     }
 
     private function webhook(array $message, array $event = [], bool $valid = true): TestResponse
@@ -73,9 +77,34 @@ class MessengerWebhookTest extends TestCase
         $this->webhook(['text' => 'გამარჯობა'])->assertOk();
         $this->webhook(['text' => 'გამარჯობა'])->assertOk();
         Http::assertSentCount(1);
+        Artisan::call('messenger:pair --status');
+        $this->assertStringContainsString('UTC accepted', Artisan::output());
         Http::assertSent(static fn (Request $request): bool => $request->url() === 'https://graph.facebook.com/v27.0/123/messages'
             && $request->hasHeader('Authorization', 'Bearer fake-token') && $request['recipient']['id'] === '456'
             && count($request['message']['quick_replies']) === 10 && $request['messaging_type'] === 'RESPONSE');
+    }
+
+    public function test_test_mode_status_reports_only_safe_stages_and_expires(): void
+    {
+        $this->webhook(['text' => 'private'], ['sender' => ['id' => '999999999']])->assertOk();
+        Artisan::call('messenger:pair --status');
+        $this->assertStringContainsString('tester_mismatch', Artisan::output());
+        $this->assertStringNotContainsString('999999999', Artisan::output());
+        $this->rejectReply = true;
+        $this->webhook(['text' => 'მენიუ'])->assertOk();
+        $this->assertSame(0, Artisan::call('messenger:pair --status'));
+        $output = Artisan::output();
+        foreach (['signed', 'allowed', 'dispatched', 'sending', 'rejected HTTP=400 code=190 subcode=463'] as $value) {
+            $this->assertStringContainsString($value, $output);
+        }
+        foreach (['private', 'მენიუ', 'fake-token', 'mid-1'] as $value) {
+            $this->assertStringNotContainsString($value, $output);
+        }
+        $this->travel(16)->minutes();
+        Artisan::call('messenger:pair --status');
+        $this->assertStringContainsString('graph -', Artisan::output());
+        config(['services.messenger.mode' => 'live']);
+        $this->artisan('messenger:pair --status')->assertFailed();
     }
 
     public function test_custom_answer_and_operator_pause_apply_only_to_the_requesting_user(): void
