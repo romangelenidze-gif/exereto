@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
 use Laravel\Scout\EngineManager;
 use Laravel\Scout\Engines\Engine;
@@ -96,6 +97,30 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertSame(['6000', '5000', '4000', '3000', '2000'], $matches[1]);
         $this->assertSame(['600', '500', '400', '300', '200'], $matches[2]);
         $this->assertStringNotContainsString('private', $report);
+    }
+
+    public function test_storefront_views_count_complete_browser_requests_once_across_tbilisi_midnight_and_rotation(): void
+    {
+        $this->travelTo(now('Asia/Tbilisi')->setDate(2026, 12, 31)->setTime(12, 0));
+        $log = Storage::fake('views')->path('access.log');
+        $line = '192.0.2.1 - - [30/Dec/2026:20:00:00 +0000] "GET /ka/product-search?q=secret HTTP/2.0" 200 30 "-" "Mozilla/5.0"'.PHP_EOL;
+        file_put_contents($log.'.2.gz', gzencode(str_replace('20:00:00', '19:59:59', $line)));
+        file_put_contents($log, $line.str_replace('Mozilla', 'Mozilla/Googlebot', $line)
+            .str_replace('200 30', '500 30', $line).str_replace('?q', '?_catalog=1&q', $line)
+            .str_replace('?q', '?page=2&q', $line)
+            .str_replace('/ka/product-search', '/img-cache/file.webp', $line).rtrim($line));
+
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+        $this->assertSame(['2026-12-31' => 1, '2026-12-30' => 1], Cache::get('storefront.views.report')['days']);
+        file_put_contents($log, PHP_EOL, FILE_APPEND);
+        rename($log, $log.'.1');
+        file_put_contents($log, str_replace('/ka/product-search', '/product/shop/item', $line));
+        clearstatcache();
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+        $this->assertSame(['2026-12-31' => 3, '2026-12-30' => 1], Cache::get('storefront.views.report')['days']);
+        $saved = json_encode(Cache::many(['storefront.views.files', 'storefront.views.report']));
+        $this->assertStringNotContainsString('secret', $saved);
+        $this->assertStringNotContainsString('192.0.2.1', $saved);
     }
 
     public function test_nginx_report_correlates_errors_in_utc_without_exposing_visitors_or_search_terms(): void

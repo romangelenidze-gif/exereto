@@ -11,6 +11,12 @@ use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('autocomplete:sync-hits')->everyTenMinutes();
 
+Schedule::command('site:views')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(14)
+    ->runInBackground()
+    ->when(fn (): bool => is_file('/var/log/nginx/access.log'));
+
 // Автосинк сезонных трендов для витрины (1-го и 15-го числа в 03:00 перед ночным импортом)
 Schedule::command('showcase:sync-trends')->twiceMonthly(1, 15, '03:00')->withoutOverlapping();
 

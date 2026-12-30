@@ -2,7 +2,7 @@
 
 return [
     'title' => 'Privacy Policy',
-    'updated' => 'Last updated: December 22, 2026',
+    'updated' => 'Last updated: December 31, 2026',
     'items' => [
         [
             'title' => '1. Data Controller and Data Minimization',
@@ -10,7 +10,7 @@ return [
         ],
         [
             'title' => '2. Data We Process',
-            'text' => 'For anonymous visitors, we process only minimal technical data: web server and security logs (IP address, browser type, requested URL, response time), anonymized search queries for autocomplete, and correspondence you voluntarily send to info@exereto.com. When you register an account and track prices, we store your name, email address, cryptographic password hash, optional phone number, saved favorite items with selected sizes and baseline prices, preferred alert language, and — only if you explicitly enable those channels — your Telegram chat ID/username and browser Web Push subscription keys.',
+            'text' => 'For anonymous visitors, we process only minimal technical data: web server and security logs (IP address, browser type, requested URL, response time), anonymized search queries for autocomplete, and correspondence you voluntarily send to info@exereto.com. When you register an account and track prices, we store your name, email address, cryptographic password hash, optional phone number, saved favorite items with selected sizes and baseline prices, preferred alert language, and — only if you explicitly enable those channels — your Telegram chat ID/username and browser Web Push subscription keys. We use server logs to estimate storefront traffic. Statistics contain only daily view counts. We use no additional cookies or visitor identifiers for this purpose.',
         ],
         [
             'title' => '3. Cookies and Local Storage',

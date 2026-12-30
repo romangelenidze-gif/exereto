@@ -218,6 +218,34 @@
             </div>
         </div>
 
+        @php
+            $views = \Illuminate\Support\Facades\Cache::get('storefront.views.report');
+            $today = now('Asia/Tbilisi');
+        @endphp
+        <div class="ex-cc-card">
+            <div class="ex-cc-title">
+                <span>Просмотры витрины · Тбилиси</span>
+                <span>{{ $views['updated'] ?? 'Нет свежих данных' }}</span>
+            </div>
+            @if($views)
+                @foreach(['Сегодня' => $today, 'Вчера' => $today->copy()->subDay()] as $label => $date)
+                    @php
+                        $day = $date->toDateString();
+                        $count = $views['days'][$day] ?? null;
+                    @endphp
+                    <span style="margin-right: 24px">{{ $label }}
+                        <b>{{ $count === null || substr($views['first'], 0, 10) > $day ? '—' : number_format($count, 0, '.', ' ') }}</b>
+                        @if(substr($views['first'], 0, 10) === $day)
+                            (с {{ substr($views['first'], 11) }})
+                        @endif
+                    </span>
+                @endforeach
+                <div class="ex-cc-muted">Примерно, по запросам к главной, каталогу, поиску и товарам. Повторные открытия учитываются. Часть ботов может попасть в статистику.</div>
+            @else
+                <div class="ex-cc-muted">Обновление каждые 15 минут из журнала Nginx. Для проверки запустите site:views.</div>
+            @endif
+        </div>
+
         <div class="ex-cc-card">
             <div class="ex-cc-title">
                 <span>Курс EUR/GEL · NBG</span>
