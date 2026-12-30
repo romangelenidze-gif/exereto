@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\FeedProduct;
 use App\Models\User;
 use App\Services\CurrencyService;
+use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\ColorNormalizer;
 use App\Services\Feeds\ModivoProductTitle;
 use App\Services\Feeds\ProductVariants;
@@ -51,6 +52,16 @@ class ProductPageTest extends TestCase
         ]);
     }
 
+    public function test_product_menu_uses_the_department_tree_without_loading_homepage_tiles(): void
+    {
+        $this->product('MENU');
+        $tiles = $this->partialMock(FeedCategoryTiles::class);
+        $tiles->shouldNotReceive('get');
+        $tiles->shouldReceive('getTreeByGender')->once()->andReturn(['all' => [], 'women' => [], 'men' => [], 'kids' => []]);
+
+        $this->get('/product/notos/MENU')->assertOk()->assertSee('categoriesDrawer(', false);
+    }
+
     public function test_fast_product_probe_stays_private_and_out_of_slow_events(): void
     {
         $this->product('FAST');
@@ -79,8 +90,12 @@ class ProductPageTest extends TestCase
         foreach (['bootstrap_route', 'web_middleware', 'dispatch', 'render', 'middleware_out', 'send', 'termination'] as $stage) {
             $this->assertGreaterThanOrEqual(0, $recorded[$stage]);
         }
-        $this->assertSame(array_sum($stages) + 1800, array_sum($recorded));
+        $parts = array_intersect_key($recorded, array_flip(['render_header', 'render_related', 'render_product', 'render_layout']));
+        $this->assertCount(4, $parts);
+        $this->assertEqualsWithDelta($recorded['render'], array_sum($parts), 2);
+        $this->assertSame(array_sum($stages) + 1800, array_sum(array_diff_key($recorded, $parts)));
         $this->artisan('site:performance')
+            ->expectsOutputToContain('SlowPDPRequest at=')
             ->expectsOutputToContain('SlowPDP Samples=1 TotalMs=')
             ->doesntExpectOutputToContain('private')
             ->assertSuccessful();

@@ -1,5 +1,3 @@
-@props(['categories' => []])
-
 @php
     $currentLocale = app()->getLocale();
 

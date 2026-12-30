@@ -122,7 +122,13 @@
 >
 
     <!-- Header + Drawer -->
+    @php
+        $headerStartedAt = hrtime(true);
+    @endphp
     <x-layouts.header />
+    @php
+        request()->attributes->set('header_render_ns', hrtime(true) - $headerStartedAt);
+    @endphp
 
     <!-- Main Content -->
     <main class="flex-grow relative">

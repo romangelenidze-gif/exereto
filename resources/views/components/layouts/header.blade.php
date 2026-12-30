@@ -1,7 +1,6 @@
 @php
     $headerQuery = \App\Services\Catalog\CatalogFilters::searchQuery(request());
     $productHeader = request()->routeIs('feed-product.show', '*.feed-product.show');
-    $headerCategories = app(\App\Services\FeedCategoryTiles::class)->get();
 @endphp
 
 <header class="sticky top-0 lg:static z-40 text-[#1d1d1f] w-full transition-transform duration-300 ease-out will-change-transform"
@@ -254,5 +253,5 @@
     </div>
 </header>
 
-<x-public-ui.categories-drawer :categories="$headerCategories" />
+<x-public-ui.categories-drawer />
 <x-layouts.search-sheet :initial-query="$headerQuery" :show-mobile-categories="$productHeader" />

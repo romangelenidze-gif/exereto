@@ -345,6 +345,9 @@
 </div>
 
 <!-- Релевантные (похожие) товары -->
+@php
+    request()->attributes->set('product_related_start', hrtime(true));
+@endphp
 @if(isset($relatedProducts) && $relatedProducts->isNotEmpty())
     <section id="related-products" class="max-w-[1680px] mx-auto px-6 md:px-10 xl:px-14 py-16 mt-0 scroll-mt-24">
         <h2 class="text-2xl font-bold tracking-tight text-zinc-900 mb-8">{{ __('Вам также может понравиться') }}</h2>
@@ -357,6 +360,7 @@
 @endif
 
 @php
+    request()->attributes->set('product_related_end', hrtime(true));
     $recentProduct = [
         'feed' => (string) $product->feed,
         'sku' => (string) $product->sku,

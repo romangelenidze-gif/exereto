@@ -120,9 +120,9 @@ class SitePerformanceCommand extends Command
                     continue;
                 }
                 $samples++;
-                if ($field === 'catalog_ms' && $samples <= 5) {
-                    $this->line(sprintf('SlowCatalogRequest at=%s route=%s kernel=%dms StagesMs=%s',
-                        $event->created_at, $this->routeGroup($event->signature), $event->duration_ms,
+                if ($samples <= 5) {
+                    $this->line(sprintf('%sRequest at=%s route=%s kernel=%dms StagesMs=%s',
+                        $label, $event->created_at, $this->routeGroup($event->signature), $event->duration_ms,
                         json_encode(array_filter($stages, 'is_int'))));
                 }
                 foreach ($stages as $stage => $ms) {

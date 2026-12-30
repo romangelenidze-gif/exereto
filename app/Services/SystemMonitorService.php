@@ -253,6 +253,12 @@ class SystemMonitorService
                 } else {
                     $stages['before_controller'] = max(0, $durationMs - array_sum($stages));
                 }
+                if ($marks->has('product_related_end') && $marks->has('header_render_ns')) {
+                    $stages['render_header'] = (int) round($marks->get('header_render_ns') / 1e6);
+                    $stages['render_related'] = (int) round(($marks->get('product_related_end') - $marks->get('product_related_start')) / 1e6);
+                    $stages['render_product'] = (int) round(($marks->get('product_related_start') - $marks->get('product_controller_end')) / 1e6);
+                    $stages['render_layout'] = max(0, $stages['render'] - $stages['render_product'] - $stages['render_related'] - $stages['render_header']);
+                }
             } else {
                 $stages['outside_controller'] = max(0, $durationMs - array_sum($stages));
             }
