@@ -8,6 +8,7 @@ use App\Models\User;
 use Filament\Facades\Filament;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -63,6 +64,24 @@ class AdminPanelTest extends TestCase
         foreach (['system-command-center', 'customers', 'audit-logs', 'showcase-products', 'manage-category-covers', 'manage-site-content'] as $path) {
             $this->get('/admin/'.$path)->assertOk();
         }
+    }
+
+    public function test_command_center_shows_the_storefront_breakdown_and_partial_day_in_tbilisi(): void
+    {
+        $this->travelTo(now('Asia/Tbilisi')->setDate(2026, 12, 31)->setTime(1, 0));
+        Cache::put('storefront.views.report', [
+            'updated' => '2026-12-31 00:45', 'first' => '2026-12-30 03:54',
+            'breakdown' => [
+                '2026-12-31' => ['likely' => 31, 'suspicious' => 1200, 'unknown' => 16, 'robots' => 8],
+                '2026-12-30' => ['likely' => 49, 'suspicious' => 2300, 'unknown' => 54, 'robots' => 11],
+            ],
+        ]);
+
+        $this->get('/admin/system-command-center')->assertOk()->assertSeeTextInOrder([
+            'Просмотры витрины', 'Сегодня', 'Вчера', 'с 03:54', 'Всего с роботами', '1 255', '2 414',
+            'Вероятно, люди', '31', '49', 'Подозрительные просмотры', '1 200', '2 300',
+            'Не определено', '16', '54', 'Роботы по User-Agent', '8', '11',
+        ]);
     }
 
     public function test_editor_ignores_retired_content_and_preserves_its_saved_value(): void

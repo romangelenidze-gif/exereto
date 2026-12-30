@@ -123,6 +123,53 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertStringNotContainsString('192.0.2.1', $saved);
     }
 
+    public function test_storefront_breakdown_separates_declared_robots_and_uncertain_landings_from_navigation(): void
+    {
+        config(['app.url' => 'https://store.example']);
+        $this->travelTo(now('Asia/Tbilisi')->setDate(2026, 12, 31)->setTime(12, 0));
+        $log = Storage::fake('views')->path('access.log');
+        $row = static fn (string $ref, string $agent = 'Mozilla/5.0'): string => '192.0.2.1 - - [31/Dec/2026:04:30:01 +0000] "GET /ka/product/feed/item HTTP/2.0" 200 30 "'.$ref.'" "'.$agent.'"'.PHP_EOL;
+        file_put_contents($log, implode('', [
+            $row('-'), $row('https://store.example.invalid/ka/brand/test'), $row('https://store.example/help'),
+            $row('https://store.example/ka/brand/test?q=private'),
+            $row('-', 'Mozilla/5.0 (compatible; Claude-SearchBot/1.0)'),
+            $row('-', 'RiverBot/1.0'), $row('-', 'Mozilla/5.0 (compatible; Epochal-Search/1.0)'),
+            $row('-', 'ExeretoPerformanceBot/1.0'), $row('-', 'ExeretoMonitor/1.0'),
+        ]));
+        Cache::put('storefront.views.files', ['log:'.$log => ['offset' => filesize($log), 'days' => ['2026-12-31' => 999]]]);
+
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+
+        $report = Cache::get('storefront.views.report');
+        $this->assertSame(4, $report['days']['2026-12-31']);
+        $this->assertSame(['likely' => 0, 'suspicious' => 1, 'unknown' => 3, 'robots' => 3], $report['breakdown']['2026-12-31']);
+    }
+
+    public function test_storefront_navigation_survives_incremental_reads_and_rotation_without_persisting_visitor_data(): void
+    {
+        config(['app.url' => 'https://store.example']);
+        $this->travelTo(now('Asia/Tbilisi')->setDate(2026, 12, 31)->setTime(12, 0));
+        $log = Storage::fake('views')->path('access.log');
+        $source = '192.0.2.1 - - [30/Dec/2026:19:55:00 +0000] "GET /ka/brand/test?q=private HTTP/2.0" 200 30 "-" "Mozilla/Personal"'.PHP_EOL;
+        $product = '192.0.2.1 - - [30/Dec/2026:20:05:00 +0000] "GET /ka/product/feed/item HTTP/2.0" 200 30 "https://store.example/ka/brand/test?q=private" "Mozilla/Personal"'.PHP_EOL;
+        file_put_contents($log, $source);
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+        rename($log, $log.'.1');
+        file_put_contents($log, $product.str_replace('192.0.2.1', '192.0.2.2', $product)
+            .str_replace('Personal', 'Other', $product)
+            .str_replace('20:05:00', '20:25:01', $product));
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+        $this->artisan('site:views', ['--log' => $log])->assertSuccessful();
+
+        $report = Cache::get('storefront.views.report');
+        $this->assertSame(['2026-12-31' => 4, '2026-12-30' => 1], $report['days']);
+        $this->assertSame(['likely' => 1, 'suspicious' => 3, 'unknown' => 0, 'robots' => 0], $report['breakdown']['2026-12-31']);
+        $saved = json_encode(Cache::many(['storefront.views.files', 'storefront.views.report']), JSON_UNESCAPED_SLASHES);
+        foreach (['192.0.2.', '/ka/', 'private', 'Personal'] as $sensitive) {
+            $this->assertStringNotContainsString($sensitive, $saved);
+        }
+    }
+
     public function test_nginx_report_correlates_errors_in_utc_without_exposing_visitors_or_search_terms(): void
     {
         $row = static fn (string $time, int $status, string $agent): string => '192.0.2.1 - - [29/Dec/2026:'.$time.' +0100] "GET /ka/product-search?q=private HTTP/2.0" '.$status.' 1 "-" "'.$agent.'"';

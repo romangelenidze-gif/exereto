@@ -227,20 +227,61 @@
                 <span>Просмотры витрины · Тбилиси</span>
                 <span>{{ $views['updated'] ?? 'Нет свежих данных' }}</span>
             </div>
-            @if($views)
-                @foreach(['Сегодня' => $today, 'Вчера' => $today->copy()->subDay()] as $label => $date)
-                    @php
-                        $day = $date->toDateString();
-                        $count = $views['days'][$day] ?? null;
-                    @endphp
-                    <span style="margin-right: 24px">{{ $label }}
-                        <b>{{ $count === null || substr($views['first'], 0, 10) > $day ? '—' : number_format($count, 0, '.', ' ') }}</b>
-                        @if(substr($views['first'], 0, 10) === $day)
-                            (с {{ substr($views['first'], 11) }})
-                        @endif
-                    </span>
-                @endforeach
-                <div class="ex-cc-muted">Примерно, по запросам к главной, каталогу, поиску и товарам. Повторные открытия учитываются. Часть ботов может попасть в статистику.</div>
+            @if(isset($views['breakdown']))
+                @php
+                    $viewDays = ['Сегодня' => $today->toDateString(), 'Вчера' => $today->copy()->subDay()->toDateString()];
+                    $viewGroups = [
+                        'total' => 'Всего с роботами',
+                        'likely' => 'Вероятно, люди',
+                        'suspicious' => 'Подозрительные просмотры',
+                        'unknown' => 'Не определено',
+                        'robots' => 'Роботы по User-Agent',
+                    ];
+                @endphp
+                <table class="ex-cc-tbl" style="font-variant-numeric:tabular-nums">
+                    <thead>
+                        <tr>
+                            <th>Просмотры страниц</th>
+                            @foreach($viewDays as $label => $day)
+                                <th style="text-align:right">
+                                    {{ $label }}
+                                    @if(substr($views['first'], 0, 10) === $day)
+                                        (с {{ substr($views['first'], 11) }})
+                                    @endif
+                                </th>
+                            @endforeach
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($viewGroups as $group => $label)
+                            <tr>
+                                <td>{{ $label }}</td>
+                                @foreach($viewDays as $day)
+                                    @php
+                                        $counts = $views['breakdown'][$day] ?? null;
+                                        $value = $counts && substr($views['first'], 0, 10) <= $day
+                                            ? ($group === 'total' ? array_sum($counts) : $counts[$group])
+                                            : null;
+                                    @endphp
+                                    <td style="text-align:right;font-weight:{{ $group === 'total' ? 700 : 500 }}">
+                                        {{ $value === null ? '—' : number_format($value, 0, '.', ' ') }}
+                                    </td>
+                                @endforeach
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+                <div class="ex-cc-muted" style="margin-top:0.6rem">
+                    Повторные просмотры учитываются. Число посетителей не подсчитывается.
+                </div>
+                <details class="ex-cc-muted">
+                    <summary style="cursor:pointer">Как оцениваем трафик</summary>
+                    Вероятные просмотры людьми — переходы, для которых за предыдущие 30 минут в журнале есть запрос
+                    страницы-источника с тем же IP и браузером. Если у карточки товара указан внутренний источник
+                    и совпадения нет, просмотр считается подозрительным. Так бывает и при смене сети или загрузке из кеша.
+                    Прямые и внешние заходы попадают в «Не определено». Роботов распознаём по названию программы.
+                    Наши нагрузочные тесты и мониторинг исключены.
+                </details>
             @else
                 <div class="ex-cc-muted">Обновление каждые 15 минут из журнала Nginx. Для проверки запустите site:views.</div>
             @endif
