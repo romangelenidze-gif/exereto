@@ -156,6 +156,48 @@ class MessengerWebhookTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_review_phrase_is_temporary_sender_scoped_and_revocable(): void
+    {
+        $reviewer = ['sender' => ['id' => '789']];
+        $this->assertSame(0, Artisan::call('messenger:review'));
+        $this->assertSame(1, preg_match('/REVIEW-[a-f0-9]{32}/', Artisan::output(), $matches));
+        $phrase = ['text' => $matches[0]];
+        $this->artisan('messenger:review')->assertFailed();
+        $this->webhook($phrase, $reviewer, false)->assertForbidden();
+        $this->webhook($phrase, $reviewer + ['timestamp' => now()->subHour()->getTimestampMs()]);
+        $this->webhook(['text' => 'REVIEW-wrong'], $reviewer);
+        $this->webhook(['text' => 'hello'], $reviewer);
+        Http::assertNothingSent();
+        $this->webhook($phrase, $reviewer);
+        Http::assertSent(static fn (Request $request): bool => count($request['message']['quick_replies']) === 10
+            && ! str_contains($request->body(), 'REVIEW-'));
+        $this->webhook(['mid' => 'button', 'quick_reply' => ['payload' => 'faq:buy']], $reviewer);
+        $this->webhook(['text' => 'menu'], ['sender' => ['id' => '888']]);
+        Http::assertSentCount(2);
+        $this->travel(61)->minutes();
+        $this->webhook(['mid' => 'expired', 'text' => 'menu'], $reviewer);
+        Http::assertSentCount(2);
+        Queue::fake();
+        $this->webhook($phrase + ['mid' => 'renew'], $reviewer);
+        $this->artisan('messenger:review --revoke')->assertSuccessful();
+        $this->webhook($phrase + ['mid' => 'revoked'], $reviewer);
+        Queue::assertPushed(SendMessengerReply::class, 1);
+        Queue::assertPushed(SendMessengerReply::class, static function (SendMessengerReply $job): bool {
+            $job->handle();
+
+            return true;
+        });
+        Http::assertSentCount(2);
+        $this->artisan('messenger:review')->assertSuccessful();
+        $this->webhook(['mid' => 'old-session', 'text' => 'menu'], $reviewer);
+        $this->travel(15)->days();
+        $this->artisan('messenger:review')->assertSuccessful();
+        Queue::assertPushed(SendMessengerReply::class, 1);
+        config(['services.messenger.mode' => 'live']);
+        $this->artisan('messenger:review --revoke')->assertSuccessful();
+        $this->artisan('messenger:review')->assertFailed();
+    }
+
     public function test_disabling_the_bot_also_stops_pending_jobs(): void
     {
         Queue::fake();

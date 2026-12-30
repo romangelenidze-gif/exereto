@@ -6,6 +6,7 @@ use App\Jobs\SendMessengerReply;
 use App\Services\MessengerDiagnostics;
 use App\Services\MessengerFaq;
 use App\Services\MessengerPairing;
+use App\Services\MessengerReviewAccess;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
@@ -88,6 +89,13 @@ final class MessengerWebhookController extends Controller
             }
 
             return;
+        }
+        if (str_starts_with(trim($text), 'REVIEW-')) {
+            if ($payload !== null || ! SendMessengerReply::validEvent($page, $sender, $time)
+                || ! MessengerReviewAccess::authorize($page, $sender, trim($text))) {
+                return;
+            }
+            $text = 'menu';
         }
         if (! SendMessengerReply::allowed($page, $sender, $time)) {
             MessengerDiagnostics::record('filter', SendMessengerReply::validEvent($page, $sender, $time) ? 'tester_mismatch' : 'invalid_id_or_timestamp');

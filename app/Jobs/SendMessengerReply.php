@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Services\MessengerDiagnostics;
 use App\Services\MessengerFaq;
+use App\Services\MessengerReviewAccess;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -31,7 +32,8 @@ final class SendMessengerReply implements ShouldBeEncrypted, ShouldQueue
         $config = config('services.messenger');
 
         return self::validEvent($page, $sender, $time)
-            && ($config['mode'] === 'live' || ($config['mode'] === 'test' && $sender === (string) $config['test_sender']));
+            && ($config['mode'] === 'live' || ($config['mode'] === 'test'
+                && ($sender === (string) $config['test_sender'] || MessengerReviewAccess::authorize($page, $sender))));
     }
 
     public static function validEvent(string $page, string $sender, int $time): bool
