@@ -56,7 +56,7 @@ class FeedCategoryController extends Controller
         $filters = $params->filters;
         $canonicalSlug = $slug === 'childrens-fashion' ? 'kids' : $slug;
         $categoryUrl = route('feed-category.show', ['slug' => $canonicalSlug]);
-        $indexable = $page->pagination['total'] > 0 && ! $hasConstraints && $filters['sort'] === 'relevance';
+        $indexable = $page->products !== [] && ! $hasConstraints && $filters['sort'] === 'relevance';
         $canonical = $categoryUrl;
         if ($indexable && $params->page > 1) {
             $canonical .= '?page='.$params->page;

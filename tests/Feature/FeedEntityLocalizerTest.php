@@ -47,6 +47,25 @@ class FeedEntityLocalizerTest extends TestCase
         $this->assertSame('Model Портмоне', $localizer->localizeCardTitles($cards, 'ru', false)[0]['title']);
     }
 
+    public function test_dictionary_groups_sparse_cache_misses_and_skips_sql_on_repeat(): void
+    {
+        $hashes = array_map(static fn (int $id): string => EntityTranslation::hash("Shade $id"), range(1, 202));
+        foreach ([0, 201] as $index) {
+            EntityTranslation::create(['entity_type' => 'color', 'source_hash' => $hashes[$index],
+                'source_text' => 'Original', 'text_en' => "Colour $index"]);
+        }
+        TranslationDictionary::lookup(array_slice($hashes, 1, 200), 'en');
+
+        DB::enableQueryLog();
+        $dictionary = TranslationDictionary::lookup($hashes, 'en');
+        $this->assertSame([$hashes[0] => 'Colour 0', $hashes[201] => 'Colour 201'], $dictionary['color']);
+        $this->assertSame($dictionary, TranslationDictionary::lookup($hashes, 'en'));
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+        $this->assertCount(1, $queries);
+        $this->assertNotContains($hashes[1], $queries[0]['bindings']);
+    }
+
     public function test_dictionary_batches_types_and_caches_hits_and_misses_independently(): void
     {
         $hash = EntityTranslation::hash('Blue');

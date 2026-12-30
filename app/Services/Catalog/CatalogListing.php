@@ -23,7 +23,7 @@ final readonly class CatalogListing
         }
 
         // Match the keys used by category warming, including the empty filter set.
-        return $this->page($base, $params, 'cat:'.$tile['slug'].':'.$this->signature($params));
+        return $this->page($base, $params, 'cat:'.$tile['slug'].':'.$this->signature($params), category: true);
     }
 
     public function search(string $query, ?string $mode, bool $compareOnly, CatalogFilters $params): CatalogPage
@@ -62,14 +62,14 @@ final readonly class CatalogListing
         return md5(json_encode($this->tiles->normalizeFiltersForCache($params->filters)));
     }
 
-    private function page(Builder $base, CatalogFilters $params, string $prefix, bool $landing = false): CatalogPage
+    private function page(Builder $base, CatalogFilters $params, string $prefix, bool $landing = false, bool $category = false): CatalogPage
     {
         $filtered = $this->tiles->applyUserFilters($base, $params->filters);
         [$products, $total] = $this->tiles->paginateGroupedCards(
             $filtered, $params->filters['sort'], $params->page, $params->perPage, $prefix,
             shareRows: $landing && $params->filters['sort'] === 'relevance'
                 && array_diff_key($this->tiles->normalizeFiltersForCache($params->filters), ['brands' => true]) === [],
-            probeNext: in_array($params->filters['sort'], ['price_asc', 'price_desc'], true)
+            probeNext: $category || in_array($params->filters['sort'], ['price_asc', 'price_desc'], true)
                 || $params->filters['min_price'] !== null || $params->filters['max_price'] !== null
         );
 

@@ -113,29 +113,56 @@ class CatalogPageCacheTest extends TestCase
         $this->assertDatabaseMissing('system_slow_events', ['type' => 'request']);
     }
 
-    public function test_price_pages_probe_one_extra_id_without_counting_or_skipping_it_on_the_next_page(): void
+    /** @param list<string> $skus */
+    private function categoryWindow(array $skus, int $size, array &$calls): void
     {
-        config(['feeds.search_limit' => 2]);
+        config(['feeds.search_limit' => $size]);
         $rows = [];
-        foreach (['AAA', 'BBB', 'CCC', 'DDD'] as $sku) {
+        foreach ($skus as $sku) {
             $rows[] = ['id' => $this->product($sku, ['discount_percent' => 10])];
         }
-        $calls = [];
         $index = $this->createMock(Indexes::class);
-        $index->method('search')->willReturnCallback(
-            static function (string $query, array $params) use (&$calls, $rows): array {
-                if (($params['limit'] ?? null) === 0) {
-                    return ['hits' => [], 'facetDistribution' => [], 'estimatedTotalHits' => count($rows)];
-                }
-                $calls[] = $params;
-
-                return ['hits' => array_slice($rows, $params['offset'], $params['limit']), 'estimatedTotalHits' => 99999];
+        $index->method('search')->willReturnCallback(static function (string $query, array $params) use ($rows, &$calls): array {
+            if (($params['limit'] ?? null) === 0) {
+                return ['hits' => [], 'facetDistribution' => [], 'estimatedTotalHits' => count($rows)];
             }
-        );
+            $calls[] = $params;
+
+            return ['hits' => array_slice($rows, $params['offset'], $params['limit']), 'estimatedTotalHits' => 99999];
+        });
         $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['meiliIndex', 'buildFacets'])->getMock();
         $tiles->method('meiliIndex')->willReturn($index);
         $tiles->method('buildFacets')->willReturn([]);
         $this->app->instance(FeedCategoryTiles::class, $tiles);
+    }
+
+    public function test_unfiltered_category_stays_indexable_with_next_links_and_no_exact_count(): void
+    {
+        $calls = [];
+        $this->categoryWindow(['AAA', 'BBB', 'CCC'], 1, $calls);
+        $path = '/category/sales-offers';
+
+        $this->getJson($path)->assertOk()->assertJsonPath('pagination.total', null)
+            ->assertJsonPath('pagination.has_more', true)->assertSee('/product/adidas/AAA')->assertDontSee('/product/adidas/BBB');
+        $this->get($path)->assertOk()->assertSee('name="robots" content="index, follow"', false)
+            ->assertSee('href="'.url($path).'?page=2"', false)->assertSee('rel="next"', false);
+        $this->get($path.'?page=2')->assertOk()->assertSee('name="robots" content="index, follow"', false)
+            ->assertSee('rel="canonical" href="'.url($path).'?page=2"', false)
+            ->assertSee('hreflang="ka" href="'.url('/ka'.$path).'?page=2"', false)
+            ->assertSee('href="'.url($path).'?page=3"', false)->assertSee('rel="next"', false)
+            ->assertSee('/product/adidas/BBB')->assertDontSee('/product/adidas/CCC');
+        $this->get($path.'?page=3')->assertOk()->assertDontSee('rel="next"', false)->assertSee('/product/adidas/CCC');
+        $this->get($path.'?page=4')->assertNotFound();
+        $this->assertSame([0, 1, 2, 3], array_column($calls, 'offset'));
+        $this->assertSame([2, 2, 2, 2], array_column($calls, 'limit'));
+        $this->assertSame(['catalog_score:desc', 'id:asc'], $calls[0]['sort']);
+        $this->assertSame([], array_column($calls, 'hitsPerPage'));
+    }
+
+    public function test_price_pages_probe_one_extra_id_without_counting_or_skipping_it_on_the_next_page(): void
+    {
+        $calls = [];
+        $this->categoryWindow(['AAA', 'BBB', 'CCC', 'DDD'], 2, $calls);
         $path = '/category/sales-offers?min_price=40&sort=price_asc';
         $this->get($path)->assertOk()->assertSee('rel="next"', false)->assertSee('data-has-more="1"', false)
             ->assertSee('data-total-items=""', false)->assertDontSee('x-text="totalItems"', false)

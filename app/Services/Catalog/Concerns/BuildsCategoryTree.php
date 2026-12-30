@@ -759,7 +759,7 @@ trait BuildsCategoryTree
 
             foreach (['en', 'ru', 'ka', 'el'] as $loc) {
                 app()->setLocale($loc);
-                $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$slug}:{$defaultFilterHash}", $nextVersion);
+                $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$slug}:{$defaultFilterHash}", $nextVersion, probeNext: true);
             }
         }
 
