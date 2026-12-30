@@ -56,9 +56,11 @@
                             <input type="hidden" name="sort" value="{{ $activeSort }}">
                         </div>
 
+                        @unless($reuseSidebar)
                         <!-- Цена (перерисовывается только при реальном изменении гистограммы или границ) -->
                         @php
                             $priceSlotSig = md5(json_encode([
+                                $priceContext,
                                 $facets['price_range'] ?? null,
                                 $filters['min_price'] ?? null,
                                 $filters['max_price'] ?? null,
@@ -236,6 +238,7 @@
                             @endif
                         </div>
 
+                        @endunless
                         <div class="lg:hidden pt-2">
                             <button type="submit" class="apple-btn-primary w-full">
                                 {{ __('Показать товары') }}

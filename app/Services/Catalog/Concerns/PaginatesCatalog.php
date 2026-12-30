@@ -54,7 +54,11 @@ trait PaginatesCatalog
             static fn (array $data): int => $data[2] - now()->timestamp
         );
 
-        return [app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale), $total];
+        $start = hrtime(true);
+        $cards = app(CatalogTitleMemory::class)->withPublishedTitles($cards, $locale);
+        CatalogCache::record('published_titles', $start);
+
+        return [$cards, $total];
     }
 
     /** @return array{0: array<int, array<string, mixed>>, 1: ?int, 2: int} */
@@ -159,12 +163,13 @@ trait PaginatesCatalog
             $filters = $ctx['user_filters'];
             $filter = $query->filter($filters, $ctx['except']);
             $meiliParams = $this->numberedPageParams($searchQuery, $filter, $sort, $page, $perPage);
-            $totalKey = $searchQuery === '' && ($filters['size'] ?? '') === '' && empty($filters['stores']) && empty($filters['repriced'])
+            $simplePrices = ($filters['size'] ?? '') === '' && empty($filters['stores']) && empty($filters['repriced']);
+            $totalKey = $searchQuery === '' && $simplePrices
                 ? "catalog.index_total.v1.{$version}.".hash('sha256', $filter)
                 : null;
             $prices = $this->sizeSortPrices($ctx, $sort);
             [$hits, $total] = $prices === []
-                ? $this->indexPage($searchQuery, $meiliParams, $totalKey, $probeNext)
+                ? $this->indexPage($searchQuery, $meiliParams, $totalKey, $probeNext && $simplePrices)
                 : $this->sizeSortedPage($searchQuery, $meiliParams, $prices, $sort);
 
             if ($hits === []) {
@@ -276,8 +281,8 @@ trait PaginatesCatalog
     /** @return array{list<array<string,mixed>>, ?int} */
     private function indexPage(string $query, array $params, ?string $totalKey = null, bool $probeNext = false): array
     {
-        if ($totalKey !== null && ($probeNext || str_starts_with($params['sort'][0] ?? '', 'price:'))) {
-            $total = (int) Cache::get($totalKey, 0);
+        if ($probeNext || ($totalKey !== null && str_starts_with($params['sort'][0] ?? '', 'price:'))) {
+            $total = $totalKey === null ? 0 : (int) Cache::get($totalKey, 0);
             $limit = $params['hitsPerPage'];
             $offset = ($params['page'] - 1) * $limit;
             if ($probeNext || $offset < $total) {

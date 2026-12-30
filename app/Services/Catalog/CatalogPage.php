@@ -37,6 +37,7 @@ final readonly class CatalogPage
 
     public function json(): JsonResponse
     {
+        $start = hrtime(true);
         $html = '';
         foreach ($this->products as $product) {
             $html .= view('components.public-ui.product-card', [
@@ -45,6 +46,8 @@ final readonly class CatalogPage
             ])->render();
         }
 
-        return response()->json(['html' => $html, 'pagination' => $this->pagination]);
+        CatalogCache::record('cards_html', $start);
+
+        return response()->json(['html' => $html, 'pagination' => $this->pagination], options: JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 }

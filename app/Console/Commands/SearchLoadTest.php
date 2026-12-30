@@ -195,6 +195,7 @@ class SearchLoadTest extends Command
     {
         $failed = 0;
         $profiles = 0;
+        $sidebars = [];
         $stop = false;
         $this->line('Host='.parse_url($base, PHP_URL_HOST)." Runs={$runs} Concurrency={$limit}");
         for ($round = 1; $round <= $runs; $round++) {
@@ -221,11 +222,13 @@ class SearchLoadTest extends Command
                 Cache::put($scope.':pending:'.$id, parse_url($path, PHP_URL_PATH), 90);
                 $probes[$path] = $id;
             }
-            $responses = Http::pool(static function (Pool $pool) use ($base, $probes, $headers): void {
+            $responses = Http::pool(static function (Pool $pool) use ($base, $probes, $headers, $mode, $sidebars): void {
                 foreach ($probes as $path => $id) {
+                    $sidebar = $sidebars[parse_url($path, PHP_URL_PATH)] ?? null;
+                    $reuse = $mode === 'partial' && $sidebar !== null ? ['X-Catalog-Sidebar' => $sidebar] : [];
                     $pool->as($path)->connectTimeout(3)->timeout(12)->withoutRedirecting()
                         ->withUserAgent('ExeretoPerformanceBot/1.0')
-                        ->withHeaders(['X-Exereto-Probe' => $id, ...$headers])
+                        ->withHeaders(['X-Exereto-Probe' => $id, ...$headers, ...$reuse])
                         ->get($base.$path.(str_contains($path, '?') ? '&' : '?').'_probe='.$id);
                 }
             }, $limit);
@@ -244,6 +247,15 @@ class SearchLoadTest extends Command
 
                     return self::FAILURE;
                 }
+                $sidebar = '';
+                if ($this->option('vary-sort') && $mode !== 'json' && preg_match('/data-sidebar-sig="([a-f0-9]{64})"/', $response->body(), $matches)) {
+                    $route = parse_url($path, PHP_URL_PATH);
+                    if ($mode === 'partial') {
+                        $reused = ($sidebars[$route] ?? null) === $matches[1] && ! str_contains($response->body(), 'id="catalog-facets-slot"');
+                        $sidebar = $reused ? ' Sidebar=reused' : ' Sidebar=rendered';
+                    }
+                    $sidebars[$route] = $matches[1];
+                }
                 $stats = $response->handlerStats();
                 $stop = $stop || ($stats['total_time'] ?? 0) >= 5;
                 $result = $scope.':result:'.$id;
@@ -252,7 +264,7 @@ class SearchLoadTest extends Command
                 }
                 $profile = Cache::pull($result);
                 $profiles += (int) is_array($profile);
-                $this->line(sprintf('Run=%d %s Mode=%s Bytes=%d Setup=%s TTFB=%s Total=%s StagesMs=%s', $round, $path, $mode, strlen($response->body()),
+                $this->line(sprintf('Run=%d %s Mode=%s Bytes=%d%s Setup=%s TTFB=%s Total=%s StagesMs=%s', $round, $path, $mode, strlen($response->body()), $sidebar,
                     isset($stats['pretransfer_time']) ? round($stats['pretransfer_time'] * 1000).'ms' : '-',
                     isset($stats['starttransfer_time']) ? round($stats['starttransfer_time'] * 1000).'ms' : '-',
                     isset($stats['total_time']) ? round($stats['total_time'] * 1000).'ms' : '-',

@@ -74,6 +74,12 @@
     $currency = app(\App\Services\CurrencyService::class);
     $currencySymbol = $currency->symbol();
     $isGel = $currency->isGel();
+    $priceContext = [app()->getLocale(), $currencySymbol, $isGel ? $currency->eurToGelRate() : null];
+    $sidebarSig = hash('sha256', serialize([
+        $priceContext, $facets, \Illuminate\Support\Arr::except($filters, ['sort']),
+    ]));
+    $reuseSidebar = request()->attributes->get('catalog_partial', false)
+        && request()->header('X-Catalog-Sidebar') === $sidebarSig;
 
     $activeSort = $filters['sort'] ?? 'relevance';
     $sortLabels = [
@@ -198,6 +204,7 @@
 
                 <!-- Сетка карточек товаров (только она приглушается на время подгрузки) -->
                 <div id="catalog-grid-slot"
+                     data-sidebar-sig="{{ $sidebarSig }}"
                      data-current-page="{{ (int) $pagination['current_page'] }}"
                      data-has-more="{{ (int) $pagination['has_more'] }}"
                      data-total-items="{{ $pagination['total'] }}"

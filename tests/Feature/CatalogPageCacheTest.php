@@ -101,7 +101,7 @@ class CatalogPageCacheTest extends TestCase
             $this->get('/product-search?q=sport&min_price=31&_probe='.$token, ['X-Exereto-Probe' => $token])->assertOk();
             SystemMonitorService::recordSlowRequest(request(), 200, 1900);
             $profile = Cache::pull('catalog:result:'.$token);
-            foreach ([$stage, 'bootstrap_route', 'web_middleware', 'action', 'render', 'after_render'] as $key) {
+            foreach ([$stage, 'published_titles', 'bootstrap_route', 'web_middleware', 'action', 'render', 'after_render'] as $key) {
                 $this->assertArrayHasKey($key, $profile);
             }
             $this->assertSame($stage === 'page_build', isset($profile['meili_search'], $profile['card_sql']));
@@ -147,6 +147,33 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame([0, 2, 4], array_column($calls, 'offset'));
         $this->assertSame([3, 3, 3], array_column($calls, 'limit'));
         $this->assertSame([], array_column($calls, 'hitsPerPage'));
+    }
+
+    public function test_text_search_with_price_filters_uses_lookahead_without_reusing_another_query_count(): void
+    {
+        config(['feeds.search_limit' => 1]);
+        $rows = [['id' => $this->product('FIRST')], ['id' => $this->product('SECOND')]];
+        $calls = [];
+        $index = $this->createMock(Indexes::class);
+        $index->method('search')->willReturnCallback(static function (string $query, array $params) use ($rows, &$calls): array {
+            $calls[] = [$query, $params];
+            if (isset($params['hitsPerPage'])) {
+                return ['hits' => [$rows[0]], 'totalHits' => 88];
+            }
+
+            return ['hits' => array_slice($rows, $params['offset'], $params['limit']), 'estimatedTotalHits' => 999];
+        });
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        $this->getJson('/product-search?q=running')->assertOk()->assertJsonPath('pagination.total', 88);
+        $path = '/product-search?q=sport&min_price=30';
+        $this->getJson($path)->assertOk()->assertJsonPath('pagination.total', null)
+            ->assertJsonPath('pagination.has_more', true)->assertSee('FIRST')->assertDontSee('SECOND');
+        $this->getJson($path.'&page=2')->assertOk()->assertJsonPath('pagination.total', 2)
+            ->assertJsonPath('pagination.has_more', false)->assertSee('SECOND')->assertDontSee('FIRST');
+        $this->assertSame(['running', 'sport', 'sport'], array_column($calls, 0));
+        $this->assertSame([0, 1], array_column(array_column($calls, 1), 'offset'));
+        $this->assertSame([2, 2], array_column(array_column($calls, 1), 'limit'));
+        $this->assertStringContainsString('price >= 30', $calls[1][1]['filter']);
     }
 
     public function test_price_filter_uses_an_existing_total_but_keeps_numbered_queries_isolated(): void
@@ -568,6 +595,8 @@ class CatalogPageCacheTest extends TestCase
         $this->product('HIDDEN-SALE', ['discount_percent' => 30, 'cascade_hidden' => true]);
         foreach (['/category/sales-offers', '/ru/category/sales-offers', '/ka/category/sales-offers', '/ru/category/sales-offers'] as $url) {
             $response = $this->getJson($url)->assertOk()->assertJsonPath('pagination.total', 1);
+            $this->assertArrayHasKey('cards_html', request()->attributes->get('catalog_ms'));
+            $this->assertLessThan(strlen(json_encode($response->json())), strlen($response->getContent()));
             $html = $response->json('html');
             $prefix = strstr($url, '/category/', true);
             $this->assertStringContainsString($prefix.'/product/adidas/VISIBLE-SALE', $html);

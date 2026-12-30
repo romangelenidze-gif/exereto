@@ -86,6 +86,35 @@ class CatalogListingTest extends TestCase
             ->assertSee('search-sheet-backdrop', false);
     }
 
+    public function test_sort_swap_omits_only_unchanged_filters_and_keeps_navigation_and_direct_visits_intact(): void
+    {
+        $category = DB::table('categories')->insertGetId(['slug' => 'shoes', 'name_en' => 'Shoes', 'name_ru' => 'Обувь', 'name_ka' => 'ფეხსაცმელი']);
+        foreach (range(1, 4) as $i) {
+            $this->product('PAIR'.$i, 10 * $i, ['category_id' => $category]);
+        }
+        $tiles = $this->getMockBuilder(FeedCategoryTiles::class)->onlyMethods(['buildFacets'])->getMock();
+        $brands = array_map(static fn (int $i): array => ['name' => 'Brand '.$i, 'count' => $i], range(1, 100));
+        $tiles->method('buildFacets')->willReturnCallback(static function () use (&$brands): array {
+            return ['brands' => $brands];
+        });
+        $this->app->instance(FeedCategoryTiles::class, $tiles);
+        $url = '/category/shoes?min_price=5&sort=price_desc';
+        $headers = ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest', 'X-Catalog-Partial' => '1'];
+        $initial = $this->get('/category/shoes?min_price=5&sort=price_asc')->assertOk()->assertSee('Brand 100');
+        $this->assertSame(1, preg_match('/data-sidebar-sig="([a-f0-9]{64})"/', $initial->getContent(), $matches));
+        $known = ['X-Catalog-Sidebar' => $matches[1]] + $headers;
+        $full = $this->get($url.'&_catalog=1', $headers)->assertOk()->assertSee('Brand 100');
+        $compact = $this->get($url.'&_catalog=1', $known)->assertOk()
+            ->assertDontSee('catalog-facets-slot')->assertDontSee('catalog-price-slot')
+            ->assertSee('name="sort" value="price_desc"', false)->assertSee('rel="next"', false)
+            ->assertSeeInOrder(['/product/adidas/PAIR4', '/product/adidas/PAIR3']);
+        $this->assertLessThan(strlen($full->getContent()), strlen($compact->getContent()));
+        $this->get($url, $known)->assertOk()->assertSee('Brand 100');
+        $this->get($url.'&discount=1&_catalog=1', $known)->assertOk()->assertSee('catalog-price-slot')->assertSee('Brand 100');
+        $brands[] = ['name' => 'Brand 101', 'count' => 1];
+        $this->get($url.'&_catalog=1', $known)->assertOk()->assertSee('Brand 101');
+    }
+
     public function test_kids_departments_exclude_toys_and_adult_products_even_with_a_conflicting_filter(): void
     {
         foreach (['clothing', 'shoes', 'toys'] as $slug) {

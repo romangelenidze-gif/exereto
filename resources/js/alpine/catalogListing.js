@@ -20,9 +20,17 @@ async function swapCatalog(ctx, targetUrl, pushHistory) {
 
     try {
         const partialUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + '_catalog=1';
+        const headers = { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' };
+        const sidebarSig = document.getElementById('catalog-grid-slot')?.dataset?.sidebarSig;
+        // A cancelled request may have left edited checkboxes in the previous sidebar.
+        if (sidebarSig && document.getElementById('catalog-price-slot') && document.getElementById('catalog-facets-slot')
+            && !Array.from(document.querySelectorAll('#catalog-sidebar-slot input[type="checkbox"]'))
+                .some(input => input.checked !== input.defaultChecked)) {
+            headers['X-Catalog-Sidebar'] = sidebarSig;
+        }
         const resp = await fetch(partialUrl, {
             signal: ctrl.signal,
-            headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest', 'X-Catalog-Partial': '1' },
+            headers,
             credentials: 'same-origin',
         });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);

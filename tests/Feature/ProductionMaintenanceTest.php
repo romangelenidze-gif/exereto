@@ -19,6 +19,7 @@ use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -258,14 +259,22 @@ class ProductionMaintenanceTest extends TestCase
                 return Http::response(['pagination' => ['current_page' => 2]]);
             }
 
-            return Http::response('ok', 200, isset($request['_catalog']) ? ['X-Catalog-Partial' => '1'] : []);
+            $signature = hash('sha256', parse_url($request->url(), PHP_URL_PATH));
+
+            return Http::response('<div data-sidebar-sig="'.$signature.'"></div>', 200, isset($request['_catalog']) ? ['X-Catalog-Partial' => '1'] : []);
         }]);
 
-        $this->artisan('search:load-test 3 --catalog-profile --vary-sort --sort-min=41')
-            ->expectsOutputToContain('Setup=')->expectsOutputToContain('Total=6 Failed=0 Profiles=6')->assertSuccessful();
+        $this->assertSame(0, Artisan::call('search:load-test 3 --catalog-profile --vary-sort --sort-min=41'));
+        $output = Artisan::output();
+        $this->assertStringContainsString('Setup=', $output);
+        $this->assertSame(2, substr_count($output, 'Sidebar=reused'), $output);
+        $this->assertStringContainsString('Total=6 Failed=0 Profiles=6', $output);
         $expected = [['41', '159', 'price_asc', '1'], ['41', '159', 'price_desc', '1'], ['41', '159', 'price_desc', '2']];
         $this->assertSame($expected, $paths['/ka/category/sales-offers']);
         $this->assertSame($expected, $paths['/category/shoes']);
+        Http::assertNotSent(static fn (Request $request): bool => isset($request['_catalog'])
+            ? ! $request->hasHeader('X-Catalog-Sidebar', hash('sha256', parse_url($request->url(), PHP_URL_PATH)))
+            : $request->hasHeader('X-Catalog-Sidebar'));
         Http::assertSent(static fn (Request $request): bool => $request->hasHeader('X-Catalog-Partial', '1')
             && $request->hasHeader('X-Requested-With', 'XMLHttpRequest') && $request['_catalog'] === '1' && $request['sort'] === 'price_desc');
         Http::assertSent(static fn (Request $request): bool => $request->hasHeader('Accept', 'application/json')

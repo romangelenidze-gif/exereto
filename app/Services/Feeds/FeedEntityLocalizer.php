@@ -771,18 +771,23 @@ class FeedEntityLocalizer
     /**
      * Include the same subphrases as translateSingleSpan without loading the entire dictionary.
      *
+     * @param  array<string,true>  $seenSpans
      * @return list<string>
      */
-    private static function cardHashes(string $text, bool $colour = false): array
+    private static function cardHashes(string $text, array &$seenSpans, bool $colour = false): array
     {
-        $hashes = $colour ? self::displayHashes('', $text) : self::displayHashes($text, '');
         $decoded = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         if (! self::containsGreek($decoded)) {
-            return $hashes;
+            return $colour ? self::displayHashes('', $text) : [];
         }
 
+        $hashes = $colour ? self::displayHashes('', $text) : self::displayHashes($text, '');
         preg_match_all('/\p{Greek}+(?:\s+\p{Greek}+)*/u', self::normalizeGreekHomoglyphs($decoded), $matches);
-        foreach (array_unique($matches[0]) as $span) {
+        foreach ($matches[0] as $span) {
+            if (isset($seenSpans[$span])) {
+                continue;
+            }
+            $seenSpans[$span] = true;
             $hashes[] = EntityTranslation::hash($span);
             $words = preg_split('/\s+/u', $span);
             $count = count($words);
@@ -807,11 +812,18 @@ class FeedEntityLocalizer
         $saved = $includePublished ? app(CatalogTitleMemory::class)->cardTitles($cards, $language) : [];
         $titleHashes = [];
         $colourHashes = [];
+        $titleSpans = [];
+        $colourSpans = [];
+        $colours = [];
         foreach ($cards as $index => $card) {
             if (! isset($saved[$index])) {
-                array_push($titleHashes, ...self::cardHashes((string) ($card['title'] ?? '')));
+                array_push($titleHashes, ...self::cardHashes((string) ($card['title'] ?? ''), $titleSpans));
             }
-            array_push($colourHashes, ...self::cardHashes((string) ($card['colour'] ?? ''), colour: true));
+            $colour = (string) ($card['colour'] ?? '');
+            if ($colour !== '' && ! isset($colours[$colour])) {
+                array_push($colourHashes, ...self::cardHashes($colour, $colourSpans, colour: true));
+                $colours[$colour] = $colour;
+            }
         }
 
         $dictionaries = TranslationDictionary::lookupMany($language === $locale
@@ -819,6 +831,8 @@ class FeedEntityLocalizer
             : [$locale => $colourHashes, $language => $titleHashes]);
         $dict = $dictionaries[$locale];
         $titleDict = $dictionaries[$language];
+        $spanCache = [];
+        $translatedColours = array_map(static fn (string $colour): ?string => self::translateColour($colour, $locale, $dict), $colours);
         foreach ($cards as $i => $card) {
             $rawTitle = (string) ($card['title'] ?? '');
             if (isset($saved[$i])) {
@@ -826,14 +840,14 @@ class FeedEntityLocalizer
             } elseif ($rawTitle !== '') {
                 $decodedTitle = html_entity_decode($rawTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $cards[$i]['title'] = self::containsGreek($decodedTitle)
-                    ? self::normalizeGreekHomoglyphs(self::translateTextWithDictionary($rawTitle, $language, $titleDict))
+                    ? self::normalizeGreekHomoglyphs(self::translateTextWithDictionary($rawTitle, $language, $titleDict, $spanCache))
                     : $decodedTitle;
             }
 
             $rawColour = (string) ($card['colour'] ?? '');
             if ($rawColour !== '') {
                 $cards[$i]['raw_colour'] ??= $rawColour;
-                $cards[$i]['colour'] = self::translateColour($rawColour, $locale, $dict);
+                $cards[$i]['colour'] = $translatedColours[$rawColour];
             }
         }
 

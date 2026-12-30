@@ -49,6 +49,40 @@ test('filter changes discard a late page even when fetch ignores cancellation', 
     await swap;
 });
 
+test('sort swaps reuse the current sidebar only while the displayed checkboxes are clean', async () => {
+    const catalog = listing();
+    const grid = { dataset: { sidebarSig: 'initial' }, getBoundingClientRect: () => ({ top: 0 }) };
+    const checkbox = { checked: false, defaultChecked: false };
+    const facets = { innerHTML: 'existing' };
+    const elements = { 'catalog-grid-slot': grid, 'catalog-facets-slot': facets, 'catalog-price-slot': {} };
+    globalThis.document = {
+        getElementById: id => elements[id],
+        querySelectorAll: selector => selector.includes('checkbox') ? [checkbox] : [],
+    };
+    globalThis.DOMParser = class {
+        parseFromString(sig) {
+            const parts = { 'catalog-grid-slot': { dataset: { sidebarSig: sig }, innerHTML: 'sorted' } };
+            if (sig === 'updated') parts['catalog-facets-slot'] = { innerHTML: 'changed' };
+            return { getElementById: id => parts[id] };
+        }
+    };
+    globalThis.requestAnimationFrame = callback => callback();
+    const sent = [];
+    globalThis.fetch = async (url, options) => {
+        sent.push(options.headers['X-Catalog-Sidebar']);
+        return { ok: true, text: async () => sent.length === 1 ? 'initial' : 'updated' };
+    };
+    await catalog.fetchAndSwap('?sort=price_asc', false);
+    assert.equal(facets.innerHTML, 'existing');
+    assert.equal(grid.innerHTML, 'sorted');
+    checkbox.checked = true;
+    await catalog.fetchAndSwap('?brands[]=A', false);
+    assert.equal(facets.innerHTML, 'changed');
+    checkbox.defaultChecked = true;
+    await catalog.fetchAndSwap('?brands[]=A&sort=price_desc', false);
+    assert.deepEqual(sent, ['initial', undefined, 'updated']);
+});
+
 test('only the latest brand department updates the grid, sidebar and browser history', async () => {
     const catalog = listing();
     const history = [];

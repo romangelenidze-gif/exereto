@@ -90,6 +90,28 @@ class FeedEntityLocalizerTest extends TestCase
         $this->assertSame(['ჩანთები'], $detail['categories']);
     }
 
+    public function test_repeated_card_phrases_keep_title_and_colour_dictionaries_separate(): void
+    {
+        config(['services.gemini.georgian_titles' => false]);
+        $source = 'ΑΒΓ ΔΕΖ';
+        EntityTranslation::create(['entity_type' => 'title_prefix', 'source_text' => $source,
+            'source_hash' => EntityTranslation::hash($source), 'text_en' => 'Blue', 'text_ka' => 'ლურჯი']);
+        $phrase = $source.' ΜΑΥΡΟ';
+        $cards = [
+            ['title' => 'A '.$phrase, 'colour' => $phrase],
+            ['title' => 'B '.$phrase, 'colour' => $phrase],
+            ['title' => 'C &amp; D', 'colour' => '0'],
+        ];
+        $localizer = app(FeedEntityLocalizer::class);
+        $batch = $localizer->localizeCardTitles($cards, 'ka', false);
+        $this->assertStringContainsString('Blue', $batch[1]['title']);
+        $this->assertStringContainsString('ლურჯი', $batch[1]['colour']);
+        $this->assertSame('C & D', $batch[2]['title']);
+        foreach ($cards as $index => $card) {
+            $this->assertSame($localizer->localizeCardTitles([$card], 'ka', false)[0], $batch[$index]);
+        }
+    }
+
     public function test_card_and_product_share_translations_without_changing_swatch_source_or_links(): void
     {
         $localizer = app(FeedEntityLocalizer::class);
