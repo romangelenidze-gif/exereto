@@ -214,15 +214,25 @@ class ProductPageTest extends TestCase
         $card = 'https://store.example/card.jpg';
         $zoom = 'https://store.example/zoom.jpg';
         $path = $this->product('COVER', ['image_url' => $card, 'image_urls' => [$zoom]])->detailUrl();
-        $this->get($path)->assertOk()->assertDontSee('<source media="(max-width: 639px)"', false);
+        $zoomUrl = e(ImageProxyService::url($zoom, 'pdp'));
+        $this->get($path)->assertOk()
+            ->assertSeeInOrder(['<head>', '<link rel="preload" as="image" href="'.$zoomUrl.'"', '</head>'], false)
+            ->assertDontSee('media="(min-width: 640px)"', false)
+            ->assertDontSee('<source media="(max-width: 639px)"', false);
 
         $proxy = app(ImageProxyService::class);
         ob_start();
         imagepng(imagecreatetruecolor(64, 128));
         $this->assertTrue($proxy->cacheFromBinary(ob_get_clean(), 'card', $proxy->buildCachePath('card', $card)));
         $this->get($path)->assertOk()
+            ->assertSeeInOrder([
+                '<head>',
+                '<link rel="preload" as="image" href="'.ImageProxyService::url($card).'" media="(max-width: 639px)"',
+                '<link rel="preload" as="image" href="'.$zoomUrl.'" media="(min-width: 640px)"',
+                '</head>',
+            ], false)
             ->assertSee('<source media="(max-width: 639px)" srcset="'.ImageProxyService::url($card).'"', false)
-            ->assertSee('src="'.e(ImageProxyService::url($zoom, 'pdp')).'"', false);
+            ->assertSee('src="'.$zoomUrl.'"', false);
     }
 
     public function test_invalid_gallery_falls_back_to_primary_image_or_omits_missing_photo(): void
@@ -232,7 +242,8 @@ class ProductPageTest extends TestCase
         $this->product('EMPTY', $gallery + ['image_url' => null]);
         $page = $this->get('/product/notos/FALLBACK')->assertOk();
         $this->assertSame(['https://store.example/item.jpg'], $page->viewData('productJsonLd')['image']);
-        $page = $this->get('/product/notos/EMPTY')->assertOk()->assertDontSee('data-pdp-main');
+        $page = $this->get('/product/notos/EMPTY')->assertOk()->assertDontSee('data-pdp-main')
+            ->assertDontSee('rel="preload" as="image"', false);
         $this->assertArrayNotHasKey('image', $page->viewData('productJsonLd'));
     }
 

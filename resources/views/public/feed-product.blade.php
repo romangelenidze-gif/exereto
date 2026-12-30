@@ -61,6 +61,15 @@
             $galleryJson = json_encode($images, JSON_UNESCAPED_SLASHES);
         @endphp
 
+        @if($totalImages > 0)
+            @push('image-preloads')
+                @if($mobileCover)
+                    <link rel="preload" as="image" href="{{ $mobileCover }}" media="(max-width: 639px)" fetchpriority="high" referrerpolicy="no-referrer">
+                @endif
+                <link rel="preload" as="image" href="{{ $images[0] }}" @if($mobileCover)media="(min-width: 640px)" @endif fetchpriority="high" referrerpolicy="no-referrer">
+            @endpush
+        @endif
+
         <div class="apple-pdp-media"
              x-data="productGallery({
                  photoPrice: @js($photoPrice),
@@ -135,7 +144,7 @@
                                         aria-label="{{ __('Фото') }} {{ $index + 1 }}">
                                     <img src="{{ $thumbUrl }}"
                                          alt=""
-                                         loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
+                                         loading="lazy"
                                          decoding="async"
                                          fetchpriority="low"
                                          referrerpolicy="no-referrer"
@@ -191,9 +200,9 @@
                                                 :srcset="activeIndex === 0 && coverAvailable ? mobileCover : null">
                                     @endif
                                     <img data-pdp-main
-                                     x-init="if ($el.complete) fitPhoto($el)"
+                                     x-init="if ($el.complete) $el.naturalWidth ? fitPhoto($el) : photoFailed()"
                                      @load="fitPhoto($el)"
-                                     x-on:error="if (activeIndex === 0) coverAvailable = false"
+                                     x-on:error="photoFailed()"
                                      :src="images[activeIndex]"
                                      src="{{ $images[0] }}"
                                      alt="{{ $imageAlt }}"
@@ -201,10 +210,10 @@
                                      referrerpolicy="no-referrer"
                                      class="max-w-full max-h-full object-contain rounded-2xl transition-opacity duration-200">
                                 </picture>
-                                <template x-for="step in (mobile && images.length > 1 ? [-1, 1] : [])" :key="step">
+                                <template x-for="step in adjacentSteps" :key="step">
                                     <span aria-hidden="true" class="absolute inset-0 flex items-center justify-center"
                                           :style="{ transform: 'translateX(' + step * 100 + '%)' }">
-                                        <img alt="" referrerpolicy="no-referrer" :src="slideUrl(step)"
+                                        <img alt="" referrerpolicy="no-referrer" fetchpriority="low" :src="slideUrl(step)"
                                              @load="sizePhoto($el)"
                                              x-on:error="if (slideIndex(step) === 0) coverAvailable = false"
                                              class="max-w-full max-h-full object-contain rounded-2xl">

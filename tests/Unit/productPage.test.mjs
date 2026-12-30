@@ -57,9 +57,34 @@ function swipe(view, dx, dy = 0) {
     view.finishSwipe({ touches: [], changedTouches: [end] });
 }
 
+test('mobile neighbors load after the main image even when canvas is unavailable', t => {
+    const view = gallery();
+    const previousDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    t.after(() => {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    });
+
+    view.fitPhoto({ naturalWidth: 480, naturalHeight: 480, classList: { toggle() {} } });
+
+    assert.deepEqual(view.adjacentSteps.map(step => view.slideUrl(step)), ['third', 'second']);
+});
+
+test('mobile neighbors wait for the cover and its fallback but remain accessible on failure', () => {
+    const view = gallery();
+    assert.deepEqual(view.adjacentSteps, []);
+    view.photoFailed();
+    assert.equal(view.slideUrl(0), 'first');
+    assert.deepEqual(view.adjacentSteps, []);
+    view.photoFailed();
+    assert.deepEqual(view.adjacentSteps, [-1, 1]);
+});
+
 test('mobile swipes wrap around and use the original if the cover failed', () => {
     const view = gallery();
     swipe(view, 60);
+    assert.deepEqual(view.adjacentSteps, [-1, 1]);
     assert.equal(view.activeIndex, 2);
     assert.equal(view.slideUrl(1), 'cover');
     view.coverAvailable = false;
@@ -71,6 +96,7 @@ test('mobile swipes wrap around and use the original if the cover failed', () =>
 test('vertical scrolling, short drags and desktop touch do not switch images', () => {
     const view = gallery();
     swipe(view, -50, 90);
+    assert.deepEqual(view.adjacentSteps, []);
     swipe(view, -20);
     assert.equal(view.activeIndex, 0);
     assert.equal(view.$refs.track.style.transform, '');
@@ -79,6 +105,7 @@ test('vertical scrolling, short drags and desktop touch do not switch images', (
     assert.equal(desktop.activeIndex, 0);
     desktop.next();
     assert.equal(desktop.activeIndex, 1);
+    assert.deepEqual(desktop.adjacentSteps, []);
 });
 
 test('leaving mobile layout cancels the animation and restores navigation', () => {

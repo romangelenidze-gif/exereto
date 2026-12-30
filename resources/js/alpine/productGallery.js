@@ -8,11 +8,22 @@ export function productGallery({ images, mobileCover, photoPrice, showFrom }) {
         showFrom,
         activeIndex: 0,
         coverAvailable: Boolean(mobileCover),
+        loadNeighbors: false,
         darkPhoto: false,
         mobile: matchMedia('(max-width: 639px)').matches,
         settling: false,
         swipeStart: null,
 
+        get adjacentSteps() {
+            return this.mobile && this.loadNeighbors && this.images.length > 1 ? [-1, 1] : [];
+        },
+        photoFailed() {
+            if (this.mobile && this.activeIndex === 0 && this.coverAvailable) {
+                this.coverAvailable = false;
+                return;
+            }
+            this.loadNeighbors = true;
+        },
         destroy() { this.stopAnimation(); },
         stopAnimation() {
             if (animation) {
@@ -52,6 +63,7 @@ export function productGallery({ images, mobileCover, photoPrice, showFrom }) {
             if (!start.dragging) {
                 if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
                 if (Math.abs(dx) < Math.abs(dy) * 1.4) return this.cancelSwipe();
+                this.loadNeighbors = true;
                 start.dragging = true;
             }
             const track = this.$refs.track;
@@ -78,6 +90,7 @@ export function productGallery({ images, mobileCover, photoPrice, showFrom }) {
             img.classList.toggle('is-square', img.naturalWidth === img.naturalHeight);
         },
         fitPhoto(img) {
+            this.loadNeighbors = true;
             this.sizePhoto(img);
             this.darkPhoto = false;
             if (!img.naturalWidth || !matchMedia('(max-width: 639px)').matches) return;
@@ -104,6 +117,7 @@ export function productGallery({ images, mobileCover, photoPrice, showFrom }) {
         },
         slide(step) {
             if (this.settling || this.images.length < 2) return;
+            this.loadNeighbors = true;
             const track = this.$refs.track;
             const index = this.slideIndex(step);
             if (!this.mobile || matchMedia('(prefers-reduced-motion: reduce)').matches) {

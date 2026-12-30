@@ -35,6 +35,15 @@
     $heroCatalogUrl = $recommendedBlock['url'] ?? route('feed-category.show', ['slug' => 'sales-offers']);
 @endphp
 
+@push('image-preloads')
+    @if($heroMobileUrl && $heroDesktopUrl && $heroMobileUrl !== $heroDesktopUrl)
+        <link rel="preload" as="image" href="{{ $heroMobileUrl }}" media="(max-width: 767px)" fetchpriority="high">
+        <link rel="preload" as="image" href="{{ $heroDesktopUrl }}" media="(min-width: 768px)" fetchpriority="high">
+    @elseif($heroDesktopUrl || $heroMobileUrl)
+        <link rel="preload" as="image" href="{{ $heroDesktopUrl ?: $heroMobileUrl }}" fetchpriority="high">
+    @endif
+@endpush
+
     <div class="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] antialiased pb-14 pt-2 lg:pt-4 space-y-6 lg:space-y-11 relative"
          x-data="{ loading: false }"
          @pageshow.window="loading = false"
