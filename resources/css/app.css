@@ -1282,6 +1282,76 @@ button.apple-pdp-size:hover {
     }
 }
 
+.ex-card-link {
+    @apply absolute inset-0 z-10 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066cc] focus-visible:ring-offset-2;
+}
+
+.ex-card-image {
+    @apply w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500 ease-out;
+}
+
+.ex-card-discount {
+    @apply absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 pointer-events-none bg-red-600 text-white text-[11px] sm:text-xs font-bold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-sm tabular-nums;
+}
+
+.ex-card-favorite {
+    @apply absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-30;
+}
+
+.ex-card-brand {
+    @apply text-[10px] sm:text-[11px] font-semibold text-[#86868b] uppercase tracking-[0.04em] truncate;
+}
+
+.ex-card-name {
+    @apply mt-0.5 font-semibold text-[#1d1d1f] text-[13px] sm:text-[14px] leading-[1.35] tracking-[-0.01em] line-clamp-2;
+}
+
+.ex-card-footer {
+    @apply mt-2.5 sm:mt-3 flex items-end justify-between gap-2;
+}
+
+.ex-card-prices {
+    @apply flex flex-nowrap items-baseline gap-x-1.5 leading-tight overflow-hidden;
+}
+
+.ex-card-price {
+    @apply text-[14px] sm:text-[15px] font-semibold text-[#1d1d1f] whitespace-nowrap tabular-nums tracking-[-0.01em];
+}
+
+.ex-card-old-price {
+    @apply text-[11px] text-[#86868b] line-through whitespace-nowrap tabular-nums;
+}
+
+.ex-card-stores {
+    @apply mt-0.5 text-[11px] font-medium text-[#515154] truncate;
+}
+
+.ex-card-arrow {
+    @apply w-7 h-7 rounded-full bg-[#f5f5f7] group-hover:bg-[#e8e8ed] text-[#1d1d1f] flex items-center justify-center shrink-0 transition-colors;
+}
+
+.ex-card-arrow-icon {
+    @apply w-3.5 h-3.5 group-hover:translate-x-[1px] transition-transform;
+}
+
+.ex-card-image--external {
+    @apply absolute inset-0 m-auto w-auto h-auto rounded-[12px];
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+}
+
+.ex-fav-button {
+    @apply relative overflow-visible rounded-full p-0 leading-none flex items-center justify-center transition-colors duration-150 active:scale-90 cursor-pointer shrink-0 text-zinc-600 hover:text-rose-500 bg-white/80 hover:bg-white;
+}
+
+.ex-fav-button[aria-pressed="true"] {
+    @apply text-rose-500 bg-white/90 hover:bg-white;
+}
+
+.ex-fav-button[aria-pressed="true"] > svg {
+    fill: currentColor;
+}
+
 .adidas-card-action-btn {
     width: 2.5rem;
     height: 2.5rem;
