@@ -2023,7 +2023,7 @@ button.apple-pdp-size:hover {
 .home-brand-card {
     position: relative;
     flex: none;
-    width: 140px;
+    width: 175px;
     aspect-ratio: 2 / 3;
     overflow: hidden;
     display: block;

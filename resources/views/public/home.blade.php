@@ -207,10 +207,10 @@
                                 <a href="{{ $brand['url'] }}" draggable="false" @click="loading = true"
                                    class="home-brand-card">
                                     <img data-brand-src="{{ asset($brand['image']) }}" alt=""
-                                         data-brand-srcset="{{ $brand['srcset'] ?? '' }}" sizes="140px"
+                                         data-brand-srcset="{{ $brand['srcset'] ?? '' }}" sizes="175px"
                                          width="600" height="900" loading="lazy" decoding="async"
                                          draggable="false" class="home-brand-card__img">
-                                    <noscript><img src="{{ asset($brand['image']) }}" srcset="{{ $brand['srcset'] ?? '' }}" sizes="140px" alt="" width="600" height="900" loading="lazy" class="absolute inset-0 home-brand-card__img"></noscript>
+                                    <noscript><img src="{{ asset($brand['image']) }}" srcset="{{ $brand['srcset'] ?? '' }}" sizes="175px" alt="" width="600" height="900" loading="lazy" class="absolute inset-0 home-brand-card__img"></noscript>
                                     <span class="home-brand-card__name">{{ $brand['name'] }}</span>
                                 </a>
                             @endforeach
