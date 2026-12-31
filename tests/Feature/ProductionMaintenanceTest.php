@@ -81,6 +81,49 @@ class ProductionMaintenanceTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function test_meili_report_reads_settings_and_ranks_only_recorded_engine_times(): void
+    {
+        config(['scout.driver' => 'meilisearch']);
+        $client = $this->createMock(Client::class);
+        $index = $this->createMock(Indexes::class);
+        $client->expects($this->once())->method('index')->willReturn($index);
+        $index->expects($this->once())->method('getSettings')->willReturn([
+            'pagination' => ['maxTotalHits' => 15000], 'synonyms' => ['private'],
+        ]);
+        $index->expects($this->never())->method('search');
+        $index->expects($this->never())->method('updateSettings');
+        $this->app->instance(Client::class, $client);
+        foreach ([1, 2, 3, 4, 5, 6, 7] as $page) {
+            DB::table('system_slow_events')->insert([
+                'type' => 'request', 'signature' => $page === 6 ? 'GET /ru/category/makeup-face' : 'GET /brand/private?q=private',
+                'context' => 'HTTP 200'.($page === 1 ? '' : " page={$page} sort=price_desc").' catalog_ms='.json_encode(['meili_engine' => $page * 100]),
+                'duration_ms' => 5000 - $page, 'created_at' => $page === 7 ? now()->subHours(2) : now(),
+            ]);
+        }
+        $this->assertSame(0, Artisan::call('site:performance', ['--meili' => true, '--hours' => 1]));
+        $report = Artisan::output();
+        $this->assertStringContainsString('"maxTotalHits":15000', $report);
+        $this->assertStringContainsString('"unknown":{"samples":1', $report);
+        $this->assertStringContainsString('"2-10":{"samples":5,"engineMs":2000,"maxMs":600}', $report);
+        $this->assertStringContainsString('GET /ru/category/makeup-face","page":6,"sort":"price_desc"', $report);
+        preg_match_all('/SlowCatalogEngine=\{"engineMs":(\d+)/', $report, $matches);
+        $this->assertSame(['600', '500', '400', '300', '200'], $matches[1]);
+        $this->assertStringNotContainsString('private', $report);
+    }
+
+    public function test_meili_report_keeps_history_available_when_settings_access_fails(): void
+    {
+        config(['scout.driver' => 'meilisearch']);
+        $client = $this->createStub(Client::class);
+        $client->method('index')->willThrowException(new \RuntimeException('private'));
+        $this->app->instance(Client::class, $client);
+        $this->artisan('site:performance', ['--meili' => true])
+            ->expectsOutputToContain('settings unavailable')
+            ->expectsOutputToContain('SlowCatalogByPage')
+            ->doesntExpectOutputToContain('private')
+            ->assertFailed();
+    }
+
     public function test_performance_report_pairs_the_five_slowest_catalog_requests_with_their_own_stages(): void
     {
         foreach ([2, 6, 3, 5, 1, 4] as $seconds) {

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\FeedProduct;
 use App\Services\Monitoring\NginxTraffic;
 use App\Services\ServerActivity;
 use DateTimeImmutable;
@@ -11,12 +12,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
+use Meilisearch\Client;
 use Symfony\Component\Console\Input\StreamableInputInterface;
 use Throwable;
 
 class SitePerformanceCommand extends Command
 {
     protected $signature = 'site:performance {--hours=24 : Report the last 1-168 hours}
+        {--meili : Read live index settings and rank recorded slow catalog requests by engine time}
         {--nginx : Read Nginx combined access logs from standard input}
         {--nginx-zone= : Include error logs in the given time zone and correlate dry-run peaks with Laravel}
         {--minute= : Focus --nginx on one UTC minute (Y-m-d H:i) instead of --hours}';
@@ -51,6 +54,16 @@ class SitePerformanceCommand extends Command
                 return self::INVALID;
             }
             $zone = new DateTimeZone($name);
+        }
+
+        if ($this->option('meili')) {
+            if ($this->option('nginx')) {
+                $this->error('Use --meili separately from --nginx.');
+
+                return self::INVALID;
+            }
+
+            return $this->meiliReport($hours);
         }
 
         if ($this->option('nginx')) {
@@ -168,6 +181,84 @@ class SitePerformanceCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function meiliReport(int $hours): int
+    {
+        if (config('scout.driver') !== 'meilisearch') {
+            $this->error('Meilisearch is not configured.');
+
+            return self::FAILURE;
+        }
+
+        $status = self::SUCCESS;
+        try {
+            $settings = app(Client::class)->index((new FeedProduct)->searchableAs())->getSettings();
+            $this->line('MeiliSettings='.json_encode([
+                'pageSize' => max(1, (int) config('feeds.search_limit', 24)),
+                'maxTotalHits' => $settings['pagination']['maxTotalHits'] ?? null,
+                'searchCutoffMs' => $settings['searchCutoffMs'] ?? null,
+                'distinct' => $settings['distinctAttribute'] ?? null,
+                'ranking' => $settings['rankingRules'] ?? [],
+                'sortable' => $settings['sortableAttributes'] ?? [],
+            ]));
+        } catch (Throwable) {
+            $this->warn('Meilisearch settings unavailable. Check connectivity and settings.get permission.');
+            $status = self::FAILURE;
+        }
+
+        if (! Schema::hasTable('system_slow_events')) {
+            $this->error('Slow request history unavailable.');
+
+            return self::FAILURE;
+        }
+        $events = DB::table('system_slow_events')->where('type', 'request')
+            ->where('created_at', '>=', now()->subHours($hours))
+            ->where('context', 'like', '% catalog_ms=%')
+            ->select(['created_at', 'duration_ms', 'context', 'signature'])->cursor();
+        $top = $depths = [];
+        foreach ($events as $event) {
+            [$context, $json] = explode(' catalog_ms=', $event->context, 2) + [1 => ''];
+            $stages = json_decode($json, true);
+            $engine = $stages['meili_engine'] ?? null;
+            if (! is_int($engine)) {
+                continue;
+            }
+            $page = $sort = null;
+            if (preg_match('/ page=(\d+) sort=(relevance|price_asc|price_desc|discount_desc)$/D', $context, $match)) {
+                $page = (int) $match[1];
+                $sort = $match[2];
+            }
+            $depth = match (true) {
+                $page === null => 'unknown',
+                $page === 1 => '1',
+                $page <= 10 => '2-10',
+                default => '11+',
+            };
+            $depths[$depth] ??= ['samples' => 0, 'engineMs' => 0, 'maxMs' => 0];
+            $depths[$depth]['samples']++;
+            $depths[$depth]['engineMs'] += $engine;
+            $depths[$depth]['maxMs'] = max($depths[$depth]['maxMs'], $engine);
+            $route = 'other';
+            if (preg_match('~^GET /(?:(?:el|ka|ru|en)/)?(?:category/[a-z0-9-]+|product-search)$~D', $event->signature)) {
+                $route = $event->signature;
+            } elseif (preg_match('~^GET /(?:(?:el|ka|ru|en)/)?(?:brand|category)/~', $event->signature)) {
+                $route = $this->routeGroup($event->signature);
+            }
+            $top[] = ['engineMs' => $engine, 'at' => $event->created_at, 'route' => $route,
+                'page' => $page, 'sort' => $sort, 'searchMs' => $stages['meili_search'] ?? null,
+                'kernelMs' => $event->duration_ms];
+            usort($top, static fn (array $a, array $b): int => $b['engineMs'] <=> $a['engineMs']);
+            if (count($top) > 5) {
+                array_pop($top);
+            }
+        }
+        $this->line("SlowCatalogByPage hours={$hours} ".json_encode($depths));
+        foreach ($top as $row) {
+            $this->line('SlowCatalogEngine='.json_encode($row, JSON_UNESCAPED_SLASHES));
+        }
+
+        return $status;
     }
 
     private function slowProductsAtPeak(string $minute): void
