@@ -63,6 +63,9 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    @if(request()->routeIs(['home', '*.home']))
+        <meta name="facebook-domain-verification" content="e52d4ges44avovnywlynjl4pgr8qk0" />
+    @endif
     @stack('image-preloads')
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
