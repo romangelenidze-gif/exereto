@@ -178,6 +178,58 @@ class CatalogPageCacheTest extends TestCase
         $this->assertCount(4, $calls);
     }
 
+    public function test_deep_category_warm_shares_one_ordered_search_across_pages_and_languages(): void
+    {
+        DB::table('categories')->insert(['slug' => 'makeup-face', 'name_en' => 'Makeup', 'name_ru' => 'Макияж', 'name_ka' => 'მაკიაჟი']);
+        $calls = [];
+        $this->categoryWindow(array_map(static fn (int $i): string => 'FACE-'.$i, range(1, 251)), 1, $calls);
+        $this->artisan('site:warm --deep-pages')->assertSuccessful();
+        $this->artisan('site:warm --deep-pages')->assertSuccessful();
+        $this->assertCount(1, $calls);
+        $this->assertSame(['catalog_score:desc', 'id:asc'], $calls[0]['sort']);
+        $this->assertSame(['id'], $calls[0]['attributesToRetrieve']);
+        $this->assertStringContainsString('category_slugs = "makeup-face"', $calls[0]['filter']);
+
+        foreach (['/ru' => 196, '/el' => 196, '/ka' => 197, '' => 250] as $locale => $page) {
+            $response = $this->getJson($locale.'/category/makeup-face?page='.$page)->assertOk()
+                ->assertJsonPath('pagination.has_more', true);
+            $this->assertStringContainsString($locale.'/product/adidas/FACE-'.$page, $response->json('html'));
+        }
+        $this->assertCount(1, $calls);
+        $this->getJson('/category/makeup-face?page=251')->assertOk()->assertJsonPath('pagination.has_more', false);
+        $this->getJson('/category/makeup-face?page=196&sort=price_asc')->assertOk();
+        $this->getJson('/category/makeup-face?page=196&min_price=30')->assertOk();
+        Cache::forever('catalog:version', 81);
+        $this->getJson('/category/makeup-face?page=196')->assertOk();
+        $this->assertCount(5, $calls);
+    }
+
+    public function test_deep_warm_retries_a_failed_search_and_keeps_the_last_partial_page(): void
+    {
+        DB::table('categories')->insert(['slug' => 'perfume', 'name_en' => 'Perfume', 'name_ru' => 'Духи', 'name_ka' => 'სუნამო']);
+        config(['feeds.search_limit' => 24]);
+        $id = $this->product('LAST');
+        $index = $this->createMock(Indexes::class);
+        $calls = 0;
+        $index->expects($this->exactly(2))->method('search')->willReturnCallback(
+            static function (string $query, array $params) use (&$calls, $id): array {
+                self::assertSame(24, $params['offset']);
+                self::assertSame(5977, $params['limit']);
+                if (++$calls === 1) {
+                    throw new \RuntimeException('unavailable');
+                }
+
+                return ['hits' => array_fill(0, 24, ['id' => 99999]) + [24 => ['id' => $id]]];
+            }
+        );
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        $this->artisan('site:warm --deep-pages')->assertFailed();
+        $this->artisan('site:warm --deep-pages')->expectsOutputToContain('perfume pages=2')->assertSuccessful();
+        $response = $this->getJson('/category/perfume?page=3')->assertOk()
+            ->assertJsonPath('pagination.total', 49)->assertJsonPath('pagination.has_more', false);
+        $this->assertStringContainsString('/product/adidas/LAST', $response->json('html'));
+    }
+
     public function test_slow_catalog_report_includes_pagination_without_raw_query_parameters(): void
     {
         $calls = [];

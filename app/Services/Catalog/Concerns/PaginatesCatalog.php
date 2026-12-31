@@ -14,6 +14,60 @@ use Illuminate\Support\Facades\Cache;
 
 trait PaginatesCatalog
 {
+    private const LAST_WARM_PAGE = 250;
+
+    /** Populate the ordinary lookahead windows in one ordered ID search. No card hydration. */
+    public function warmDeepCategoryPages(string $slug): ?int
+    {
+        if (! $this->isMeiliReady()) {
+            return null;
+        }
+
+        $version = $this->catalogVersion();
+        $size = max(1, (int) config('feeds.search_limit', 24));
+        $marker = "catalog.deep_pages.v1.{$version}.{$size}.{$slug}";
+        if (Cache::has($marker)) {
+            return null;
+        }
+        $tile = $this->tile($slug);
+        if (($tile['mode'] ?? null) !== 'category') {
+            return null;
+        }
+
+        $lock = Cache::lock($marker.'.lock', 180);
+        if (! $lock->get()) {
+            return null;
+        }
+        try {
+            if (Cache::has($marker)) {
+                return null;
+            }
+            $filter = CatalogIndexQuery::category($tile, null)->filter([]);
+            $totalKey = $this->indexTotalKey($version, $filter);
+            $params = $this->numberedPageParams('', $filter, 'relevance', 2, $size);
+            $batch = $this->windowParams($params, true);
+            $batch['limit'] = (self::LAST_WARM_PAGE - 1) * $size + 1;
+            $hits = $this->searchIndexPage('', $batch)['hits'];
+            $windows = [];
+            $lastPage = min(self::LAST_WARM_PAGE, 1 + (int) ceil(count($hits) / $size));
+            for ($page = 2; $page <= $lastPage; $page++) {
+                $params['page'] = $page;
+                $window = $this->windowParams($params, true);
+                $key = $this->indexHitsKey($totalKey, '', $window);
+                $windows[$key] = array_slice($hits, $window['offset'] - $batch['offset'], $window['limit']);
+            }
+            if ($windows !== [] && ! Cache::putMany($windows, 6 * 3600)) {
+                throw new \RuntimeException('Could not cache category pages.');
+            }
+            // Refresh on the fifth hourly run, before the six-hour page cache expires.
+            Cache::put($marker, true, now()->addHours(5)->subMinutes(10));
+
+            return count($windows);
+        } finally {
+            $lock->release();
+        }
+    }
+
     /** Prepare only the two unfiltered landing pages before publishing a new catalog version. */
     public function warmSearchPages(int $targetVersion): void
     {
@@ -181,7 +235,7 @@ trait PaginatesCatalog
             $meiliParams = $this->numberedPageParams($searchQuery, $filter, $sort, $page, $perPage);
             $simplePrices = ($filters['size'] ?? '') === '' && empty($filters['stores']) && empty($filters['repriced']);
             $totalKey = $searchQuery === '' && $simplePrices
-                ? "catalog.index_total.v1.{$version}.".hash('sha256', $filter)
+                ? $this->indexTotalKey($version, $filter)
                 : null;
             $prices = $this->sizeSortPrices($ctx, $sort);
             [$hits, $total] = $prices === []
@@ -294,6 +348,17 @@ trait PaginatesCatalog
         return $prices;
     }
 
+    private function indexTotalKey(int $version, string $filter): string
+    {
+        return "catalog.index_total.v1.{$version}.".hash('sha256', $filter);
+    }
+
+    /** @param array<string,mixed> $window */
+    private function indexHitsKey(string $totalKey, string $query, array $window): string
+    {
+        return 'catalog.index_hits.v1.'.hash('sha256', serialize([$totalKey, $query, $window]));
+    }
+
     /** @return array{list<array<string,mixed>>, ?int} */
     private function indexPage(string $query, array $params, ?string $totalKey = null, bool $probeNext = false): array
     {
@@ -307,7 +372,7 @@ trait PaginatesCatalog
                 $loadHits = fn (): array => $this->searchIndexPage($query, $window)['hits'];
                 // First pages already share hydrated rows. Later pages only need the ordered IDs and lookahead.
                 if ($probeNext && $totalKey !== null && $offset > 0) {
-                    $key = 'catalog.index_hits.v1.'.hash('sha256', serialize([$totalKey, $query, $window]));
+                    $key = $this->indexHitsKey($totalKey, $query, $window);
                     $hits = CatalogCache::remember($key, 'index_hits', $loadHits, 15 * 60);
                 } else {
                     $hits = $loadHits();
