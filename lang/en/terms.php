@@ -2,11 +2,11 @@
 
 return [
     'title' => 'Terms of Service',
-    'updated' => 'Last updated: December 30, 2026',
+    'updated' => 'Last updated: December 22, 2026',
     'items' => [
         [
             'title' => '1. Overview and Platform Status',
-            'text' => 'These Terms of Service govern your use of https://exereto.com ("Exereto", "the Platform"), operated by ინდივიდუალური მეწარმე ივანე ბექაური (contact email: info@exereto.com). Exereto is an independent product discovery and comparison catalog featuring items from online retailers in Greece and the European Union. By accessing or using the Platform, you agree to these Terms.',
+            'text' => 'These Terms of Service govern your use of https://exereto.com ("Exereto", "the Platform"), operated by the Exereto Project Administration (contact email: info@exereto.com). Exereto is an independent product discovery and comparison catalog featuring items from online retailers in Greece and the European Union. By accessing or using the Platform, you agree to these Terms.',
         ],
         [
             'title' => '2. Exereto Is Not a Seller',
