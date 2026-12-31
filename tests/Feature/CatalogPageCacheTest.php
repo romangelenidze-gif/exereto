@@ -13,6 +13,7 @@ use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\SystemMonitorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
@@ -157,6 +158,36 @@ class CatalogPageCacheTest extends TestCase
         $this->assertSame([2, 2, 2, 2], array_column($calls, 'limit'));
         $this->assertSame(['catalog_score:desc', 'id:asc'], $calls[0]['sort']);
         $this->assertSame([], array_column($calls, 'hitsPerPage'));
+    }
+
+    public function test_later_category_pages_share_index_hits_across_languages_only_for_the_same_window(): void
+    {
+        $calls = [];
+        $this->categoryWindow(['AAA', 'BBB', 'CCC'], 1, $calls);
+        $path = '/category/sales-offers?page=2';
+        Cache::forever('catalog:version', 7);
+        foreach (['', '/ru', '/ka', '/el'] as $prefix) {
+            $this->get($prefix.$path)->assertOk()->assertSee($prefix.'/product/adidas/BBB')
+                ->assertDontSee('/product/adidas/CCC')->assertSee('rel="next"', false);
+        }
+        $this->assertCount(1, $calls);
+        $this->get($path.'&sort=price_desc')->assertOk();
+        $this->get($path.'&min_price=40')->assertOk();
+        Cache::forever('catalog:version', 8);
+        $this->get($path)->assertOk();
+        $this->assertCount(4, $calls);
+    }
+
+    public function test_slow_catalog_report_includes_pagination_without_raw_query_parameters(): void
+    {
+        $calls = [];
+        $this->categoryWindow(['AAA', 'BBB'], 1, $calls);
+        $this->get('/category/sales-offers?page=2&sort=price_desc&extra=private')->assertOk();
+        SystemMonitorService::recordSlowRequest(request(), 200, 1900);
+        Artisan::call('site:performance', ['--hours' => 1]);
+        $report = Artisan::output();
+        $this->assertStringContainsString('page=2 sort=price_desc kernel=1900ms', $report);
+        $this->assertStringNotContainsString('private', $report);
     }
 
     public function test_price_pages_probe_one_extra_id_without_counting_or_skipping_it_on_the_next_page(): void

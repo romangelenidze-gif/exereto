@@ -45,6 +45,9 @@ trait PaginatesCatalog
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
+        if (! app()->runningInConsole() || app()->runningUnitTests()) {
+            request()->attributes->set('catalog_pagination', [$page, $sort]);
+        }
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}".($probeNext ? ':probe' : '');
         $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
@@ -300,9 +303,16 @@ trait PaginatesCatalog
             $offset = ($params['page'] - 1) * $limit;
             if ($probeNext || $offset < $total) {
                 $start = hrtime(true);
-                $window = $this->searchIndexPage($query, $this->windowParams($params, $probeNext));
+                $window = $this->windowParams($params, $probeNext);
+                $loadHits = fn (): array => $this->searchIndexPage($query, $window)['hits'];
+                // First pages already share hydrated rows. Later pages only need the ordered IDs and lookahead.
+                if ($probeNext && $totalKey !== null && $offset > 0) {
+                    $key = 'catalog.index_hits.v1.'.hash('sha256', serialize([$totalKey, $query, $window]));
+                    $hits = CatalogCache::remember($key, 'index_hits', $loadHits, 15 * 60);
+                } else {
+                    $hits = $loadHits();
+                }
                 CatalogCache::record($probeNext ? 'meili_lookahead' : 'meili_window', $start);
-                $hits = $window['hits'];
                 if ($probeNext) {
                     if (count($hits) > $limit) {
                         return [array_slice($hits, 0, $limit), $total > $offset + $limit ? $total : null];

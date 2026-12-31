@@ -268,6 +268,10 @@ class SystemMonitorService
         } elseif ($request->attributes->has('catalog_ms')) {
             $profile = 'catalog';
             $marks = $request->attributes;
+            if ($marks->has('catalog_pagination')) {
+                [$page, $sort] = $marks->get('catalog_pagination');
+                $context .= " page={$page} sort={$sort}";
+            }
             $stages = $marks->get('catalog_ms');
             if ($marks->has('catalog_render_end')) {
                 $end = hrtime(true);

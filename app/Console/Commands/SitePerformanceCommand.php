@@ -121,8 +121,10 @@ class SitePerformanceCommand extends Command
                 }
                 $samples++;
                 if ($samples <= 5) {
-                    $this->line(sprintf('%sRequest at=%s route=%s kernel=%dms StagesMs=%s',
-                        $label, $event->created_at, $this->routeGroup($event->signature), $event->duration_ms,
+                    $pagination = $field === 'catalog_ms' && preg_match('/ page=\d+ sort=[a-z_]+$/D', $data[0], $match)
+                        ? $match[0] : '';
+                    $this->line(sprintf('%sRequest at=%s route=%s%s kernel=%dms StagesMs=%s',
+                        $label, $event->created_at, $this->routeGroup($event->signature), $pagination, $event->duration_ms,
                         json_encode(array_filter($stages, 'is_int'))));
                 }
                 foreach ($stages as $stage => $ms) {
