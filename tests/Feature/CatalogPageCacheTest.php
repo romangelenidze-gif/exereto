@@ -10,6 +10,7 @@ use App\Services\Catalog\CatalogListing;
 use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\Feeds\CatalogTitleMemory;
+use App\Services\HomeShowcaseService;
 use App\Services\SystemMonitorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -411,6 +412,54 @@ class CatalogPageCacheTest extends TestCase
         $this->artisan('search:load-test 1 --compare-price-sort')
             ->expectsOutputToContain('"ids_match":false')->assertFailed();
         $this->artisan('search:load-test 5 --compare-price-sort')->assertExitCode(2);
+    }
+
+    public function test_trending_warm_shares_rows_and_counts_without_loading_the_ordinary_catalog_cards(): void
+    {
+        config(['feeds.search_limit' => 2]);
+        $ids = [$this->product('T1'), $this->product('T2'), $this->product('T3')];
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['trending_pool' => $ids]);
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(2))->method('search')->willReturnCallback(function (string $query, array $params): array {
+            if (isset($params['facets'])) {
+                return ['facetDistribution' => ['brand' => ['Adidas' => 123]]];
+            }
+            $this->assertSame(0, $params['hitsPerPage']);
+
+            return ['hits' => [], 'totalHits' => 123];
+        });
+        $this->app->instance(FeedCategoryTiles::class, $this->tiles($index));
+        app()->setLocale('el');
+        DB::enableQueryLog();
+        $this->artisan('site:warm --trending')->assertSuccessful();
+        $this->assertSame('el', app()->getLocale());
+        $this->assertCount(1, collect(DB::getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'ROW_NUMBER()')));
+
+        foreach (['', '/ru', '/ka', '/el'] as $prefix) {
+            $page = $this->getJson($prefix.'/product-search?mode=trending')->assertOk()->assertJsonPath('pagination.total', 123);
+            $this->assertStringContainsString($prefix.'/product/adidas/T3', $page->json('html'));
+            $stages = request()->attributes->get('catalog_ms');
+            $this->assertArrayHasKey('page_hit', $stages);
+            $this->assertArrayHasKey('trending_total_hit', $stages);
+            $this->assertArrayNotHasKey('page_build', $stages);
+        }
+    }
+
+    public function test_trending_total_reuses_the_catalog_count_and_retries_an_unavailable_index(): void
+    {
+        $index = $this->createMock(Indexes::class);
+        $index->expects($this->exactly(3))->method('search')->willReturn(
+            ['hits' => [], 'totalHits' => 23],
+            ['hits' => [], 'estimatedTotalHits' => 200],
+            ['hits' => [], 'totalHits' => 27],
+        );
+        $tiles = $this->tiles($index);
+        $tiles->paginateGroupedCards($tiles->searchBaseQuery(''), 'relevance', 1, 24, 'catalog_all:test', 7);
+        $this->assertSame(23, $tiles->unfilteredCatalogTotal(7));
+        $this->assertNull($tiles->unfilteredCatalogTotal(8));
+        $this->assertNull($tiles->unfilteredCatalogTotal(8));
+        $this->travel(61)->seconds();
+        $this->assertSame(27, $tiles->unfilteredCatalogTotal(8));
     }
 
     public function test_search_warmup_prepares_both_modes_once_for_four_locales_without_publishing_early(): void

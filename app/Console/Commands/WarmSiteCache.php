@@ -3,16 +3,21 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\HomeController;
+use App\Services\Catalog\CatalogFilters;
+use App\Services\Catalog\CatalogListing;
+use App\Services\CurrencyService;
 use App\Services\FeedCategoryTiles;
 use App\Services\HomeShowcaseService;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 class WarmSiteCache extends Command
 {
     protected $signature = 'site:warm
+        {--trending : Only warm the first trending search page and its filters}
         {--deep-pages : Only populate missing deep category ID windows for the current catalog}
         {--locales=en,ru,ka,el : Comma-separated locales to warm}
         {--skip-tiles : Skip FeedCategoryTiles::warmAll()}
@@ -22,6 +27,12 @@ class WarmSiteCache extends Command
 
     public function handle(): int
     {
+        if ($this->option('trending') && $this->option('deep-pages')) {
+            $this->error('Choose either --trending or --deep-pages.');
+
+            return self::INVALID;
+        }
+
         if ($this->option('deep-pages')) {
             return $this->warmDeepPages();
         }
@@ -37,6 +48,10 @@ class WarmSiteCache extends Command
 
         if ($locales === []) {
             $locales = ['en', 'ru', 'ka', 'el'];
+        }
+
+        if ($this->option('trending')) {
+            return $this->warmTrending($locales);
         }
 
         try {
@@ -78,7 +93,11 @@ class WarmSiteCache extends Command
             app()->setLocale($originalLocale);
         }
 
+        $status = $this->option('skip-tiles') ? self::SUCCESS : $this->warmTrending($locales);
         if ($keepExisting && ! $this->option('skip-tiles') && $this->warmDeepPages() === self::FAILURE) {
+            return self::FAILURE;
+        }
+        if ($status === self::FAILURE) {
             return self::FAILURE;
         }
 
@@ -87,6 +106,32 @@ class WarmSiteCache extends Command
             (string) config('app.url'),
             microtime(true) - $startedAt
         ));
+
+        return self::SUCCESS;
+    }
+
+    /** @param  list<string>  $locales */
+    private function warmTrending(array $locales): int
+    {
+        $start = hrtime(true);
+        $originalLocale = app()->getLocale();
+        try {
+            $params = CatalogFilters::fromRequest(new Request, app(CurrencyService::class));
+            $listing = app(CatalogListing::class);
+            app(FeedCategoryTiles::class)->buildFacetsForSearch('', $params->filters);
+            foreach ($locales as $locale) {
+                app()->setLocale($locale);
+                $listing->search('', 'trending', false, $params);
+            }
+        } catch (Throwable $exception) {
+            $this->error('[trending] failed ('.get_class($exception).'). Normal pagination remains available.');
+
+            return self::FAILURE;
+        } finally {
+            app()->setLocale($originalLocale);
+        }
+
+        $this->line(sprintf('[trending] %s %.2fs', implode(',', $locales), (hrtime(true) - $start) / 1e9));
 
         return self::SUCCESS;
     }

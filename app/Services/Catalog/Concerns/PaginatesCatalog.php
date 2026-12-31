@@ -68,6 +68,30 @@ trait PaginatesCatalog
         }
     }
 
+    /** Trending already has its own cards. Only the exact catalog size is needed for pagination. */
+    public function unfilteredCatalogTotal(int $version): ?int
+    {
+        if (! $this->isMeiliReady()) {
+            return null;
+        }
+
+        $result = CatalogCache::remember("catalog.trending_total.v1.{$version}", 'trending_total', function () use ($version): ?array {
+            $filter = CatalogIndexQuery::search('', [], false)->filter([]);
+            $total = Cache::get($this->indexTotalKey($version, $filter));
+            if ($total === null) {
+                try {
+                    $total = $this->searchIndexPage('', ['filter' => $filter, 'page' => 1, 'hitsPerPage' => 0])['exact'];
+                } catch (\Throwable) {
+                    return null;
+                }
+            }
+
+            return $total === null ? null : [$total];
+        }, 6 * 3600, unavailable: []);
+
+        return $result[0] ?? null;
+    }
+
     /** Prepare only the two unfiltered landing pages before publishing a new catalog version. */
     public function warmSearchPages(int $targetVersion): void
     {

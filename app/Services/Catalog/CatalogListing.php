@@ -94,12 +94,16 @@ final readonly class CatalogListing
         $sort = $params->filters['sort'];
         $products = [];
         if ($offset < $trendCount) {
-            [$products] = $this->tiles->paginateGroupedCards($trending, $sort, $params->page, $size, 'catalog_trending_v3:'.$pool, $version);
+            [$products] = $this->tiles->paginateGroupedCards($trending, $sort, $params->page, $size, 'catalog_trending_v3:'.$pool, $version, shareRows: true);
         }
 
-        // The ordinary catalog already includes the pool. Reuse its first page for the index total.
-        $catalog = $this->tiles->applyUserFilters($this->tiles->searchBaseQuery(''), $params->filters);
-        [, $total] = $this->tiles->paginateGroupedCards($catalog, $sort, 1, $size, self::searchPrefix('', false, $signature), $version);
+        $total = ! $params->hasConstraints()
+            ? $this->tiles->unfilteredCatalogTotal($version)
+            : null;
+        if ($total === null) {
+            $catalog = $this->tiles->applyUserFilters($this->tiles->searchBaseQuery(''), $params->filters);
+            [, $total] = $this->tiles->paginateGroupedCards($catalog, $sort, 1, $size, self::searchPrefix('', false, $signature), $version, shareRows: true);
+        }
 
         $slots = $size - count($products);
         if ($slots === 0 && ($offset + $size < $trendCount || $total > $trendCount)) {
@@ -125,7 +129,7 @@ final readonly class CatalogListing
         $rest = $this->tiles->baseActiveQuery()->whereNotIn('id', $ids);
         $filtered = $this->tiles->applyUserFilters($rest, $params->filters);
         $load = fn (int $page): array => $this->tiles->paginateGroupedCards(
-            $filtered, $params->filters['sort'], $page, $size, 'catalog_trending_rest_v3:'.$pool, $version
+            $filtered, $params->filters['sort'], $page, $size, 'catalog_trending_rest_v3:'.$pool, $version, shareRows: true
         );
 
         $page = intdiv($offset, $size) + 1;

@@ -17,6 +17,7 @@ class SearchLoadTest extends Command
         {--concurrency=2 : Maximum requests in flight (1-8)}
         {--warm-http : Warm two unfiltered categories sequentially through the web server after deployment}
         {--deep-pages : Profile makeup-face page 199 and perfume page 220 sequentially}
+        {--trending : Profile the trending link from the homepage once}
         {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
         {--sort-min= : Fixed lower EUR bound for --vary-sort (1-158, default 40)}
@@ -57,19 +58,21 @@ class SearchLoadTest extends Command
         }
 
         $base = rtrim((string) config('app.url'), '/');
-        $deepPages = $this->option('deep-pages');
-        if ($this->option('warm-http') || $deepPages) {
-            if ($runs !== 1 || ($this->option('warm-http') && $deepPages)
+        $profiles = array_filter([
+            'warm-http' => ['/ka/category/sales-offers', '/category/shoes'],
+            'deep-pages' => ['/category/makeup-face?page=199', '/category/perfume?page=220'],
+            'trending' => ['/product-search?mode=trending'],
+        ], fn (string $option): bool => $this->option($option), ARRAY_FILTER_USE_KEY);
+        if ($profiles !== []) {
+            if ($runs !== 1 || count($profiles) !== 1
                 || $this->option('compare-price-sort') || $this->option('catalog-profile')
                 || $this->option('storefront') || $this->option('pdp-at') !== null) {
-                $this->error('Use search:load-test 1 with either --warm-http or --deep-pages alone.');
+                $this->error('Use search:load-test 1 with just one of --warm-http, --deep-pages or --trending.');
 
                 return self::INVALID;
             }
 
-            return $this->profilePages($base, 1, 1, 'catalog', $deepPages
-                ? ['/category/makeup-face?page=199', '/category/perfume?page=220']
-                : ['/ka/category/sales-offers', '/category/shoes']);
+            return $this->profilePages($base, 1, 1, 'catalog', reset($profiles));
         }
 
         if ($this->option('compare-price-sort')) {

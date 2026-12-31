@@ -112,6 +112,9 @@ class RebuildHomeShowcaseCommand extends Command
                 app()->setLocale($origLocale);
             }
             $this->info('Локализованный кэш главной прогрет (EN / RU / KA / EL).');
+            if ($this->call('site:warm', ['--trending' => true]) !== self::SUCCESS) {
+                $this->warn('Повторный прогрев трендов выполнит плановая команда site:warm.');
+            }
         }
 
         return self::SUCCESS;

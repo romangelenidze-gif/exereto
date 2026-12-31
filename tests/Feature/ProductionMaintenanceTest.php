@@ -364,6 +364,23 @@ class ProductionMaintenanceTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_trending_profile_probes_the_homepage_link_once_without_warming_first(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        Http::fake(['shop.example/*' => function (Request $request) {
+            $id = $request->header('X-Exereto-Probe')[0];
+            $this->assertSame('/product-search', Cache::pull('catalog:pending:'.$id));
+            $this->assertSame(['mode' => 'trending', '_probe' => $id], $request->data());
+            Cache::put('catalog:result:'.$id, ['page_hit' => 1], 60);
+
+            return Http::response('ok');
+        }]);
+
+        $this->artisan('search:load-test 1 --trending')->expectsOutputToContain('Total=1 Failed=0 Profiles=1')->assertSuccessful();
+        $this->artisan('search:load-test 1 --trending --deep-pages')->assertExitCode(2);
+        Http::assertSentCount(1);
+    }
+
     public function test_deep_page_profile_replays_two_unfiltered_pages_once_without_warming_first(): void
     {
         config(['app.url' => 'https://shop.example']);
