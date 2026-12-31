@@ -13,6 +13,8 @@ use Meilisearch\Contracts\SearchQuery;
 
 trait BuildsCatalogFacets
 {
+    private const STORE_BLOCK_SIZE = 2048;
+
     /**
      * Считает адаптивные фасеты категории через Meilisearch с учётом специфики раздела.
      */
@@ -323,7 +325,7 @@ trait BuildsCatalogFacets
         };
         $groups = CatalogCache::remember(
             "catalog.store_prices.v1.{$version}.{$key}", 'store_prices',
-            fn (): array => $this->matchingStorePrices($query->text, $condition, $size), $ttl
+            fn (): array => $this->matchingStorePrices($query->text, $condition, $size, $version), $ttl
         );
 
         $counts = [];
@@ -358,10 +360,12 @@ trait BuildsCatalogFacets
     /**
      * @return array<int,array{string,array<string,float>}> Product ID to primary feed and cheapest price per available store.
      */
-    private function matchingStorePrices(string $text, string $condition, string $size): array
+    private function matchingStorePrices(string $text, string $condition, string $size, int $version): array
     {
-        $offers = $this->offersForSize($size);
-        if ($offers === []) {
+        $prefix = "catalog.store_blocks.v1.{$version}";
+        $blocks = $size === '' ? $this->storePriceBlocks($prefix) : [];
+        $offers = $size === '' ? [] : $this->offersForSize($size);
+        if ($blocks === [] && $offers === []) {
             return [];
         }
 
@@ -383,9 +387,46 @@ trait BuildsCatalogFacets
         }
         CatalogCache::record('leaders_query', $start);
 
+        if ($matched === []) {
+            return [];
+        }
+        if ($size !== '') {
+            return $this->groupStorePrices($offers, $matched);
+        }
+
+        $start = hrtime(true);
+        $keys = [];
+        foreach ($matched as $id => $_) {
+            $block = intdiv($id, self::STORE_BLOCK_SIZE);
+            if (isset($blocks[$block])) {
+                $keys[$block] = $blocks[$block];
+            }
+        }
+        $parts = Cache::many(array_values($keys));
+        CatalogCache::record('store_blocks_read', $start);
+        $groups = [];
+        foreach ($parts as $part) {
+            if ($part === null) {
+                Cache::forget($prefix);
+
+                return $this->groupStorePrices($this->offersForSize(''), $matched);
+            }
+            $groups += array_intersect_key($part, $matched);
+        }
+
+        return $groups;
+    }
+
+    /**
+     * @param  list<array{int,float,string,bool,int,float,string}>  $offers
+     * @param  array<int,true>|null  $matched
+     * @return array<int,array{string,array<string,float>}>
+     */
+    private function groupStorePrices(array $offers, ?array $matched = null): array
+    {
         $groups = [];
         foreach ($offers as [$id, $base, $leader, $available, , $price, $feed]) {
-            if (! isset($matched[$id])) {
+            if ($matched !== null && ! isset($matched[$id])) {
                 continue;
             }
             $groups[$id] ??= [$leader, $available ? [$leader => $base] : []];
@@ -393,6 +434,26 @@ trait BuildsCatalogFacets
         }
 
         return $groups;
+    }
+
+    /** @return array<int,string> Leader ID range to cache key, published after the blocks. */
+    private function storePriceBlocks(string $prefix): array
+    {
+        $ttl = self::CACHE_HOURS * 3600;
+
+        return CatalogCache::remember($prefix, 'store_blocks', function () use ($prefix, $ttl): array {
+            $keys = $parts = [];
+            foreach ($this->groupStorePrices($this->offersForSize('')) as $id => $group) {
+                $block = intdiv($id, self::STORE_BLOCK_SIZE);
+                $keys[$block] = "{$prefix}.{$block}";
+                $parts[$keys[$block]][$id] = $group;
+            }
+            if ($parts !== []) {
+                Cache::putMany($parts, $ttl);
+            }
+
+            return $keys;
+        }, $ttl);
     }
 
     /**

@@ -140,6 +140,32 @@ class CatalogComparisonTest extends TestCase
         $this->assertSame(['running shoes', 'tennis shoes'], $searches);
     }
 
+    public function test_store_facets_fetch_only_matching_price_blocks_and_recover_missing_blocks(): void
+    {
+        $version = $this->tiles->catalogVersion();
+        Cache::put("catalog.offers.v1.{$version}", [
+            [1, 70.0, 'adidas', true, 2, 95.0, 'notos'],
+            [1, 70.0, 'adidas', true, 3, 110.0, 'notos'],
+            [4, 70.0, 'adidas', true, 5, 85.0, 'modivo'],
+            [9001, 75.0, 'adidas', true, 9002, 80.0, 'modivo'],
+        ]);
+        $this->index->method('search')->willReturnCallback(static fn (string $text, array $params): array => isset($params['facets'])
+            ? ['facetDistribution' => ['feed' => ['adidas' => 1]]]
+            : ['hits' => [['id' => $text === 'first selection' ? 9001 : 1]]]);
+
+        $stores = fn (string $query): array => array_column(
+            $this->tiles->buildFacetsForSearch($query, ['max_price' => 100])['stores'], 'count', 'code'
+        );
+        $this->assertSame(['adidas' => 1, 'modivo' => 1], $stores('first selection'));
+        $this->assertTrue(Cache::forget("catalog.store_blocks.v1.{$version}.4"));
+        request()->attributes->set('catalog_ms', []);
+        $this->assertSame(['adidas' => 1, 'notos' => 1], $stores('second selection'));
+        $this->assertArrayNotHasKey('offers_hit', request()->attributes->get('catalog_ms'));
+        Cache::forget("catalog.store_blocks.v1.{$version}.0");
+        $this->assertSame(['adidas' => 1, 'notos' => 1], $stores('third selection'));
+        $this->assertArrayHasKey('offers_hit', request()->attributes->get('catalog_ms'));
+    }
+
     public function test_price_changes_reuse_the_warmed_sales_histogram_but_not_other_filters_or_versions(): void
     {
         $client = $this->createStub(Client::class);
