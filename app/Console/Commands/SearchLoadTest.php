@@ -16,6 +16,7 @@ class SearchLoadTest extends Command
     protected $signature = 'search:load-test {users=3 : Number of repetitions}
         {--concurrency=2 : Maximum requests in flight (1-8)}
         {--warm-http : Warm two unfiltered categories sequentially through the web server after deployment}
+        {--deep-pages : Profile makeup-face page 199 and perfume page 220 sequentially}
         {--compare-price-sort : Compare exact pagination with an ID window and separate count on Meilisearch}
         {--catalog-profile : Profile filtered category, brand and search pages without clearing caches}
         {--sort-min= : Fixed lower EUR bound for --vary-sort (1-158, default 40)}
@@ -56,15 +57,19 @@ class SearchLoadTest extends Command
         }
 
         $base = rtrim((string) config('app.url'), '/');
-        if ($this->option('warm-http')) {
-            if ($runs !== 1 || $this->option('compare-price-sort') || $this->option('catalog-profile')
+        $deepPages = $this->option('deep-pages');
+        if ($this->option('warm-http') || $deepPages) {
+            if ($runs !== 1 || ($this->option('warm-http') && $deepPages)
+                || $this->option('compare-price-sort') || $this->option('catalog-profile')
                 || $this->option('storefront') || $this->option('pdp-at') !== null) {
-                $this->error('Use search:load-test 1 --warm-http without other modes.');
+                $this->error('Use search:load-test 1 with either --warm-http or --deep-pages alone.');
 
                 return self::INVALID;
             }
 
-            return $this->profilePages($base, 1, 1, 'catalog', ['/ka/category/sales-offers', '/category/shoes']);
+            return $this->profilePages($base, 1, 1, 'catalog', $deepPages
+                ? ['/category/makeup-face?page=199', '/category/perfume?page=220']
+                : ['/ka/category/sales-offers', '/category/shoes']);
         }
 
         if ($this->option('compare-price-sort')) {

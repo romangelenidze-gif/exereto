@@ -364,6 +364,31 @@ class ProductionMaintenanceTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_deep_page_profile_replays_two_unfiltered_pages_once_without_warming_first(): void
+    {
+        config(['app.url' => 'https://shop.example']);
+        $paths = [];
+        Http::fake(['shop.example/*' => function (Request $request) use (&$paths) {
+            $id = $request->header('X-Exereto-Probe')[0];
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            $this->assertSame($path, Cache::pull('catalog:pending:'.$id));
+            $this->assertSame(['page' => $request['page'], '_probe' => $id], $request->data());
+            $paths[$path] = $request['page'];
+            Cache::put('catalog:result:'.$id, ['index_hits_hit' => 1], 60);
+
+            return Http::response('ok');
+        }]);
+
+        $options = ['users' => 1, '--deep-pages' => true];
+        $this->artisan('search:load-test', $options)->expectsOutputToContain('Runs=1 Concurrency=1')
+            ->expectsOutputToContain('StagesMs={"index_hits_hit":1}')
+            ->expectsOutputToContain('Total=2 Failed=0 Profiles=2')->assertSuccessful();
+        $this->assertSame(['/category/makeup-face' => '199', '/category/perfume' => '220'], $paths);
+        $this->artisan('search:load-test', $options + ['--warm-http' => true])->assertExitCode(2);
+        $this->artisan('search:load-test', ['users' => 2, '--deep-pages' => true])->assertExitCode(2);
+        Http::assertSentCount(2);
+    }
+
     public function test_http_warmup_fails_when_http_200_does_not_reach_laravel(): void
     {
         config(['app.url' => 'https://shop.example']);
