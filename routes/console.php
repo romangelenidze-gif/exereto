@@ -1,7 +1,5 @@
 <?php
 
-use App\Console\Commands\SyncNbgRates;
-use App\Services\CurrencyService;
 use App\Services\TelegramDealSelection;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -17,20 +15,8 @@ Schedule::command('site:views')
     ->runInBackground()
     ->when(fn (): bool => is_file('/var/log/nginx/access.log'));
 
-// Автосинк сезонных трендов для витрины (1-го и 15-го числа в 03:00 перед ночным импортом)
-Schedule::command('showcase:sync-trends')->twiceMonthly(1, 15, '03:00')->withoutOverlapping();
-
-// Синхронизация официального курса EUR/GEL из NBG (по тбилисскому времени)
-Schedule::command('currency:sync-nbg')->dailyAt('17:20')->timezone('Asia/Tbilisi')->withoutOverlapping();
-Schedule::command('currency:sync-nbg')->dailyAt('09:00')->timezone('Asia/Tbilisi')->withoutOverlapping();
-
-foreach (['09:30', '17:50'] as $time) {
-    Schedule::command('currency:sync-nbg')->dailyAt($time)->timezone('Asia/Tbilisi')
-        ->when(fn (): bool => Cache::has(SyncNbgRates::RETRY_KEY))->withoutOverlapping();
-}
-
-Schedule::call(fn () => app(CurrencyService::class)->activateDueRate())
-    ->name('currency:activate-due')->everyFiveMinutes()->withoutOverlapping(4);
+// Правила готовятся до импорта. Рейтинг и витрину обновит сам импорт.
+Schedule::command('showcase:sync-trends --no-rebuild')->cron('0 3 * * 1,4')->timezone('UTC')->withoutOverlapping();
 
 // Ежемесячная чистка и продвижение популярных запросов автокомплита
 Schedule::call(function () {
@@ -72,12 +58,12 @@ $nightKey = 'catalog:post-import:'.$night->toDateString();
 $expires = $night->copy()->addDay();
 
 if (config('services.gemini.title_feeds', '') !== '') {
-    Schedule::command('translations:rotate --run-free --no-interaction')
+    Schedule::command('translations:rotate --run-free --defer-publication --no-interaction')
         ->everyFiveMinutes()->withoutOverlapping(15)->runInBackground()
         ->when(static fn (): bool => Cache::has($nightKey)
             && (! config('services.gemini.georgian_titles') || now('UTC')->minute % 10 === 0));
 } elseif (config('services.gemini.hionidis_auto') === true) {
-    Schedule::command('translations:preview-gemini hionidis --run-free --process-next --second-pass --no-interaction')
+    Schedule::command('translations:preview-gemini hionidis --run-free --process-next --second-pass --defer-publication --no-interaction')
         ->everyTenMinutes()->withoutOverlapping(15)->runInBackground()
         ->when(static fn (): bool => Cache::has($nightKey));
 }

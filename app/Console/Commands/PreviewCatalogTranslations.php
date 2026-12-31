@@ -26,6 +26,7 @@ use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
 #[Signature('translations:preview-gemini {feed}
+    {--defer-publication : Keep approved automatic titles for the next daily sync}
     {--window : Inspect a bounded page for rotation or process it}
     {--run-free : Send one batch on the configured free project}
     {--show : Replay the last saved batch offline}
@@ -712,7 +713,7 @@ class PreviewCatalogTranslations extends Command
                     }
                     foreach ($matches[$id] ?? [] as $locale => $translation) {
                         $glossary++;
-                        if ($write && $memory->publishIfMissing($product, $locale, $translation)) {
+                        if ($write && $memory->publishIfMissing($product, $locale, $translation, $this->option('defer-publication'))) {
                             $published++;
                             $this->dictionaryTitles++;
                             $this->languages[$locale]['published']++;
@@ -776,7 +777,8 @@ class PreviewCatalogTranslations extends Command
                 if ($this->nextCursor === $products->last()?->id && $products->count() < self::PAGE_SIZE) {
                     $this->nextCursor = 0;
                 }
-                $this->line("Feed={$feed} Sample=".$products->count()." Glossary={$glossary} Gemini=".count($batch)." PublishedByGlossary={$published}");
+                $label = $this->option('defer-publication') ? 'PendingByGlossary' : 'PublishedByGlossary';
+                $this->line("Feed={$feed} Sample=".$products->count()." Glossary={$glossary} Gemini=".count($batch)." {$label}={$published}");
             }
 
             return count($batch) < $size;
@@ -827,7 +829,7 @@ class PreviewCatalogTranslations extends Command
                     if ($revision !== null) {
                         if ($result['flags']) {
                             $counts['flagged']++;
-                        } elseif ($publish && $memory->publishReviewed($product, $locale, $result['title'], $revision)) {
+                        } elseif ($publish && $memory->publishReviewed($product, $locale, $result['title'], $revision, $this->option('defer-publication'))) {
                             $counts[$locale]++;
                         } else {
                             $counts['existing']++;
@@ -843,7 +845,7 @@ class PreviewCatalogTranslations extends Command
                         }
                     } elseif (! $publish) {
                         continue;
-                    } elseif ($memory->publishIfMissing($product, $locale, $result['title'])) {
+                    } elseif ($memory->publishIfMissing($product, $locale, $result['title'], $this->option('defer-publication'))) {
                         $counts[$locale]++;
                     } else {
                         $counts['existing']++;
@@ -861,7 +863,8 @@ class PreviewCatalogTranslations extends Command
         }
         $inactive = config('services.gemini.georgian_titles') ? 'en' : 'ka';
         unset($counts[$inactive], $counts['queued_'.$inactive]);
-        $this->info('Published='.$this->automaticTitles.' Requests='.$requests.' Queued='.$this->queuedTitles.' '.json_encode($counts, JSON_THROW_ON_ERROR));
+        $label = $this->option('defer-publication') ? 'Pending' : 'Published';
+        $this->info($label.'='.$this->automaticTitles.' Requests='.$requests.' Queued='.$this->queuedTitles.' '.json_encode($counts, JSON_THROW_ON_ERROR));
     }
 
     /** @param list<array<string,mixed>> $rows */

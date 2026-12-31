@@ -5,11 +5,13 @@ namespace App\Console\Commands;
 use App\Models\FeedProduct;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\FeedCategoryTiles;
+use App\Services\Feeds\CatalogTitleMemory;
 use App\Services\Feeds\CatalogTitleReviewQueue;
 use App\Services\Feeds\FeedAuditSnapshot;
 use App\Services\Feeds\FeedSearchSync;
 use App\Services\SystemMonitorService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -45,7 +47,7 @@ class SyncAllFeedsCommand extends Command
 
         $result = Cache::lock('catalog:sync-all:running', 14400)->get(function () use ($audit, $categoryTiles, $search): int {
             if ($this->option('resume-showcase')) {
-                return $this->resumeShowcase();
+                return $this->resumeShowcase($categoryTiles);
             }
 
             return $audit->duringImport(fn (): int => $this->runCycle($categoryTiles, $search));
@@ -54,7 +56,7 @@ class SyncAllFeedsCommand extends Command
         return $result === false ? $this->reportFailure('Импорт уже выполняется.') : $result;
     }
 
-    private function resumeShowcase(): int
+    private function resumeShowcase(FeedCategoryTiles $categoryTiles): int
     {
         $day = now('UTC')->startOfDay();
         $key = 'catalog:post-import:'.$day->toDateString();
@@ -64,7 +66,7 @@ class SyncAllFeedsCommand extends Command
         }
 
         $failed = [];
-        if (! $this->runStage('feeds:audit', $failed) || ! $this->finishShowcase(true, $failed)) {
+        if (! $this->runStage('feeds:audit', $failed) || ! $this->finishShowcase($categoryTiles, true, $failed)) {
             return $this->stopCycle($failed);
         }
 
@@ -136,27 +138,8 @@ class SyncAllFeedsCommand extends Command
             return $this->stopCycle($failed);
         }
 
-        $this->info('=== Прогрев кэша категорий и поиска ===');
-        try {
-            SystemMonitorService::measureFeedStage('tiles:warm', static fn () => $categoryTiles->warmAll());
-        } catch (\Throwable $e) {
-            Log::error('SyncAllFeeds: ошибка прогрева категорий', ['error' => $e->getMessage()]);
-
-            return $this->stopCycle(['tiles:warm']);
-        }
-
-        if (! $this->finishShowcase($rank, $failed)) {
+        if (! $this->finishShowcase($categoryTiles, $rank, $failed, $imported)) {
             return $this->stopCycle($failed);
-        }
-
-        try {
-            $published = app(CatalogTitleReviewQueue::class)->afterSync($imported);
-            if ($published > 0) {
-                $this->info("Опубликовано названий по словарю KA/RU: {$published}.");
-            }
-        } catch (\Throwable $error) {
-            report($error);
-            $this->warn('Каталог обновлён. Не удалось завершить обработку названий по словарю.');
         }
 
         $elapsed = round(microtime(true) - $started, 1);
@@ -166,10 +149,46 @@ class SyncAllFeedsCommand extends Command
         return self::SUCCESS;
     }
 
-    /** @param list<string> $failed */
-    private function finishShowcase(bool $rank, array &$failed): bool
+    /**
+     * @param  list<string>  $failed
+     * @param  list<string>  $imported
+     */
+    private function finishShowcase(FeedCategoryTiles $categoryTiles, bool $rank, array &$failed, array $imported = []): bool
     {
-        if (! $this->runStage('showcase:rebuild', $failed, $rank ? [] : ['--no-rank' => true])) {
+        if ($rank && ! $this->runStage('showcase:rebuild', $failed, ['--rank-only' => true])) {
+            return false;
+        }
+        if (! $this->option('feed') && ! $this->option('skip-import')) {
+            $rateStatus = SystemMonitorService::measureFeedStage('currency:sync-nbg',
+                fn (): int => Artisan::call('currency:sync-nbg', ['--no-interaction' => true], $this->output)
+            );
+            if ($rateStatus !== self::SUCCESS) {
+                $this->warn('NBG недоступен. Сохранён последний действующий курс.');
+            }
+            $published = app(CatalogTitleMemory::class)->publishPending();
+            $this->info("Опубликовано накопленных названий: {$published}.");
+        }
+        try {
+            $published = app(CatalogTitleReviewQueue::class)->afterSync($imported);
+            if ($published > 0) {
+                $this->info("Опубликовано названий по словарю KA/RU: {$published}.");
+            }
+        } catch (\Throwable $error) {
+            report($error);
+            $this->warn('Не удалось завершить обработку названий по словарю.');
+        }
+        $previousVersion = (int) Cache::get('catalog:version', 1);
+        try {
+            SystemMonitorService::measureFeedStage('tiles:warm', static fn () => $categoryTiles->warmAll());
+        } catch (\Throwable $e) {
+            Log::error('SyncAllFeeds: ошибка прогрева категорий', ['error' => $e->getMessage()]);
+            $failed[] = 'tiles:warm';
+
+            return false;
+        }
+        if (! $this->runStage('showcase:rebuild', $failed, ['--no-rank' => true])) {
+            Cache::forever('catalog:version', $previousVersion);
+
             return false;
         }
         Cache::forget('home.brand_showcases.v1');

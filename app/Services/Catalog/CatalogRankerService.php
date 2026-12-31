@@ -30,7 +30,7 @@ class CatalogRankerService
     {
         $today = now('UTC');
 
-        return $today->format('Y-m').($today->day < 15 ? '-01' : '-15');
+        return $today->startOfWeek($today->dayOfWeekIso >= 4 ? 4 : 1)->toDateString();
     }
 
     public static function rankingDue(): bool

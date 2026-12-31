@@ -85,7 +85,8 @@ final readonly class CatalogListing
 
         // SQL pagination estimates the next page. Only an exact count of the small pool
         // gives a stable offset into the rest of the catalog on every subsequent page.
-        $trendCount = Cache::remember("catalog_trending_count:{$version}:{$pool}", now()->addHours(6),
+        $default = ! $params->hasConstraints() && $params->filters['sort'] === 'relevance';
+        $trendCount = Cache::remember("catalog_trending_count:{$version}:{$pool}", now()->addHours($default ? 30 : 6),
             static fn (): int => (clone $trending)->where('cascade_hidden', false)->count()
         );
 
@@ -94,7 +95,7 @@ final readonly class CatalogListing
         $sort = $params->filters['sort'];
         $products = [];
         if ($offset < $trendCount) {
-            [$products] = $this->tiles->paginateGroupedCards($trending, $sort, $params->page, $size, 'catalog_trending_v3:'.$pool, $version, shareRows: true);
+            [$products] = $this->tiles->paginateGroupedCards($trending, $sort, $params->page, $size, 'catalog_trending_v3:'.$pool, $version, shareRows: true, daily: $default && $params->page === 1);
         }
 
         $total = ! $params->hasConstraints()

@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Http\Controllers\HomeController;
 use App\Services\Catalog\CatalogIndexSyncFailed;
 use App\Services\Catalog\CatalogRankerService;
 use App\Services\HomeShowcaseService;
@@ -13,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 class RebuildHomeShowcaseCommand extends Command
 {
     protected $signature = 'showcase:rebuild
+                            {--rank-only : Sync scores before warming catalog pages}
                             {--preview-rank : Рассчитать рейтинг без записи, индексации и пересборки секций}
                             {--check-meili : При --preview-rank сверить рейтинги с индексом без записи}
                             {--no-warm : Не прогревать локализованный кэш главной}
@@ -84,6 +84,10 @@ class RebuildHomeShowcaseCommand extends Command
             ));
         }
 
+        if ($this->option('rank-only')) {
+            return self::SUCCESS;
+        }
+
         $sectionsStarted = microtime(true);
         $result = $showcase->rebuild();
         $sections = (array) ($result['sections'] ?? []);
@@ -101,20 +105,8 @@ class RebuildHomeShowcaseCommand extends Command
             count($sections['tech'] ?? [])
         ));
 
-        if (! $this->option('no-warm')) {
-            $origLocale = app()->getLocale();
-            try {
-                foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-                    app()->setLocale($loc);
-                    app()->call([app(HomeController::class), 'index']);
-                }
-            } finally {
-                app()->setLocale($origLocale);
-            }
-            $this->info('Локализованный кэш главной прогрет (EN / RU / KA / EL).');
-            if ($this->call('site:warm', ['--trending' => true]) !== self::SUCCESS) {
-                $this->warn('Повторный прогрев трендов выполнит плановая команда site:warm.');
-            }
+        if (! $this->option('no-warm') && $this->call('site:warm', ['--showcase' => true]) !== self::SUCCESS) {
+            $this->warn('Повторный прогрев выполнит плановая команда site:warm.');
         }
 
         return self::SUCCESS;

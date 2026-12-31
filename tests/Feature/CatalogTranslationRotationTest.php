@@ -191,7 +191,9 @@ class CatalogTranslationRotationTest extends TestCase
         $rows = [['id' => 1, 'ru' => 'PLAY Urban портмоне 42', 'review_ru' => true, 'en' => 'PLAY Urban Wallet 43', 'review_en' => true]];
         Http::fake(['*' => Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode($rows)]]]]]])]);
 
-        $this->artisan('translations:rotate --run-free')->expectsOutputToContain('Published=1 Requests=1 Queued=1')->assertSuccessful();
+        $this->artisan('translations:rotate --run-free --defer-publication')->assertSuccessful();
+        $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'pending']);
+        $this->assertSame(1, app(CatalogTitleMemory::class)->publishPending());
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'ru', 'status' => 'automatic']);
         $this->assertDatabaseHas('catalog_title_memories', ['locale' => 'en', 'status' => 'review']);
         Http::assertSentCount(1);

@@ -369,8 +369,8 @@ class ProductionMaintenanceTest extends TestCase
         config(['app.url' => 'https://shop.example']);
         Http::fake(['shop.example/*' => function (Request $request) {
             $id = $request->header('X-Exereto-Probe')[0];
-            $this->assertSame('/product-search', Cache::pull('catalog:pending:'.$id));
-            $this->assertSame(['mode' => 'trending', '_probe' => $id], $request->data());
+            $this->assertSame('/category/trending', Cache::pull('catalog:pending:'.$id));
+            $this->assertSame(['_probe' => $id], $request->data());
             Cache::put('catalog:result:'.$id, ['page_hit' => 1], 60);
 
             return Http::response('ok');
@@ -534,7 +534,9 @@ class ProductionMaintenanceTest extends TestCase
         $this->assertDatabaseCount('exchange_rates', 1);
         $this->assertSame(2.7844, app(CurrencyService::class)->eurToGelRate());
         $this->assertFalse(app(SystemMonitorService::class)->currencyStatus()['stale']);
-        $this->travel(25)->hours();
+        $this->travel(19)->hours();
+        $this->assertFalse(app(SystemMonitorService::class)->currencyStatus()['stale']);
+        $this->travel(6)->hours();
         $this->assertTrue(app(SystemMonitorService::class)->currencyStatus()['stale']);
     }
 
@@ -867,7 +869,8 @@ class ProductionMaintenanceTest extends TestCase
         DB::enableQueryLog();
         LlmStatistics::recordTitleBatch('demo-feed', 2, 1, 2, 1, true);
         Livewire::test(SystemCommandCenter::class)
-            ->assertSee('Автопубликация')->assertSee('demo-feed')->assertSee('75%')
+            ->assertSee('Автоматически')->assertSee('ждут публикации')->assertSee('Тренды LLM (пн и чт)')
+            ->assertSee('demo-feed')->assertSee('75%')
             ->assertSee('Этапы импорта')->assertSee('feeds:import')
             ->assertSee('Время обработки фидов')->assertSee('3.219')->assertSee('501 / 2')
             ->assertSee('Требует внимания')->assertSee('HTTP 503')->assertSee('2.8029');

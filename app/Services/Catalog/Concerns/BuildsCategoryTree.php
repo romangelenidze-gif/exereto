@@ -686,7 +686,11 @@ trait BuildsCategoryTree
      */
     public function warmAll(): void
     {
-        $nextVersion = $this->catalogVersion() + 1;
+        // A failed warm can leave partly filled keys. Never reuse that generation.
+        $nextVersion = max($this->catalogVersion(), (int) Cache::get('catalog:last-warm-version', 0)) + 1;
+        if (! Cache::put('catalog:last-warm-version', $nextVersion, now()->addHours(36))) {
+            throw new \RuntimeException('Could not reserve catalog cache version.');
+        }
         $originalLocale = app()->getLocale();
 
         try {
@@ -715,8 +719,6 @@ trait BuildsCategoryTree
 
     private function warmCatalogVersion(int $nextVersion): void
     {
-        $originalLocale = app()->getLocale();
-
         Cache::put(
             "home.category_tiles.v{$nextVersion}.all",
             $this->build(),
@@ -729,11 +731,22 @@ trait BuildsCategoryTree
             now()->addHours(self::CACHE_HOURS)
         );
 
-        $perPage = (int) config('feeds.search_limit', 24);
-        $defaultFilterHash = md5(json_encode([]));
+        $this->warmLandingPages($nextVersion);
+        Cache::put(
+            $this->populatedSlugsKey($nextVersion),
+            array_fill_keys($this->populatedCategorySlugs(), true),
+            now()->addHours(self::CACHE_HOURS)
+        );
+    }
 
-        $catMap = $this->loadCategoriesMap();
-        $warmSlugs = ['sales-offers', 'kids'];
+    public function warmLandingPages(int $nextVersion): void
+    {
+        $originalLocale = app()->getLocale();
+        $perPage = max(1, (int) config('feeds.search_limit', 24));
+
+        $previousMap = $this->warmingCategories;
+        $catMap = $this->loadCategoriesMap($nextVersion);
+        $warmSlugs = ['sales-offers', 'kids', 'kids-clothing'];
         foreach ($catMap['roots'] as $rid) {
             if (isset($catMap['by_id'][$rid])) {
                 $warmSlugs[] = (string) $catMap['by_id'][$rid]['slug'];
@@ -745,31 +758,33 @@ trait BuildsCategoryTree
             }
         }
 
-        foreach (array_unique($warmSlugs) as $slug) {
-            $tile = $this->tile($slug);
-            if ($tile === null) {
-                continue;
+        try {
+            $this->warmingCategories = $catMap;
+            foreach (array_unique($warmSlugs) as $slug) {
+                $department = self::DEPARTMENTS[$slug] ?? null;
+                $tile = $this->tile($department[0] ?? $slug);
+                if ($tile === null) {
+                    continue;
+                }
+
+                $filters = $department ? ['genders' => [$department[1]]] : [];
+                $signature = md5(json_encode($this->normalizeFiltersForCache($filters)));
+                $this->buildSubcategories($tile, $nextVersion, $filters);
+                $this->buildFacets($tile, $filters, $nextVersion);
+
+                $base = $this->productsQuery($tile);
+                $filtered = $this->applyUserFilters($base, $filters);
+
+                foreach (['en', 'ru', 'ka', 'el'] as $loc) {
+                    app()->setLocale($loc);
+                    $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$tile['slug']}:{$signature}", $nextVersion, probeNext: true, warmOnly: true);
+                }
             }
-
-            $this->buildSubcategories($tile, $nextVersion);
-            $this->buildFacets($tile, [], $nextVersion);
-
-            $base = $this->productsQuery($tile);
-            $filtered = $this->applyUserFilters($base, []);
-
-            foreach (['en', 'ru', 'ka', 'el'] as $loc) {
-                app()->setLocale($loc);
-                $this->paginateGroupedCards($filtered, 'relevance', 1, $perPage, "cat:{$slug}:{$defaultFilterHash}", $nextVersion, probeNext: true);
-            }
+        } finally {
+            $this->warmingCategories = $previousMap;
+            app()->setLocale($originalLocale);
         }
-
-        app()->setLocale($originalLocale);
         $this->warmSearchPages($nextVersion);
-        Cache::put(
-            $this->populatedSlugsKey($nextVersion),
-            array_fill_keys($this->populatedCategorySlugs(), true),
-            now()->addHours(self::CACHE_HOURS)
-        );
     }
 
     /**

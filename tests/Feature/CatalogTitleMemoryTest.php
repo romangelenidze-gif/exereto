@@ -24,6 +24,28 @@ class CatalogTitleMemoryTest extends TestCase
         return FeedProduct::findOrFail($id);
     }
 
+    public function test_only_current_pending_titles_become_visible_at_sync(): void
+    {
+        $memory = app(CatalogTitleMemory::class);
+        $version = $memory::version('ru');
+        $product = $this->product('valid');
+        $stale = $this->product('changed');
+        $sold = $this->product('sold');
+        foreach ([$product, $stale, $sold] as $item) {
+            $this->assertTrue($memory->publishIfMissing($item, 'ru', 'Кошелёк', defer: true));
+            $this->assertFalse($memory->publishIfMissing($item, 'ru', 'Повтор', defer: true));
+            $this->assertNull($memory->published($item, 'ru'));
+        }
+        $this->assertSame($version, $memory::version('ru'));
+        DB::table('feed_products')->where('sku', 'changed')->update(['name' => 'New']);
+        DB::table('feed_products')->where('sku', 'sold')->update(['in_stock' => false]);
+        $this->assertSame(1, $memory->publishPending());
+        $this->assertNotSame($version, $memory::version('ru'));
+        $this->assertSame('Кошелёк', $memory->published($product, 'ru'));
+        $this->assertSame(0, $memory->publishPending());
+        $this->assertDatabaseMissing('catalog_title_memories', ['status' => 'pending', 'current_key' => $memory::identity('demo', 'changed', 'ru')]);
+    }
+
     public function test_sync_preserves_manual_work_and_changed_source_requires_review(): void
     {
         $memory = app(CatalogTitleMemory::class);

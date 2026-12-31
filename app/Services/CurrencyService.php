@@ -57,6 +57,7 @@ class CurrencyService
 
         $this->memoRate = null;
         Cache::forget(self::CACHE_KEY);
+        $this->forgetGelHtml();
     }
 
     /** @var array{rate: float, date: ?string}|null */
@@ -197,5 +198,15 @@ class CurrencyService
         $payload = ['rate' => $rate, 'date' => $rateDate];
         Cache::put(self::CACHE_KEY, $payload, now()->addHours(24));
         $this->memoRate = $payload;
+        $this->forgetGelHtml();
+    }
+
+    private function forgetGelHtml(): void
+    {
+        foreach (['en', 'ru', 'ka', 'el'] as $locale) {
+            foreach (['top', 'thematic'] as $slice) {
+                Cache::forget(HomeShowcaseService::htmlCacheKey($slice, $locale, 'GEL'));
+            }
+        }
     }
 }

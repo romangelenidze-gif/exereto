@@ -17,6 +17,7 @@ use Throwable;
 class WarmSiteCache extends Command
 {
     protected $signature = 'site:warm
+        {--showcase : Warm homepage, trending and deep pages after the catalog has been prepared}
         {--trending : Only warm the first trending search page and its filters}
         {--deep-pages : Only populate missing deep category ID windows for the current catalog}
         {--locales=en,ru,ka,el : Comma-separated locales to warm}
@@ -27,8 +28,8 @@ class WarmSiteCache extends Command
 
     public function handle(): int
     {
-        if ($this->option('trending') && $this->option('deep-pages')) {
-            $this->error('Choose either --trending or --deep-pages.');
+        if (count(array_filter([$this->option('trending'), $this->option('deep-pages'), $this->option('showcase')])) > 1) {
+            $this->error('Choose one of --trending, --deep-pages or --showcase.');
 
             return self::INVALID;
         }
@@ -39,7 +40,7 @@ class WarmSiteCache extends Command
 
         $startedAt = microtime(true);
         $originalLocale = app()->getLocale();
-        $keepExisting = (bool) $this->option('keep-existing');
+        $keepExisting = $this->option('keep-existing') || $this->option('showcase');
 
         $locales = array_values(array_filter(array_map(
             static fn (string $l): string => strtolower(trim($l)),
@@ -55,10 +56,11 @@ class WarmSiteCache extends Command
         }
 
         try {
-            if (! $this->option('skip-tiles')) {
+            if (! $this->option('skip-tiles') && ! $this->option('showcase')) {
                 $t0 = microtime(true);
                 $tiles = app(FeedCategoryTiles::class);
                 if ($keepExisting && $tiles->hasWarmCatalog()) {
+                    $tiles->warmLandingPages($tiles->catalogVersion());
                     $this->line('  [tiles] kept current catalog');
                 } else {
                     $tiles->warmAll();
@@ -81,6 +83,12 @@ class WarmSiteCache extends Command
                 }
 
                 app()->setLocale($locale);
+                $currency = app(CurrencyService::class)->code();
+                if ($keepExisting && Cache::has("home.hero_meta.v1.{$locale}")
+                    && Cache::has(HomeShowcaseService::htmlCacheKey('top', $locale, $currency))
+                    && Cache::has(HomeShowcaseService::htmlCacheKey('thematic', $locale, $currency))) {
+                    continue;
+                }
                 $response = app()->call([$controller, 'index']);
                 if ($response instanceof View) {
                     $response->render();

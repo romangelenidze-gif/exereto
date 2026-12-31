@@ -20,7 +20,7 @@ class HomeShowcaseService
 {
     public const IDS_CACHE_KEY = 'home.showcase_ids.v1';
 
-    public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v4.';
+    public const BLOCKS_CACHE_PREFIX = 'home.showcase_blocks.v5.';
 
     public const BRANDS_INDEX_CACHE_KEY = 'home.all_brands_index.v1';
 
@@ -67,8 +67,10 @@ class HomeShowcaseService
             ],
         ];
 
-        Cache::put(self::IDS_CACHE_KEY, $payload, now()->addHours(self::IDS_TTL_HOURS));
         $this->warmAllBrandsIndex();
+        if (! Cache::put(self::IDS_CACHE_KEY, $payload, now()->addHours(self::IDS_TTL_HOURS))) {
+            throw new \RuntimeException('Could not publish showcase products.');
+        }
         $this->forgetLocalizedBlocks();
 
         return $payload;
@@ -163,9 +165,31 @@ class HomeShowcaseService
         return self::BLOCKS_CACHE_PREFIX.$locale.".html.{$slice}.{$currency}";
     }
 
+    public static function forgetEditedTitle(int $productId, string $language): void
+    {
+        $sections = Cache::get(self::IDS_CACHE_KEY)['sections'] ?? [];
+        foreach ($sections as $ids) {
+            if (! in_array($productId, $ids, true)) {
+                continue;
+            }
+            foreach (['en', 'ru', 'ka'] as $locale) {
+                if (Feeds\CatalogTitleMemory::displayLocale($locale) === $language) {
+                    self::forgetHtml($locale);
+                }
+            }
+
+            return;
+        }
+    }
+
     public static function forgetLocale(string $locale): void
     {
         Cache::forget(self::BLOCKS_CACHE_PREFIX.$locale);
+        self::forgetHtml($locale);
+    }
+
+    private static function forgetHtml(string $locale): void
+    {
         foreach (['EUR', 'GEL'] as $currency) {
             Cache::forget(self::htmlCacheKey('top', $locale, $currency));
             Cache::forget(self::htmlCacheKey('thematic', $locale, $currency));

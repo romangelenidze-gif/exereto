@@ -358,13 +358,14 @@
                             <tr><td>Названия · {{ $label }}</td><td>
                                 <b>{{ $data['title_counts'][$lang]['review'] ?? 0 }}</b> на проверке ·
                                 {{ $data['title_counts'][$lang]['automatic'] ?? 0 }} авто ·
+                                {{ $data['title_counts'][$lang]['pending'] ?? 0 }} ждут публикации ·
                                 {{ $data['title_counts'][$lang]['confirmed'] ?? 0 }} подтверждено
                             </td></tr>
                         @endforeach
                         <tr><td>Записей в словаре</td><td><b>{{ number_format((int) ($llm['translations_total'] ?? 0), 0, '.', ' ') }}</b></td></tr>
                         <tr><td>Обновлено записей за 24ч / 7д</td><td><b>{{ $llm['translations_24h'] ?? 0 }}</b> / {{ $llm['translations_7d'] ?? 0 }}</td></tr>
                         <tr><td>Обновление словаря</td><td class="ex-cc-sub">{{ $llm['translations_last'] ?? '—' }}</td></tr>
-                        <tr><td>Тренды LLM (1 и 15 числа)</td><td><b>{{ $llm['trends_matched'] ?? 0 }}</b> / {{ $llm['trends_total'] ?? 0 }} сматчено</td></tr>
+                        <tr><td>Тренды LLM (пн и чт)</td><td><b>{{ $llm['trends_matched'] ?? 0 }}</b> / {{ $llm['trends_total'] ?? 0 }} сматчено</td></tr>
                         <tr><td>Последний граундинг трендов</td><td class="ex-cc-sub">{{ $llm['trends_last'] ?? '—' }}</td></tr>
                         <tr><td>Предупреждений LLM за 24ч</td><td><b style="color:{{ ($llm['warnings_24h'] ?? 0) > 5 ? '#b45309' : 'inherit' }}">{{ $llm['warnings_24h'] ?? 0 }}</b></td></tr>
                     </tbody>
@@ -375,7 +376,7 @@
         <div class="ex-cc-card">
             <strong>Перевод названий · {{ config('services.gemini.georgian_titles') ? 'KA и RU' : 'RU и EN' }} за 24 часа</strong>
             @unless (config('services.gemini.georgian_titles'))
-                <div class="ex-cc-sub">Оригинал → RU и EN. Грузинская витрина использует английское название. В колонках RU и EN указано, сколько переводов опубликовано и сколько передано редактору с момента включения разбивки.</div>
+                <div class="ex-cc-sub">Оригинал → RU и EN. Грузинская витрина использует английское название. В колонках RU и EN указано, сколько переводов подготовлено автоматически и сколько передано редактору.</div>
             @endunless
             <div class="ex-cc-sub">
                 Ротация после синхронизации · {{ config('services.gemini.georgian_titles') ? 'каждые 10 минут до 20 товаров' : 'каждые 5 минут до 40 товаров' }} · {{ match (config('services.gemini.title_feeds', '')) {
@@ -387,7 +388,7 @@
                     <table class="ex-cc-tbl">
                         <thead><tr>
                             <th>Фид</th><th>Последний запуск · UTC</th><th>Запуски</th><th>Ошибки</th>
-                            <th>Попытки API</th><th>Словарь</th><th>Gemini</th><th>Редактору</th><th>Автопубликация</th>
+                            <th>Попытки API</th><th>Словарь</th><th>Gemini</th><th>Редактору</th><th>Автоматически</th>
                             @foreach (\App\Services\Feeds\CatalogTitleMemory::translationLocales() as $language)
                                 <th>{{ strtoupper($language) }} · авто / редактору</th>
                             @endforeach
@@ -409,7 +410,7 @@
                         </tbody>
                     </table>
                 </div>
-                <div class="ex-cc-sub">Словарь и Gemini показывают опубликованные переводы. Доля автопубликации считается от суммы опубликованных и переданных редактору переводов. Каждый язык учитывается отдельно.</div>
+                <div class="ex-cc-sub">Словарь и Gemini показывают подготовленные переводы. Плановые переводы публикуются при следующей полной синхронизации. Каждый язык учитывается отдельно.</div>
             @else
                 <div class="ex-cc-sub">За 24 часа нет данных о запусках.</div>
             @endif

@@ -51,7 +51,7 @@ class SitemapTest extends TestCase
             $this->assertContains(url($prefix.'/brand/ray-ban'), $urls);
             $this->assertNotContains(url($prefix.'/brand/nike'), $urls);
             $this->assertNotContains(url($prefix.'/category/empty'), $urls);
-            foreach (['/categories', '/category/boots', '/category/shoes', '/category/kids', '/category/sales-offers', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
+            foreach (['/categories', '/category/boots', '/category/shoes', '/category/kids', '/category/sales-offers', '/category/trending', '/product/demo/SHOWN', '/product/demo/SECOND'] as $path) {
                 $this->assertContains(url($prefix.$path), $urls);
             }
         }

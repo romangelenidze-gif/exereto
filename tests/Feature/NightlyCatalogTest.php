@@ -39,6 +39,18 @@ class NightlyCatalogTest extends TestCase
         $this->travelTo(now('UTC')->setTimeFromTimeString($time));
     }
 
+    public function test_trends_prepare_rules_on_mondays_and_thursdays_only_before_the_import(): void
+    {
+        $task = $this->task('showcase:sync-trends --no-rebuild');
+        foreach (range(0, 6) as $day) {
+            $this->travelTo(now('UTC')->startOfWeek(1)->addDays($day)->setTime(3, 0));
+            $this->assertSame(in_array($day, [0, 3], true), $task->isDue($this->app));
+        }
+        $this->assertFalse(collect(app(Schedule::class)->events())->contains(
+            fn (Event $event): bool => str_contains((string) $event->command, 'currency:sync-nbg')
+        ));
+    }
+
     public function test_daily_digest_is_due_at_11_in_tbilisi_even_when_import_is_late(): void
     {
         $this->at('04:30');
@@ -308,6 +320,7 @@ class NightlyCatalogTest extends TestCase
 
     public function test_daily_import_preserves_rank_and_restores_restocked_products_before_indexing(): void
     {
+        Http::fake();
         config(['feeds.feeds' => ['demo' => ['enabled' => true, 'url' => 'https://example.test']], 'scout.driver' => 'null']);
         foreach (['back', 'absent', 'steady'] as $sku) {
             DB::table('feed_products')->insert([
@@ -345,7 +358,7 @@ class NightlyCatalogTest extends TestCase
     public static function recoveryCases(): array
     {
         return [
-            'recovered' => ['showcase:rebuild', 0, null, ['feeds:audit', 'showcase:rebuild']],
+            'recovered' => ['showcase:rebuild', 0, null, ['feeds:audit', 'showcase:rebuild', 'showcase:rebuild']],
             'yesterday' => ['showcase:rebuild', 1, null, []],
             'earlier failure' => ['tiles:warm', 0, null, []],
             'audit failed' => ['showcase:rebuild', 0, 'feeds:audit', ['feeds:audit']],
@@ -356,6 +369,7 @@ class NightlyCatalogTest extends TestCase
     #[DataProvider('recoveryCases')]
     public function test_resume_only_finishes_a_failed_showcase(string $last, int $days, ?string $failure, array $expected): void
     {
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->times(count($expected) === 3 ? 1 : 0);
         config(['scout.driver' => 'meilisearch']);
         Http::fake();
         DB::table('system_task_runs')->insert([
@@ -369,7 +383,7 @@ class NightlyCatalogTest extends TestCase
         $calls = [];
         $sync->method('call')->willReturnCallback(function (string $command, array $args) use (&$calls, $failure): int {
             $calls[] = $command;
-            $this->assertSame([], $args);
+            $this->assertSame($command === 'showcase:rebuild' ? [count($calls) === 2 ? '--rank-only' : '--no-rank' => true] : [], $args);
             if ($command === $failure) {
                 SystemMonitorService::recordCommandFailure('feeds:sync-all', 'Meilisearch task 14868: timeout');
 
@@ -391,6 +405,22 @@ class NightlyCatalogTest extends TestCase
         if ($failure !== null) {
             $this->assertStringContainsString('task 14868', DB::table('system_task_runs')->latest('id')->value('error_summary'));
         }
+    }
+
+    public function test_failed_showcase_restores_catalog_version_after_warming_and_nonfatal_rate_failure(): void
+    {
+        config(['feeds.feeds' => ['demo' => ['enabled' => true, 'url' => 'https://example.test']], 'scout.driver' => 'meilisearch']);
+        Http::fake();
+        Cache::forever('catalog:version', 8);
+        $this->mock(FeedSearchSync::class)->shouldReceive('sync')->once();
+        $this->mock(FeedCategoryTiles::class)->shouldReceive('warmAll')->once()->andReturnUsing(static function (): void {
+            Cache::forever('catalog:version', 9);
+        });
+        $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
+        $sync->setLaravel($this->app);
+        $sync->method('call')->willReturnCallback(static fn (string $command, array $args): int => $command === 'showcase:rebuild' && isset($args['--no-rank']) ? 1 : 0);
+        $this->assertSame(1, $sync->run(new ArrayInput([]), new BufferedOutput));
+        $this->assertSame(8, Cache::get('catalog:version'));
     }
 
     public static function stages(): array
@@ -420,7 +450,7 @@ class NightlyCatalogTest extends TestCase
         if ($failure === 'tiles:warm') {
             $tiles->once()->andThrow(new \RuntimeException('Test failure'));
         } else {
-            $tiles->times(in_array($failure, [null, 'showcase:rebuild'], true) ? 1 : 0);
+            $tiles->times($failure === null ? 1 : 0);
         }
         $sync = $this->getMockBuilder(SyncAllFeedsCommand::class)->onlyMethods(['call'])->getMock();
         $sync->setLaravel($this->app);
@@ -452,9 +482,11 @@ class NightlyCatalogTest extends TestCase
         if ($failure !== null) {
             $this->assertSame('previous', Cache::get('home.thematic_blocks.raw.v2'));
             $this->assertDatabaseHas('system_task_runs', ['command' => 'feeds:sync-all', 'status' => 'failed']);
-            Http::assertSent(fn ($request) => str_contains($request['text'], $failure));
+            Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', $failure));
         } else {
-            Http::assertNothingSent();
+            Http::assertSentCount(1);
+            $this->assertContains('currency:sync-nbg', array_column($stages, 'stage'));
+            $this->assertStringContainsString('NBG недоступен', $output->fetch());
         }
     }
 }

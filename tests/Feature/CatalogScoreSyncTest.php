@@ -112,14 +112,14 @@ class CatalogScoreSyncTest extends TestCase
         $this->travelTo('2026-12-01 05:00:00 UTC');
         $this->assertTrue(CatalogRankerService::rankingDue());
         $ranker->recomputeAndSync();
-        $this->travelTo('2026-12-14 23:59:59 UTC');
+        $this->travelTo('2026-12-02 23:59:59 UTC');
         $this->assertFalse(CatalogRankerService::rankingDue());
-        $this->travelTo('2026-12-15 00:00:00 UTC');
+        $this->travelTo('2026-12-03 00:00:00 UTC');
         $this->assertTrue(CatalogRankerService::rankingDue());
         $ranker->recomputeAndSync();
-        $this->travelTo('2026-12-31 23:59:59 UTC');
+        $this->travelTo('2026-12-06 23:59:59 UTC');
         $this->assertFalse(CatalogRankerService::rankingDue());
-        $this->travelTo('2027-01-01 00:00:00 UTC');
+        $this->travelTo('2026-12-07 00:00:00 UTC');
         $this->assertTrue(CatalogRankerService::rankingDue());
         $ranker->recomputeAndSync();
         Cache::forget(CatalogRankerService::ALT_CANDIDATES_CACHE_KEY);

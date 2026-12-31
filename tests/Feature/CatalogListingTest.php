@@ -490,6 +490,32 @@ class CatalogListingTest extends TestCase
         $this->assertStringNotContainsString('/product/adidas/SINGLE', $json->json('html'));
     }
 
+    public function test_trending_category_has_localized_canonical_and_preserves_filters_on_redirect(): void
+    {
+        $id = $this->product('TREND', 50);
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['trending_pool' => [$id]]);
+        foreach (['', '/ka', '/el', '/ru'] as $prefix) {
+            $url = $prefix.'/category/trending';
+            $this->get($prefix.'/product-search?mode=trending&sort=price_asc&page=2')
+                ->assertStatus(301)->assertRedirect($url.'?sort=price_asc&page=2');
+            $this->get($url)->assertOk()->assertViewHas('categoryCanonical', url($url))
+                ->assertViewHas('categoryRobots', 'index, follow')->assertViewHas('formAction', url($url));
+            $this->get($url.'?sort=price_asc')->assertOk()->assertViewHas('categoryRobots', 'noindex, follow');
+        }
+        $this->get('/category/trending?page=0')->assertNotFound();
+    }
+
+    public function test_daily_warm_keeps_kids_clothing_cards_for_the_next_day(): void
+    {
+        $id = DB::table('categories')->insertGetId(['slug' => 'clothing', 'name_en' => 'Clothing', 'name_ru' => 'Clothing', 'name_ka' => 'Clothing']);
+        $this->product('junior', 15, ['category_id' => $id, 'gender' => 'kids']);
+        $this->product('adult', 20, ['category_id' => $id, 'gender' => 'men']);
+        app(FeedCategoryTiles::class)->warmAll();
+        $this->travel(25)->hours();
+        $this->getJson('/ka/category/kids-clothing')->assertOk()->assertSee('junior')->assertDontSee('adult');
+        $this->assertArrayHasKey('page_hit', request()->attributes->get('catalog_ms'));
+    }
+
     public function test_trending_continues_into_the_catalog_without_skipping_or_repeating_products(): void
     {
         $pool = [];

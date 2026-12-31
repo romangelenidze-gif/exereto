@@ -3,6 +3,8 @@
 namespace App\Services\Feeds;
 
 use App\Models\FeedProduct;
+use App\Services\HomeShowcaseService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -132,9 +134,9 @@ final class CatalogTitleMemory
         return $this->record($product, $locale, $title, $reasons, null, null);
     }
 
-    public function publishIfMissing(FeedProduct $product, string $locale, string $title): bool
+    public function publishIfMissing(FeedProduct $product, string $locale, string $title, bool $defer = false): bool
     {
-        return $this->record($product, $locale, $title, [], null, null, onlyMissing: true) > 0;
+        return $this->record($product, $locale, $title, [], null, null, onlyMissing: true, defer: $defer) > 0;
     }
 
     public function archiveOutdated(FeedProduct $product, string $locale, int $revision): bool
@@ -156,9 +158,9 @@ final class CatalogTitleMemory
         });
     }
 
-    public function publishReviewed(FeedProduct $product, string $locale, string $title, int $revision): bool
+    public function publishReviewed(FeedProduct $product, string $locale, string $title, int $revision, bool $defer = false): bool
     {
-        return $this->record($product, $locale, $title, [], null, $revision, onlyMissing: true) > 0;
+        return $this->record($product, $locale, $title, [], null, $revision, onlyMissing: true, defer: $defer) > 0;
     }
 
     /** @param non-empty-list<string> $reasons */
@@ -184,18 +186,53 @@ final class CatalogTitleMemory
     {
         $row = DB::table(self::TABLE)->where('current_key', $this->key($product, $locale))->first();
 
-        return $row && $row->source === $product->name && $row->status !== 'review' ? $row->title : null;
+        return $row && $row->source === $product->name && in_array($row->status, ['automatic', 'confirmed'], true) ? $row->title : null;
+    }
+
+    public function publishPending(): int
+    {
+        return DB::transaction(function (): int {
+            $published = 0;
+            $languages = [];
+            $pending = DB::table(self::TABLE)->where('status', 'pending')->whereNotNull('current_key');
+            (clone $pending)->lockForUpdate()->chunkById(500, function (Collection $rows) use ($pending, &$published, &$languages): void {
+                $sources = FeedProduct::query()->visible()->where('in_stock', true)
+                    ->whereIn('sku', $rows->pluck('sku'))->whereIn('feed', $rows->pluck('feed'))
+                    ->get(['feed', 'sku', 'name'])->keyBy(fn (FeedProduct $product): string => $product->feed."\0".$product->sku);
+                $valid = $stale = [];
+                foreach ($rows as $row) {
+                    if ($sources->get($row->feed."\0".$row->sku)?->name !== $row->source) {
+                        $stale[] = $row->id;
+
+                        continue;
+                    }
+                    $valid[] = $row->id;
+                    $languages[$row->locale] = true;
+                }
+                if ($stale !== []) {
+                    (clone $pending)->whereIn('id', $stale)->update(['current_key' => null, 'updated_at' => now()]);
+                }
+                if ($valid !== []) {
+                    $published += (clone $pending)->whereIn('id', $valid)->update(['status' => 'automatic', 'updated_at' => now()]);
+                }
+            });
+            foreach (array_keys($languages) as $language) {
+                $this->invalidateAfterCommit($language);
+            }
+
+            return $published;
+        }, 3);
     }
 
     /** @param list<string> $reasons */
-    private function record(FeedProduct $product, string $locale, string $title, array $reasons, ?int $editorId, ?int $expectedRevision, bool $onlyMissing = false): int
+    private function record(FeedProduct $product, string $locale, string $title, array $reasons, ?int $editorId, ?int $expectedRevision, bool $onlyMissing = false, bool $defer = false): int
     {
         $title = trim($title);
         if ($title === '' || ! in_array($locale, ['ka', 'ru', 'en'], true)) {
             throw new InvalidArgumentException('Invalid title or locale.');
         }
 
-        return DB::transaction(function () use ($product, $locale, $title, $reasons, $editorId, $expectedRevision, $onlyMissing): int {
+        return DB::transaction(function () use ($product, $locale, $title, $reasons, $editorId, $expectedRevision, $onlyMissing, $defer): int {
             $fresh = FeedProduct::query()->lockForUpdate()->findOrFail($product->getKey());
             $key = $this->key($fresh, $locale);
             if ($onlyMissing && ($fresh->name !== $product->name || $key !== $this->key($product, $locale)
@@ -236,15 +273,19 @@ final class CatalogTitleMemory
             $id = DB::table(self::TABLE)->insertGetId([
                 'feed' => $fresh->feed, 'sku' => $fresh->sku, 'locale' => $locale,
                 'current_key' => $key, 'source' => $fresh->name, 'title' => $title,
-                'status' => $editorId !== null ? 'confirmed' : ($reasons ? 'review' : 'automatic'),
+                'status' => $editorId !== null ? 'confirmed' : ($reasons ? 'review' : ($defer ? 'pending' : 'automatic')),
                 'editor_id' => $editorId, 'reasons' => json_encode(array_values(array_unique($reasons)), JSON_THROW_ON_ERROR),
                 'brand' => $term ? mb_strtolower(trim($fresh->brand)) : null,
                 'term_key' => $term['key'] ?? null, 'term_translation' => $term['translation'] ?? null,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
 
-            if ($editorId !== null || ! $reasons || $previous?->status === 'automatic' || $previous?->status === 'confirmed') {
+            if ($editorId !== null || (! $reasons && ! $defer) || $previous?->status === 'automatic' || $previous?->status === 'confirmed') {
                 $this->invalidateAfterCommit($locale);
+            }
+            if ($editorId !== null || in_array('manual', $reasons, true)) {
+                $productId = (int) $fresh->getKey();
+                DB::afterCommit(static fn () => HomeShowcaseService::forgetEditedTitle($productId, $locale));
             }
 
             return $id;

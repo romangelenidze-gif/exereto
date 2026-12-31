@@ -15,7 +15,7 @@ use Illuminate\View\View;
 
 class HomeController extends Controller
 {
-    public const HTML_CACHE_TTL_MINUTES = 15;
+    public const HTML_CACHE_TTL_MINUTES = 30 * 60;
 
     private const TOP_SECTION_KEYS = ['trending', 'deals'];
 

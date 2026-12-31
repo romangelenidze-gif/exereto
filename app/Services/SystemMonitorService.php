@@ -66,7 +66,7 @@ class SystemMonitorService
     {
         Event::listen(RouteMatched::class, static function (RouteMatched $event): void {
             if ($event->route->named('feed-product.show', '*.feed-product.show', 'feed-category.show', '*.feed-category.show',
-                'brand.show', '*.brand.show', 'product-search', '*.product-search')) {
+                'brand.show', '*.brand.show', 'product-search', '*.product-search', 'trending', '*.trending')) {
                 $event->request->attributes->set('storefront_matched', hrtime(true));
             }
         });
@@ -366,8 +366,8 @@ class SystemMonitorService
             'rate' => $active->rate ?? null, 'date' => $active->rate_date ?? null,
             'next_rate' => $pending->rate ?? null, 'next_date' => $pending->rate_date ?? null,
             'fetched_at' => $lastFetch,
-            'stale' => ! $active || ! $lastFetch || $lastFetch < now()->subDay()->toDateTimeString()
-                || ($pending && $pending->rate_date <= now('UTC')->toDateString()),
+            'stale' => ! $active || ! $lastFetch || $lastFetch < now()->subHours(30)->toDateTimeString()
+                || ($pending && $pending->rate_date <= now('UTC')->subHours(6)->toDateString()),
         ];
     }
 

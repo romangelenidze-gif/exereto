@@ -65,7 +65,7 @@ class HomeShowcaseBlocksTest extends TestCase
         $blocks = app(HomeShowcaseBlocks::class)->get('ru');
         $this->assertSame(['trending', 'toys'], array_column($blocks, 'key'));
         $this->assertSame(['SECOND', 'FIRST'], array_column($blocks[0]['products'], 'sku'));
-        $this->assertStringEndsWith('/ru/product-search?mode=trending', $blocks[0]['url']);
+        $this->assertStringEndsWith('/ru/category/trending', $blocks[0]['url']);
         $this->assertStringEndsWith('/ru/product/adidas/SECOND', $blocks[0]['products'][0]['url']);
         $this->assertSame('https://tracking.example/go?id=SECOND&ref=abc%2B1', $blocks[0]['products'][0]['product_url']);
 
@@ -139,6 +139,19 @@ class HomeShowcaseBlocksTest extends TestCase
         $this->assertStringContainsString(asset($desktop), $html);
         $this->assertStringContainsString('/ru/product/adidas/TOY', $html);
         $this->assertLessThan(strpos($html, '/ru/product/adidas/TOY'), strpos($html, asset($desktop)));
+    }
+
+    public function test_home_html_survives_until_sync_but_editor_changes_invalidate_affected_cards(): void
+    {
+        $id = $this->product('TREND');
+        Cache::put(HomeShowcaseService::IDS_CACHE_KEY, ['sections' => ['trending' => [$id]]]);
+        $key = HomeShowcaseService::htmlCacheKey('top', 'ru', 'EUR');
+        $this->artisan('site:warm --skip-tiles --locales=ru')->assertSuccessful();
+        $this->travel(25)->hours();
+        $this->assertTrue(Cache::has($key));
+        app(CatalogTitleMemory::class)->confirm(FeedProduct::findOrFail($id), 'ru', 'Проверенная модель', 1, null);
+        $this->assertFalse(Cache::has($key));
+        $this->get('/ru')->assertOk()->assertSee('Проверенная модель');
     }
 
     public function test_refresh_discards_old_html_in_both_currencies_but_preserves_other_cache_entries(): void

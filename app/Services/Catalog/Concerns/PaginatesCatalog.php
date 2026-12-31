@@ -56,11 +56,10 @@ trait PaginatesCatalog
                 $key = $this->indexHitsKey($totalKey, '', $window);
                 $windows[$key] = array_slice($hits, $window['offset'] - $batch['offset'], $window['limit']);
             }
-            if ($windows !== [] && ! Cache::putMany($windows, 6 * 3600)) {
+            if ($windows !== [] && ! Cache::putMany($windows, self::CACHE_HOURS * 3600)) {
                 throw new \RuntimeException('Could not cache category pages.');
             }
-            // Refresh on the fifth hourly run, before the six-hour page cache expires.
-            Cache::put($marker, true, now()->addHours(5)->subMinutes(10));
+            Cache::put($marker, true, now()->addHours(self::CACHE_HOURS)->subHour());
 
             return count($windows);
         } finally {
@@ -87,7 +86,7 @@ trait PaginatesCatalog
             }
 
             return $total === null ? null : [$total];
-        }, 6 * 3600, unavailable: []);
+        }, self::CACHE_HOURS * 3600, unavailable: []);
 
         return $result[0] ?? null;
     }
@@ -106,7 +105,7 @@ trait PaginatesCatalog
                 $this->buildFacetsForSearch('', [], $compareOnly, $targetVersion);
                 foreach (['en', 'ru', 'ka', 'el'] as $locale) {
                     app()->setLocale($locale);
-                    $this->paginateGroupedCards($base, 'relevance', 1, $size, $prefix, $targetVersion, shareRows: true);
+                    $this->paginateGroupedCards($base, 'relevance', 1, $size, $prefix, $targetVersion, shareRows: true, warmOnly: true);
                 }
             }
         } finally {
@@ -119,7 +118,7 @@ trait PaginatesCatalog
      *
      * @return array{0: array<int, array<string, mixed>>, 1: ?int} A null total means the index returned a lookahead hit.
      */
-    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null, bool $shareRows = false, bool $probeNext = false): array
+    public function paginateGroupedCards(Builder $filteredBase, string $sort, int $page, int $perPage, string $cachePrefix, ?int $targetVersion = null, bool $shareRows = false, bool $probeNext = false, bool $warmOnly = false, bool $daily = false): array
     {
         $v = $targetVersion ?? $this->catalogVersion();
         $locale = app()->getLocale();
@@ -128,14 +127,18 @@ trait PaginatesCatalog
         }
         $key = "{$v}:{$cachePrefix}:{$sort}:p{$page}:n{$perPage}".($probeNext ? ':probe' : '');
         $pageCacheKey = "catalog_page:v6:{$locale}:{$key}:".CatalogTitleMemory::displayLocale($locale);
+        if ($warmOnly && Cache::has($pageCacheKey)) {
+            return [[], null];
+        }
+        $hours = $warmOnly || $daily ? self::CACHE_HOURS : 6;
         $rowsKey = $page === 1 && ($shareRows || str_starts_with($cachePrefix, 'cat:')) ? "catalog_rows:v2:{$key}" : null;
         $built = false;
         $data = CatalogCache::remember(
             $pageCacheKey, 'page',
-            function () use ($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext, &$built): array {
+            function () use ($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext, $hours, &$built): array {
                 $built = true;
 
-                return $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext);
+                return $this->buildCatalogPage($filteredBase, $sort, $page, $perPage, $locale, $rowsKey, $v, $probeNext, $hours);
             },
             static fn (array $data): int => $data[2] - now()->timestamp
         );
@@ -151,10 +154,10 @@ trait PaginatesCatalog
     }
 
     /** @return array{0: array<int, array<string, mixed>>, 1: ?int, 2: int, 3: array<int,string>} */
-    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version, bool $probeNext): array
+    private function buildCatalogPage(Builder $filteredBase, string $sort, int $page, int $perPage, string $locale, ?string $rowsKey, int $version, bool $probeNext, int $hours): array
     {
         // Original rows and colour options are shared. Links and titles depend on the locale.
-        $select = function () use ($filteredBase, $sort, $page, $perPage, $version, $probeNext): array {
+        $select = function () use ($filteredBase, $sort, $page, $perPage, $version, $probeNext, $hours): array {
             $useMeili = $this->isMeiliReady() && isset($this->meiliContexts[$filteredBase])
                 && empty($this->meiliContexts[$filteredBase]['sql_only']);
             $start = hrtime(true);
@@ -176,7 +179,7 @@ trait PaginatesCatalog
             }
 
             // Retry Meilisearch soon after an outage rather than caching fallback results for six hours.
-            $expires = ($useMeili && $result === null ? now()->addMinute() : now()->addHours(6))->timestamp;
+            $expires = ($useMeili && $result === null ? now()->addMinute() : now()->addHours($hours))->timestamp;
             $start = hrtime(true);
             $variants = app(ProductVariants::class)->withColorways(array_map(
                 static fn (array $row): array => $row + ['raw_colour' => $row['colour'] ?? null], $rows

@@ -23,7 +23,7 @@ class HomeShowcaseBlocks
     {
         $blocks = Cache::remember(
             HomeShowcaseService::BLOCKS_CACHE_PREFIX.$locale,
-            now()->addHours(24),
+            now()->addHours(30),
             function () use ($locale): array {
                 $payload = Cache::get(HomeShowcaseService::IDS_CACHE_KEY);
                 if (! is_array($payload) || empty($payload['sections'])) {
@@ -79,7 +79,7 @@ class HomeShowcaseBlocks
         };
 
         $catalogUrl = route($searchRoute);
-        $trendingUrl = route($searchRoute, ['mode' => 'trending']);
+        $trendingUrl = route('trending');
         $compareUrl = route($searchRoute, ['compare' => 1]);
         $categoryRoute = match ($locale) {
             'ru' => Route::has('ru.feed-category.show') ? 'ru.feed-category.show' : 'feed-category.show',

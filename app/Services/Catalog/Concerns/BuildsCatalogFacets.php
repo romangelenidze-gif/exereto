@@ -25,7 +25,9 @@ trait BuildsCatalogFacets
         $normalizedFilters = $this->normalizeFiltersForCache($activeFilters);
         $cacheKey = "category.facets.v8.{$v}.{$slug}.".md5(json_encode($normalizedFilters));
 
-        return $this->cachedFacets($cacheKey, 6, function () use ($tile, $normalizedFilters, $v): ?array {
+        $hours = $normalizedFilters === [] || ($slug === 'clothing' && $normalizedFilters === ['genders' => ['kids']]) ? self::CACHE_HOURS : 6;
+
+        return $this->cachedFacets($cacheKey, $hours, function () use ($tile, $normalizedFilters, $v): ?array {
             $sub = $normalizedFilters['sub'] ?? null;
             $subKey = $sub !== null && isset($tile['subcategories'][$sub]) ? $tile['slug'].':'.$sub : null;
             $profile = array_merge($this->resolveCategoryFilterProfile($tile), $this->resolveCategoryContext($tile));
@@ -42,7 +44,9 @@ trait BuildsCatalogFacets
         $scope = $compareOnly ? 'compare' : 'all';
         $cacheKey = "search.facets.v10.{$v}.{$scope}.".md5(mb_strtolower($q).':'.json_encode($filters));
 
-        return $this->cachedFacets($cacheKey, 4, function () use ($q, $filters, $compareOnly, $v): ?array {
+        $hours = $q === '' && $filters === [] ? self::CACHE_HOURS : 4;
+
+        return $this->cachedFacets($cacheKey, $hours, function () use ($q, $filters, $compareOnly, $v): ?array {
             $profile = ['show_size' => false, 'show_gender' => true, 'show_context_groups' => false, 'size_mode' => 'none', 'root_slug' => '', 'chain_slugs' => []];
             $brands = $q === '' ? [] : $this->resolveMatchingBrands($q);
 

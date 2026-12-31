@@ -104,7 +104,7 @@ class GenerateSitemap extends Command
     /** @return Generator<int, string> */
     private function paths(FeedCategoryTiles $tiles, int $limit): Generator
     {
-        yield from ['', '/help', '/terms', '/privacy'];
+        yield from ['', '/help', '/terms', '/privacy', '/category/trending'];
         foreach (BrandDirectory::populatedSlugs($tiles) as $slug) {
             yield '/brand/'.$slug;
         }

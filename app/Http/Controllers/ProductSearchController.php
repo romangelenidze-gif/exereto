@@ -23,10 +23,19 @@ class ProductSearchController extends Controller
         CurrencyService $currency,
         CatalogListing $listing,
     ): View|RedirectResponse|JsonResponse {
-        $query = CatalogFilters::searchQuery($request);
-        $mode = $request->input('mode') === 'trending' ? 'trending' : null;
-        $compareOnly = $request->boolean('compare');
+        $trending = $request->routeIs('trending', '*.trending');
+        $query = $trending ? '' : CatalogFilters::searchQuery($request);
+        $mode = $trending || $request->input('mode') === 'trending' ? 'trending' : null;
+        $compareOnly = ! $trending && $request->boolean('compare');
+        if (! $trending && $mode && ! $compareOnly && $query === '' && ! $request->expectsJson()) {
+            return redirect()->to(url()->query(route('trending'), $request->except('mode')), 301);
+        }
         $params = CatalogFilters::fromRequest($request, $currency);
+        if ($trending) {
+            $number = $request->input('page', '1');
+            abort_unless(is_string($number) && ctype_digit($number) && (int) $number > 0
+                && $params->page <= intdiv(PHP_INT_MAX - 1, $params->perPage), 404);
+        }
         $filters = $params->filters;
 
         if ($query !== '' && ! $request->expectsJson()) {
@@ -43,6 +52,7 @@ class ProductSearchController extends Controller
         }
 
         $page = $listing->search($query, $mode, $compareOnly, $params);
+        abort_if($trending && $params->page > 1 && $page->products === [], 404);
         if ($request->expectsJson()) {
             return $page->json();
         }
@@ -81,13 +91,19 @@ class ProductSearchController extends Controller
             default => __('Каталог и поиск товаров'),
         };
 
+        $url = route($trending ? 'trending' : 'product-search');
+        $indexable = $trending && $page->products !== [] && ! $params->hasConstraints() && $filters['sort'] === 'relevance';
+
         return view('public.catalog', [
-            'isSearchMode' => true,
+            ...($trending ? $page->paginationLinks($url, $tileQuery) : []),
+            'categoryCanonical' => $trending ? url()->query($url, ['page' => $params->page > 1 ? $params->page : null]) : null,
+            'categoryRobots' => $indexable ? 'index, follow' : 'noindex, follow',
+            'isSearchMode' => ! $trending,
             'searchQuery' => $query,
-            'catalogMode' => $mode,
+            'catalogMode' => $trending ? null : $mode,
             'compareOnly' => $compareOnly,
-            'formAction' => route('product-search'),
-            'resetUrl' => route('product-search', $resetParams),
+            'formAction' => $url,
+            'resetUrl' => $trending ? $url : route('product-search', $resetParams),
             'pageTitle' => $pageTitle,
             'allCategories' => $allCategories,
             'subcategories' => $subcategories,

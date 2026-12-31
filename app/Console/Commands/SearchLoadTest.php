@@ -61,7 +61,7 @@ class SearchLoadTest extends Command
         $profiles = array_filter([
             'warm-http' => ['/ka/category/sales-offers', '/category/shoes'],
             'deep-pages' => ['/category/makeup-face?page=199', '/category/perfume?page=220'],
-            'trending' => ['/product-search?mode=trending'],
+            'trending' => ['/category/trending'],
         ], fn (string $option): bool => $this->option($option), ARRAY_FILTER_USE_KEY);
         if ($profiles !== []) {
             if ($runs !== 1 || count($profiles) !== 1

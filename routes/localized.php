@@ -24,6 +24,7 @@ Route::view('/terms', 'public.terms')->name('terms');
 Route::view('/privacy', 'public.privacy')->name('privacy');
 
 Route::get('/product-search', [ProductSearchController::class, 'index'])->name('product-search');
+Route::get('/category/trending', [ProductSearchController::class, 'index'])->name('trending');
 
 Route::get('/product/{feed}/{sku}', [FeedProductController::class, 'show'])
     ->where('feed', '[a-z0-9\-]+')

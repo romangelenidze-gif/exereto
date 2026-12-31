@@ -10,6 +10,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 
 #[Signature('translations:rotate {--run-free : Process one configured feed after a successful nightly sync}
+    {--defer-publication : Publish automatic titles with the next daily sync}
     {--report : Show the last seven days of recorded rotation results without running a batch}')]
 #[Description('Preview bounded translation batches for active feeds or process one feed in rotation')]
 class RotateCatalogTranslations extends Command
@@ -88,6 +89,7 @@ class RotateCatalogTranslations extends Command
             $this->info('Feed='.$feed);
             $status = $this->call('translations:preview-gemini', [
                 'feed' => $feed, '--window' => true, '--run-free' => true,
+                '--defer-publication' => $this->option('defer-publication'),
                 '--process-next' => true, '--second-pass' => $secondPass,
             ]);
             Cache::forever(self::LAST, $feed);
