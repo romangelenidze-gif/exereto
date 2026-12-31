@@ -29,6 +29,11 @@
                         <p class="text-xs text-[#6e6e73] leading-snug">
                             {{ __('Платформа поиска и сравнения товаров в интернет-магазинах Греции.') }}
                         </p>
+                        @if (request()->routeIs(['home', '*.home']))
+                            <p class="text-xs text-[#424245] leading-snug">
+                                Exereto.com — <span lang="ka">ინდივიდუალური მეწარმე ივანე ბექაური</span>
+                            </p>
+                        @endif
                     </div>
                 </div>
 
